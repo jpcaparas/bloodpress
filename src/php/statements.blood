@@ -1,0 +1,228 @@
+namespace bloodpress
+
+priv fn Reader.end_statement(mut r: Reader) fails { PhpError } {
+    if !r.done() { r.expect(";")? }
+}
+
+priv fn Reader.until(mut r: Reader, stops: Vec<str>) -> u64 fails { PhpError } {
+    let statements: Vec<u64> = []
+    while !r.done() {
+        for stop in stops {
+            if r.at(stop) { return r.group(statements) }
+        }
+        let id = r.statement()?
+        if id != 0 { statements.push(id) }
+    }
+    r.group(statements)
+}
+
+pub fn Reader.block(mut r: Reader) -> u64 fails { PhpError } {
+    r.expect("{")?
+    let body = r.until(["}"])?
+    r.expect("}")?
+    body
+}
+
+priv fn Reader.condition(mut r: Reader) -> u64 fails { PhpError } {
+    r.expect("(")?
+    let predicate = r.expression()?
+    r.expect(")")?
+    predicate
+}
+
+priv fn Reader.branch(mut r: Reader, line: u64) -> u64 fails { PhpError } {
+    let paths: Vec<u64> = [r.condition()?]
+    let colon = r.take(":")
+    loop {
+        paths.push(if colon { r.until(["elseif","else","endif"])? } else { r.statement()? })
+        if !r.take("elseif") { break }
+        paths.push(r.condition()?)
+        if colon { r.expect(":")? }
+    }
+    if r.take("else") {
+        if colon {
+            r.expect(":")?
+            paths.push(r.until(["endif"])?)
+        } else { paths.push(r.statement()?) }
+    }
+    if colon { r.expect("endif")?; r.end_statement()? }
+    r.emit(.Branch,line,"",paths)
+}
+
+priv fn Reader.loop_body(mut r: Reader, end: str) -> u64 fails { PhpError } {
+    if !r.take(":") { return r.statement()? }
+    let id = r.until([end.clone()])?
+    r.expect(end)?
+    r.end_statement()?
+    id
+}
+
+priv fn Reader.switch_body(mut r: Reader, line: u64) -> u64 fails { PhpError } {
+    let cases: Vec<u64> = [r.condition()?]
+    let colon = r.take(":")
+    if !colon { r.expect("{")? }
+    let end = if colon { "endswitch" } else { "}" }
+    let _ = r.take(";")
+    while !r.take(end) {
+        let row = r.line()
+        let value = if r.take("default") { 0u64 }
+            else { r.expect("case")?; r.expression()? }
+        if !r.take(":") { r.expect(";")? }
+        let statements = r.until(["case","default",end.clone()])?
+        cases.push(r.emit(.Case,row,"",[value,statements]))
+    }
+    if colon { r.end_statement()? }
+    r.emit(.Switch,line,"",cases)
+}
+
+priv fn Reader.try_body(mut r: Reader, line: u64) -> u64 fails { PhpError } {
+    let parts: Vec<u64> = [r.block()?]
+    while r.take("catch") {
+        let row = r.line()
+        r.expect("(")?
+        let names = r.identifier()?
+        while r.take("|") { names.push("|"); names.push(r.identifier()?) }
+        let key = if r.at(")") { "" } else { r.variable()? }
+        r.expect(")")?
+        let block = r.block()?
+        let var = r.emit(.Variable,row,key,[])
+        parts.push(r.emit(.Catch,row,names,[var,block]))
+    }
+    parts.push(if r.take("finally") { r.block()? } else { 0u64 })
+    r.emit(.Try,line,"",parts)
+}
+
+pub fn Reader.statement(mut r: Reader) -> u64 fails { PhpError } {
+    r.enter()?
+    defer r.leave()
+    let line = r.line()
+    r.attributes()?
+    if r.take(";") { return 0 }
+    if r.tokens[r.pos].kind is .Html {
+        let t = r.next()?
+        return r.emit(.Html,line,t.value,[])
+    }
+    if r.at("{") { return r.block()? }
+    if r.take("if") { return r.branch(line)? }
+    if r.take("while") {
+        let predicate = r.condition()?
+        let body = r.loop_body("endwhile")?
+        return r.emit(.While,line,"",[predicate,body])
+    }
+    if r.take("do") {
+        let body = r.statement()?
+        r.expect("while")?
+        let predicate = r.condition()?
+        r.end_statement()?
+        return r.emit(.DoWhile,line,"",[predicate,body])
+    }
+    if r.take("foreach") {
+        r.expect("(")?
+        let items = r.expression()?
+        r.expect("as")?
+        let key: u64 = 0
+        let value = r.expression()?
+        if r.take("=>") { key = value; value = r.expression()? }
+        r.expect(")")?
+        let body = r.loop_body("endforeach")?
+        return r.emit(.Foreach,line,"",[items,key,value,body])
+    }
+    if r.take("for") {
+        r.expect("(")?
+        let parts: Vec<u64> = []
+        for end in [";",";",")"] {
+            let list = r.expressions(end)?
+            r.expect(end)?
+            parts.push(r.group(list))
+        }
+        parts.push(r.loop_body("endfor")?)
+        return r.emit(.For,line,"",parts)
+    }
+    if r.take("switch") { return r.switch_body(line)? }
+    if r.take("try") { return r.try_body(line)? }
+    if r.take("echo") {
+        let items = r.expressions(";")?
+        r.end_statement()?
+        return r.emit(.Echo,line,"",items)
+    }
+    if r.at("return") || r.at("break") || r.at("continue") {
+        let t = r.next()?
+        let op: Op = match std.text.lower(t.value) { "return" => .Return, "break" => .Break, _ => .Continue }
+        let value = if r.at(";") || r.done() { 0u64 } else { r.expression()? }
+        r.end_statement()?
+        return r.emit(op,line,"",[value])
+    }
+    if r.take("declare") {
+        r.expect("(")?
+        r.skip_balanced("(",")")?
+        if r.at("{") { return r.block()? }
+        r.end_statement()?
+        return 0
+    }
+    if r.take("namespace") {
+        let name = if r.at("{") { "" } else { r.identifier()? }
+        let body = if r.take(";") { 0u64 } else { r.block()? }
+        return r.emit(.Namespace,line,name,[body])
+    }
+    if r.take("use") { return r.use_names()? }
+    if r.at("class") || r.at("final") || r.at("interface") || r.at("trait") || r.at("abstract") || r.at("enum") || r.at("readonly") { return r.class_def()? }
+    if r.take("const") { return r.const_defs(false)? }
+    if r.at("function") && !r.look(1,"(") { return r.function_def()? }
+    if r.take("unset") {
+        r.expect("(")?
+        let items = r.expressions(")")?
+        r.expect(")")?
+        r.end_statement()?
+        return r.emit(.Unset,line,"",items)
+    }
+    if r.at("global") || (r.at("static") && r.tokens[r.pos+1].kind is .Variable) {
+        let global = r.take("global")
+        if !global { r.expect("static")? }
+        let items = r.expressions(";")?
+        r.end_statement()?
+        return r.emit(if global { .Global } else { .StaticLocal },line,"",items)
+    }
+    let expression = r.expression()?
+    r.end_statement()?
+    expression
+}
+
+pub struct Program {
+    code: Vec<Instruction> = []
+    files: Vec<str> = []
+}
+
+pub fn Program.parse(mut p: Program, source: str, path: str) -> u64 fails { PhpError } {
+    if p.code.is_empty() { p.code.push(Instruction {}) }
+    let r = Reader { tokens:php_tokens(source,path)?, file:path.clone(), index:p.files.len(), base:p.code.len() }
+    let root = r.until([])?
+    if p.code.len() + r.code.len() > 1000000 { fail r.error("Instruction limit exceeded") }
+    p.files.push(path.clone())
+    let code = std.mem.replace(mut r.code,[])
+    for instruction in move code { p.code.push(instruction) }
+    root
+}
+
+test "parse PHP declarations, closures, alternative syntax and expression precedence" {
+    let p = Program {}
+    let root = p.parse(r#"<?php
+    namespace Example;
+    final class Book {
+        private array $words = [];
+        public function read(string $key, $default = null): string {
+            return $this->words[$key] ?? $default;
+        }
+    }
+    $names = array_map(static fn ($v) => $v + 1, [1,2]);
+    if ($names): foreach ($names as $key => $name): ?><?= $name ?><?php endforeach; endif;
+    "#,"book.php")?
+    assert p.code[root].kids.len() == 4
+    let second = p.parse(r#"<?php $sum = 2 + 3 * 4; echo $sum;"#,"sum.php")?
+    let assign = p.code[second].kids[0]
+    assert p.code[assign].op is .Assign
+    let add = p.code[assign].kids[1]
+    assert p.code[add].data == "+"
+    assert p.code[p.code[add].kids[1]].data == "*"
+    assert (try p.parse("<?php if (","bad.php")).is_err()
+    assert p.files.len() == 2
+}

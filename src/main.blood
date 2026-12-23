@@ -49,9 +49,10 @@ priv layer Server(cfg: Config, reg: Registry, keys: SigningKeys): http.App needs
 pub fn main() -> u8 {
     provide { std.sys.Host } {
         try {
-            let cfg = config()?
             let args = std.os.args()
             let command = args.get_cloned(0) ?? "serve"
+            if command == "php-lint" { return lint_php(args) }
+            let cfg = config()?
             if command == "demo-password" {
                 reset_demo_password(demo_config(8080))?
             } else if command == "serve" || command == "demo" {

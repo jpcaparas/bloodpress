@@ -1,0 +1,30 @@
+namespace bloodpress
+
+pub fn read_php(path: str) -> str needs { std.sys.Fs } fails { PhpError } {
+    let bytes = std.sys.Fs.read_regular_bounded(path,4194304) ?? fail PhpError { file:path.clone(),line:0,detail:"Cannot read source (4 MiB maximum)" }
+    std.text.from_utf8_slice(bytes.view_of()) ?? fail PhpError { file:path.clone(),line:0,detail:"Invalid UTF-8 source" }
+}
+
+pub fn Program.load_file(mut p: Program, path: str) -> u64 needs { std.sys.Fs } fails { PhpError } {
+    p.parse(read_php(path)?,path)?
+}
+
+pub fn PhpError.message(e: PhpError) -> str { "${e.file}:${e.line}: ${e.detail}" }
+
+pub fn lint_php(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
+    if args.len() < 2 {
+        std.sys.Stdio.eprintln("Usage: bloodpress php-lint FILE ...")
+        return 2
+    }
+    let failed: u64 = 0
+    for i in 1..args.len() {
+        let p = Program {}
+        let parsed = try p.load_file(args[i])
+        if parsed is .Err(e) {
+            std.sys.Stdio.eprintln(e.message())
+            failed += 1
+        }
+    }
+    std.sys.Stdio.eprintln("PHP syntax: ${args.len()-1-failed} accepted, $failed rejected")
+    if failed == 0 { 0 } else { 1 }
+}

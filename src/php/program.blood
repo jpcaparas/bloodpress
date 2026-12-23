@@ -1,0 +1,108 @@
+namespace bloodpress
+
+/// Flat syntax arena. An instruction number remains stable across includes,
+/// even when the underlying vector grows. Zero denotes an absent operand.
+@derive(Copy, Eq, Show)
+pub enum Op {
+    Noop, Sequence, Html, Echo, Literal, Number, Interpolate, Variable, Name,
+    Unary, Binary, Assign, Postfix, Ternary, Array, Pair, Spread, Subscript,
+    Member, StaticMember, SafeMember, Call, Named, New, Include, Isset, Empty,
+    Func, Arrow, Param, Capture, ClassDef, Property, Constant, Namespace, Import,
+    Branch, While, DoWhile, For, Foreach, Switch, Case, Match, Arm, Break,
+    Continue, Return, Global, StaticLocal, Unset, Throw, Try, Catch, Exit
+}
+
+pub struct Instruction {
+    op: Op = .Noop
+    data: str = ""
+    kids: Vec<u64> = []
+    file: u64 = 0
+    line: u64 = 0
+}
+
+pub struct Reader {
+    tokens: Vec<Token>
+    pos: u64 = 0
+    file: str
+    index: u64 = 0
+    base: u64 = 1
+    code: Vec<Instruction> = []
+    depth: u64 = 0
+}
+
+pub fn Reader.line(r: Reader) -> u64 { r.tokens[r.pos].line }
+pub fn Reader.done(r: Reader) -> bool { r.tokens[r.pos].kind is .End }
+
+pub fn Reader.error(r: Reader, detail: str) -> PhpError {
+    PhpError { file:r.file.clone(), line:r.line(), detail:detail.clone() }
+}
+
+pub fn Reader.at(r: Reader, word: str) -> bool {
+    let token = r.tokens[r.pos]
+    if token.kind is .Word { return token.value.eq_ignore_ascii_case(word) }
+    token.kind is .Symbol && token.value == word
+}
+
+pub fn Reader.look(r: Reader, n: u64, word: str) -> bool {
+    if n >= r.tokens.len() - r.pos { return false }
+    let token = r.tokens[r.pos + n]
+    token.kind is .Word | .Symbol && token.value.eq_ignore_ascii_case(word)
+}
+
+pub fn Reader.take(mut r: Reader, word: str) -> bool {
+    if !r.at(word) { return false }
+    r.pos += 1
+    true
+}
+
+pub fn Reader.expect(mut r: Reader, word: str) fails { PhpError } {
+    if !r.take(word) { fail r.error("Expected '$word', saw '${r.tokens[r.pos].value}'") }
+}
+
+pub fn Reader.next(mut r: Reader) -> Token fails { PhpError } {
+    if r.done() { fail r.error("Unexpected end of file") }
+    let token = r.tokens[r.pos].clone()
+    r.pos += 1
+    token
+}
+
+pub fn Reader.identifier(mut r: Reader) -> str fails { PhpError } {
+    if !(r.tokens[r.pos].kind is .Word) { fail r.error("Expected an identifier") }
+    r.next()?.value
+}
+
+pub fn Reader.variable(mut r: Reader) -> str fails { PhpError } {
+    if !(r.tokens[r.pos].kind is .Variable) { fail r.error("Expected a variable") }
+    r.next()?.value
+}
+
+pub fn Reader.emit(mut r: Reader, op: Op, line: u64, data: str, move kids: Vec<u64>) -> u64 {
+    let id = r.base + r.code.len()
+    r.code.push(Instruction { op, data:data.clone(), kids, file:r.index, line })
+    id
+}
+
+pub fn Reader.group(mut r: Reader, move members: Vec<u64>) -> u64 {
+    let line = r.line()
+    r.emit(.Sequence,line,"",members)
+}
+
+pub fn Reader.enter(mut r: Reader) fails { PhpError } {
+    if r.depth >= 160 { fail r.error("PHP nesting limit exceeded") }
+    r.depth += 1
+}
+
+pub fn Reader.leave(mut r: Reader) { r.depth -= 1 }
+
+pub fn Reader.skip_balanced(mut r: Reader, left: str, right: str) fails { PhpError } {
+    let level: u64 = 1
+    while level != 0 {
+        if r.take(left) { level += 1 }
+        else if r.take(right) { level -= 1 }
+        else { let _ = r.next()? }
+    }
+}
+
+pub fn Reader.attributes(mut r: Reader) fails { PhpError } {
+    while r.take("#[") { r.skip_balanced("[","]")? }
+}

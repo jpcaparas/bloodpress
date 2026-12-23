@@ -1,0 +1,235 @@
+namespace bloodpress
+
+/// Binding powers follow PHP 8 precedence, including the distinct precedence
+/// of concatenation and addition. The right side of an assignment, power
+/// or coalescing operation uses the operator's own binding power.
+priv fn binding(op: str) -> u64 {
+    match op {
+        "or" => 1
+        "xor" => 2
+        "and" => 3
+        "=" | "+=" | "-=" | "*=" | "/=" | ".=" | "%=" | "&=" | "|=" | "^=" | "<<=" | ">>=" | "**=" | "??=" => 5
+        "?" => 6
+        "??" => 7
+        "||" => 8
+        "&&" => 9
+        "|" => 10
+        "^" => 11
+        "&" => 12
+        "==" | "!=" | "===" | "!==" | "<>" | "<=>" => 13
+        "<" | ">" | "<=" | ">=" => 14
+        "." => 15
+        "<<" | ">>" => 16
+        "+" | "-" => 17
+        "*" | "/" | "%" => 18
+        "instanceof" => 20
+        "**" => 22
+        _ => 0
+    }
+}
+
+pub fn Reader.expression(mut r: Reader) -> u64 fails { PhpError } { r.expr(1)? }
+
+pub fn Reader.expressions(mut r: Reader, end: str) -> Vec<u64> fails { PhpError } {
+    let values: Vec<u64> = []
+    while !r.at(end) && !r.done() {
+        values.push(r.expression()?)
+        if !r.take(",") { break }
+    }
+    values
+}
+
+priv fn Reader.arguments(mut r: Reader, mut args: Vec<u64>) fails { PhpError } {
+    while !r.take(")") {
+        let line = r.line()
+        if r.take("...") {
+            let value = if r.at(")") { 0u64 } else { r.expression()? }
+            args.push(r.emit(.Spread,line,"",[value]))
+        } else if r.tokens[r.pos].kind is .Word && r.look(1,":") {
+            let name = r.identifier()?
+            r.expect(":")?
+            let item = r.expression()?
+            args.push(r.emit(.Named,line,name,[item]))
+        } else {
+            args.push(r.expression()?)
+        }
+        if !r.at(")") { r.expect(",")? }
+    }
+}
+
+priv fn Reader.array_literal(mut r: Reader, line: u64, end: str) -> u64 fails { PhpError } {
+    let entries: Vec<u64> = []
+    while !r.take(end) {
+        let row = r.line()
+        if r.take(",") {
+            entries.push(0)
+            continue
+        }
+        if r.take("...") {
+            let val = r.expression()?
+            entries.push(r.emit(.Spread,row,"",[val]))
+        } else {
+            let key: u64 = 0
+            let value = r.expression()?
+            if r.take("=>") {
+                key = value
+                value = r.expression()?
+            }
+            entries.push(r.emit(.Pair,row,"",[key,value]))
+        }
+        if !r.at(end) { r.expect(",")? }
+    }
+    r.emit(.Array,line,"",entries)
+}
+
+priv fn Reader.match_value(mut r: Reader, line: u64) -> u64 fails { PhpError } {
+    r.expect("(")?
+    let arms: Vec<u64> = [r.expression()?]
+    r.expect(")")?
+    r.expect("{")?
+    while !r.take("}") {
+        let row = r.line()
+        let list: Vec<u64> = []
+        if r.take("default") { let _ = r.take(",") }
+        else { list = r.expressions("=>")? }
+        r.expect("=>")?
+        list.push(r.expression()?)
+        arms.push(r.emit(.Arm,row,"",list))
+        if !r.at("}") { r.expect(",")? }
+    }
+    r.emit(.Match,line,"",arms)
+}
+
+priv fn Reader.member_name(mut r: Reader) -> u64 fails { PhpError } {
+    if r.take("{") {
+        let id = r.expression()?
+        r.expect("}")?
+        return id
+    }
+    let token = r.next()?
+    if token.kind is .Variable { return r.emit(.Variable,token.line,token.value,[]) }
+    if !(token.kind is .Word) { fail r.error("Expected a property or method name") }
+    r.emit(.Literal,token.line,token.value,[])
+}
+
+priv fn Reader.atom(mut r: Reader) -> u64 fails { PhpError } {
+    let line = r.line()
+    if r.take("(") {
+        if r.tokens[r.pos].kind is .Word && r.look(1,")") {
+            let cast = std.text.lower(r.tokens[r.pos].value)
+            let types: Vec<str> = ["int","integer","string","array","object","bool","boolean","float","double","real","unset","binary"]
+            if types.contains(cast) {
+                r.pos += 2
+                let input = r.expr(21)?
+                return r.emit(.Unary,line,"($cast)",[input])
+            }
+        }
+        let id = r.expression()?
+        r.expect(")")?
+        return id
+    }
+    if r.take("[") { return r.array_literal(line,"]")? }
+    if (r.at("array") || r.at("list")) && r.look(1,"(") {
+        r.pos += 2
+        return r.array_literal(line,")")?
+    }
+    if r.at("static") && (r.look(1,"function") || r.look(1,"fn")) { r.pos += 1 }
+    if r.at("function") || r.at("fn") { return r.function_def()? }
+    if r.take("match") { return r.match_value(line)? }
+    if r.take("new") {
+        let class = r.atom()?
+        let args: Vec<u64> = [class]
+        if r.take("(") { r.arguments(mut args)? }
+        return r.emit(.New,line,"",args)
+    }
+    let t = r.next()?
+    match t.kind {
+        .Variable => r.emit(.Variable,line,t.value,[])
+        .Literal => r.emit(.Literal,line,t.value,[])
+        .Interpolated => r.emit(.Interpolate,line,t.value,[])
+        .Number => r.emit(.Number,line,t.value,[])
+        .Word => {
+            let name = std.text.lower(t.value)
+            match name {
+                "include" | "include_once" | "require" | "require_once" => {
+                    let path = r.expr(4)?
+                    r.emit(.Include,line,name,[path])
+                }
+                "isset" | "empty" => {
+                    r.expect("(")?
+                    let vars = r.expressions(")")?
+                    r.expect(")")?
+                    r.emit(if name == "isset" { .Isset } else { .Empty },line,"",vars)
+                }
+                "print" => {
+                    let arg = r.expr(4)?
+                    r.emit(.Echo,line,"print",[arg])
+                }
+                "exit" | "die" => {
+                    let args: Vec<u64> = []
+                    if r.take("(") { r.arguments(mut args)? }
+                    else if !r.at(";") && !r.done() { args.push(r.expr(4)?) }
+                    r.emit(.Exit,line,"",args)
+                }
+                "throw" => {
+                    let arg = r.expr(4)?
+                    r.emit(.Throw,line,"",[arg])
+                }
+                _ => r.emit(.Name,line,t.value,[])
+            }
+        }
+        .Symbol => {
+            let unaries: Vec<str> = ["!","~","+","-","@","&","++","--",r#"$"#]
+            if !unaries.contains(t.value) { fail r.error("Unexpected '${t.value}' in expression") }
+            let arg = if t.value == r#"$"# && r.take("{") {
+                let key = r.expression()?
+                r.expect("}")?
+                key
+            } else { r.expr(if t.value == "!" { 19 } else { 21 })? }
+            r.emit(.Unary,line,t.value,[arg])
+        }
+        _ => fail r.error("Expected expression")
+    }
+}
+
+pub fn Reader.expr(mut r: Reader, power: u64) -> u64 fails { PhpError } {
+    r.enter()?
+    defer r.leave()
+    let line = r.line()
+    let left = r.atom()?
+    while !r.done() {
+        if r.take("(") {
+            let args: Vec<u64> = [left]
+            r.arguments(mut args)?
+            left = r.emit(.Call,line,"",args)
+        } else if r.take("[") {
+            let key = if r.at("]") { 0u64 } else { r.expression()? }
+            r.expect("]")?
+            left = r.emit(.Subscript,line,"",[left,key])
+        } else if r.at("->") || r.at("::") || r.at("?->") {
+            let op = r.next()?
+            let kind: Op = if op.value == "->" { .Member } else if op.value == "::" { .StaticMember } else { .SafeMember }
+            let key = r.member_name()?
+            left = r.emit(kind,line,"",[left,key])
+        } else if r.at("++") || r.at("--") {
+            let op = r.next()?
+            left = r.emit(.Postfix,line,op.value,[left])
+        } else {
+            if !(r.tokens[r.pos].kind is .Word | .Symbol) { break }
+            let op = std.text.lower(r.tokens[r.pos].value)
+            let prec = binding(op)
+            if prec < power { break }
+            r.pos += 1
+            if op == "?" {
+                let yes = if r.at(":") { 0u64 } else { r.expression()? }
+                r.expect(":")?
+                let no = r.expr(prec)?
+                left = r.emit(.Ternary,line,"",[left,yes,no])
+            } else {
+                let right = r.expr(if prec == 5 || op == "??" || op == "**" { prec } else { prec + 1 })?
+                left = r.emit(if prec == 5 { .Assign } else { .Binary },line,op,[left,right])
+            }
+        }
+    }
+    left
+}

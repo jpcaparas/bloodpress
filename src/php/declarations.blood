@@ -1,0 +1,135 @@
+namespace bloodpress
+
+priv fn Reader.type_hint(mut r: Reader) fails { PhpError } {
+    let _ = r.take("?")
+    if !(r.tokens[r.pos].kind is .Word) { return }
+    let _ = r.identifier()?
+    while r.take("|") || (r.at("&") && r.tokens[r.pos+1].kind is .Word) {
+        let _ = r.take("&")
+        let _ = r.identifier()?
+    }
+}
+
+pub fn Reader.modifiers(mut r: Reader) -> str {
+    let list = ""
+    while r.at("public") || r.at("protected") || r.at("private") || r.at("static") || r.at("abstract") || r.at("final") || r.at("readonly") || r.at("var") {
+        list.push(std.text.lower(r.tokens[r.pos].value))
+        list.push(" ")
+        r.pos += 1
+    }
+    list
+}
+
+pub fn Reader.function_def(mut r: Reader) -> u64 fails { PhpError } {
+    let line = r.line()
+    let arrow = r.take("fn")
+    if !arrow { r.expect("function")? }
+    let _ = r.take("&")
+    let name = if r.at("(") { "" } else { r.identifier()? }
+    r.expect("(")?
+    let params: Vec<u64> = []
+    while !r.take(")") {
+        let row = r.line()
+        r.attributes()?
+        let modifiers = r.modifiers()
+        r.type_hint()?
+        let prefix = if r.take("&") { "&" } else { "" }
+        if r.take("...") { prefix.push("...") }
+        let key = r.variable()?
+        let value = if r.take("=") { r.expression()? } else { 0u64 }
+        if !modifiers.is_empty() { prefix = "+$prefix" }
+        params.push(r.emit(.Param,row,"$prefix$key",[value]))
+        if !r.at(")") { r.expect(",")? }
+    }
+    let uses: Vec<u64> = []
+    if r.take("use") {
+        r.expect("(")?
+        while !r.take(")") {
+            let ref = if r.take("&") { "&" } else { "" }
+            let key = r.variable()?
+            uses.push(r.emit(.Capture,line,"$ref$key",[]))
+            if !r.at(")") { r.expect(",")? }
+        }
+    }
+    if r.take(":") { r.type_hint()? }
+    let args = r.group(params)
+    let captures = r.group(uses)
+    if arrow {
+        r.expect("=>")?
+        let expr = r.expression()?
+        return r.emit(.Arrow,line,name,[args,captures,expr])
+    }
+    let body = if r.take(";") { 0u64 } else { r.block()? }
+    r.emit(.Func,line,name,[args,captures,body])
+}
+
+pub fn Reader.const_defs(mut r: Reader, property: bool) -> u64 fails { PhpError } {
+    let nodes: Vec<u64> = []
+    loop {
+        let line = r.line()
+        let name = if property { r.variable()? } else { r.identifier()? }
+        let value = if r.take("=") { r.expression()? } else { 0u64 }
+        nodes.push(r.emit(if property { .Property } else { .Constant },line,name,[value]))
+        if !r.take(",") { break }
+    }
+    r.expect(";")?
+    r.group(nodes)
+}
+
+pub fn Reader.class_def(mut r: Reader) -> u64 fails { PhpError } {
+    let line = r.line()
+    let _ = r.modifiers()
+    let kind = r.identifier()?
+    if kind != "class" && kind != "interface" && kind != "trait" && kind != "enum" { fail r.error("Expected class declaration") }
+    let name = r.identifier()?
+    let members: Vec<u64> = []
+    if r.take("extends") {
+        let parent = r.identifier()?
+        members.push(r.emit(.Name,line,parent,[]))
+        while r.take(",") { let _ = r.identifier()? }
+    } else { members.push(0) }
+    if r.take(":") { r.type_hint()? }
+    if r.take("implements") {
+        let _ = r.identifier()?
+        while r.take(",") { let _ = r.identifier()? }
+    }
+    r.expect("{")?
+    while !r.take("}") {
+        if r.take(";") { continue }
+        r.attributes()?
+        let mods = r.modifiers()
+        if r.at("function") { members.push(r.function_def()?) }
+        else if r.take("const") || r.take("case") { members.push(r.const_defs(false)?) }
+        else if r.take("use") {
+            loop {
+                let row = r.line()
+                let class = r.identifier()?
+                members.push(r.emit(.Import,row,class,[]))
+                if !r.take(",") { break }
+            }
+            if r.take("{") { r.skip_balanced("{","}")? } else { r.expect(";")? }
+        } else {
+            r.type_hint()?
+            let group = r.const_defs(true)?
+            let i = group - r.base
+            r.code[i].data = mods
+            members.push(group)
+        }
+    }
+    r.emit(.ClassDef,line,name,members)
+}
+
+pub fn Reader.use_names(mut r: Reader) -> u64 fails { PhpError } {
+    let items: Vec<u64> = []
+    let _ = r.take("function") || r.take("const")
+    loop {
+        let line = r.line()
+        let name = r.identifier()?
+        let alias = if r.take("as") { r.identifier()? } else { "" }
+        let code = r.emit(.Name,line,alias,[])
+        items.push(r.emit(.Import,line,name,[code]))
+        if !r.take(",") { break }
+    }
+    r.expect(";")?
+    r.group(items)
+}
