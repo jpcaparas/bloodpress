@@ -11,10 +11,10 @@ own check against the running site.
 | --- | --- | --- | --- | --- |
 | Advanced Custom Fields | 6.8.13.1 | Pass | Pass | Registered local text, number and true/false fields. Saved all three and verified get_field, get_fields and the_field in a second process. With a site-defined REST-visible group, signed writes, individual and collection reads, field selection, zero and false values passed. Anonymous mutation denied. The group editor remains untested. |
 | Akismet | 5.7.2 | Pass | Pass | PHP rendered its registered widget with the configured title and saved count. Comment classification is untested. The desk needs meta boxes. |
-| Contact Form 7 | 6.2.6 | Pass | Pass | Activation created the first form and upload directory. Its shortcode rendered on a published page. The feedback schema contains the expected field rules. Submissions and the desk list still need work. |
+| Contact Form 7 | 6.2.6 | Pass | Pass | Activation created the first form and upload directory. Its shortcode rendered on a published page. The schema exposed field rules. Missing and malformed fields returned separate errors without writing mail. Browser submission and direct multipart submission both saved messages. Checked the recipient, reply address, subject, body and private file mode. The desk needs list tables. |
 | Duplicate Post | 4.7 | Pass | Pass | Signed Clone created a new draft with matching title, content, excerpt, two categories, tag, and custom metadata. Source unchanged. Missing nonce returned 403 without a copy. Rewrite and republish untested. |
 | Hello Dolly | 1.7.2 | Pass | Pass | Six signed-in views of the overview and post list each showed a single styled, visible notice. Text varied. No notice on the public home page. |
-| Query Monitor | 4.2.0 | Pass | Pass | Public requests and guest REST reads succeeded. Signed requests reached the collectors. No working panel verified yet. |
+| Query Monitor | 4.2.0 | Pass | Pass | Guest views and REST reads succeeded. Signed dashboard and home views loaded its own browser module, panel container and collector data. The toolbar still needs a way to open the panel. |
 | Redirection | 5.10.1 | Pass | Pass | Unauthenticated setup denied. Signed REST setup installed four tables and two groups. A saved rule returned 301 at the public URL with its configured destination. The hit count rose to one. The admin app still needs React. |
 | Regenerate Thumbnails | 3.1.6 | Pass | Pass | REST and All Attachments restored a deleted thumbnail byte for byte. Medium size unchanged. Anonymous regeneration denied. Featured image lookup returned the uploaded image and total. The bulk controls appeared in the desk. |
 | Yoast SEO | 29.1 | Fails | — | Startup needs the URL rewrite service |
@@ -23,8 +23,8 @@ own check against the running site.
 All 2,683 PHP files across these versions passed the syntax check. A static
 inventory counted direct calls to built-in functions available in a local
 PHP 8.3 installation. It found 369 distinct names across 15,545 calls.
-At the widget checkpoint, 258 names had native dispatch in Bloodpress,
-covering 15,255 call sites. This count does not test arguments, return
+At the multibyte text checkpoint, 275 names had native dispatch in
+Bloodpress, covering 15,337 call sites. This count does not test arguments, return
 values or side effects. It excludes methods and indirect calls.
 
 ## Repeating the startup check
