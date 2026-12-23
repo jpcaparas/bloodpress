@@ -36,6 +36,20 @@ pub fn Machine.native_method(mut vm: Machine, receiver: Val, class: str, method:
     if class.eq_ignore_ascii_case("WP_Role") || class.eq_ignore_ascii_case("WP_Roles") {
         return vm.role_method(receiver,class,key,args)?
     }
+    if class.eq_ignore_ascii_case("WP_User") {
+        let id=object.get("ID")
+        if key=="exists" { return boolean(id.int()>0) }
+        if key=="to_array" { return if object.has("data") { vm.deref(object.get("data")).php_array() } else { object.php_array() } }
+        if key=="get" || key=="has_prop" {
+            let field=args.at(0).php_string()
+            if object.has(field) { return if key=="get" { object.get(field) } else { boolean(true) } }
+            if key=="get" { return vm.metadata_api("get_user_meta",arr([id,text(field),boolean(true)]))? ?? text("") }
+            return vm.metadata_api("metadata_exists",arr([text("user"),id,text(field)]))? ?? boolean(false)
+        }
+    }
+    if class.eq_ignore_ascii_case("WP_REST_Request") {
+        if vm.request_method(receiver,key,args) is .Some(out) { return out }
+    }
     if class.eq_ignore_ascii_case("WP_User") && key=="has_cap" {
         let fields=arr([receiver.clone()])
         for arg in args.items { fields.push(arg.clone()) }

@@ -33,6 +33,7 @@ pub fn Machine.user_api(mut vm: Machine, name: str, args: Val) -> Option<Val> ne
             let user = found ?? User {}
             let data = user.php_fields()
             let roles = if id > 0 { user_membership(vm.site,id) ?? fail vm.error("Could not read roles") } else { Membership {} }
+            data.put("data",vm.instance("stdClass",user.php_fields()))
             data.put("roles",strings(roles.roles))
             data.put("caps",roles.explicit)
             data.put("allcaps",roles.grants)
