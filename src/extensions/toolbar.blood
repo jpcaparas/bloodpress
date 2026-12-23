@@ -106,8 +106,15 @@ test "toolbar builds extension items once after later parent registrations" {
         "#,"bar.php")?
         vm.show_toolbar()?
         let page=vm.drain()
-        assert page.contains("wp-admin-bar-reading") && page.contains("href=\"/index\">Notes")
-        assert page.contains("wp-admin-bar-open") && page.contains("href=\"#chapter\"")
+        let parent=page.find("id=\"wp-admin-bar-reading\"")?
+        let child=page.find("id=\"wp-admin-bar-open\"")?
+        assert parent<child
+        let heading=page[parent..child].clone()
+        assert heading.contains("href=\"/index\"") && heading.contains("aria-haspopup=\"true\"")
+        assert heading.contains(">Notes</a>") && !heading.contains(">Journal</a>")
+        let sub=page[child..page.len()].clone()
+        assert sub.contains("href=\"#chapter\"") && sub.contains(">Chapter</a>")
+        assert page.split("id=\"wp-admin-bar-open\"").len()==2
         assert !page.contains("Old")
         vm.show_toolbar()?
         assert vm.output.is_empty()
