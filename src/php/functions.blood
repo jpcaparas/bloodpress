@@ -53,7 +53,7 @@ priv fn output_argument(name: str, i: u64) -> bool {
         "str_replace" | "str_ireplace" => i==3
         "preg_match" | "preg_match_all" => i==2
         "preg_replace" | "preg_replace_callback" => i==4
-        "parse_str" => i==1
+        "parse_str" | "wp_parse_str" => i==1
         _ => false
     }
 }

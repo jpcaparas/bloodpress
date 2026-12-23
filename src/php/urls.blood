@@ -1,0 +1,163 @@
+namespace bloodpress
+
+pub fn php_url_encode(input: Val, form: bool) -> str {
+    let raw=input.binary()
+    let out=std.bytes.Bytes.new()
+    for c in raw {
+        if std.text.is_ascii_alnum(c) || c==45 || c==46 || c==95 || !form && c==126 { out.push_byte(c) }
+        else if c==32 && form { out.push_byte(43) }
+        else { out.push_byte(37); out.push_hex(c.to_u64(),2,.Upper) }
+    }
+    std.text.from_utf8_slice(out.view_of()) ?? ""
+}
+
+pub fn php_url_decode(input: Val, form: bool) -> Val {
+    let raw=input.binary()
+    let buf=std.bytes.Bytes.new()
+    let i: u64=0
+    while i<raw.len() {
+        let ch=raw[i]
+        if ch==37 && i+2<raw.len() {
+            let a=std.enc.hex_nibble(raw[i+1]) ?? 255
+            let b=std.enc.hex_nibble(raw[i+2]) ?? 255
+            if a<16 && b<16 { buf.push_byte((a<<4)|b); i+=3; continue }
+        }
+        buf.push_byte(if form && ch==43 { 32 } else { ch })
+        i+=1
+    }
+    php_bytes(buf.view_of())
+}
+
+priv fn valid_scheme(s: str) -> bool {
+    if s.is_empty() { return false }
+    for i in 0..s.len() {
+        let c=s.byte(i)
+        if !std.text.is_ascii_alnum(c) && c!=43 && c!=45 && c!=46 { return false }
+    }
+    true
+}
+
+priv fn host_fields(authority: str, mut result: Val) -> bool {
+    let at=std.text.rfind(authority,"@") ?? authority.len()
+    let host=if at==authority.len() { authority.clone() } else { authority[at+1..authority.len()].clone() }
+    if host.is_empty() { return false }
+    let split=std.text.rfind(host,":") ?? host.len()
+    if host.starts_with("[") && host.ends_with("]") { split=host.len() }
+    if split==0 { return false }
+    result.put("host",text(host[0..split].clone()))
+    if split+1<host.len() {
+        let port=host[split+1..host.len()]
+        if port.len()>5 { return false }
+        let value=std.num.parse_u64(port) ?? return false
+        if value>65535 { return false }
+        result.put("port",uint(value))
+    }
+    if at<authority.len() {
+        let info=authority[0..at]
+        let sep=info.find(":") ?? info.len()
+        result.put("user",text(info[0..sep].clone()))
+        if sep<info.len() { result.put("pass",text(info[sep+1..info.len()].clone())) }
+    }
+    true
+}
+
+/// Unlike a URL used for a network request, a PHP URL may contain only a
+/// path, a query or a fragment. Preserve missing versus empty components.
+pub fn php_parse_url(input: str, component: i64) -> Val {
+    let source=""
+    for c in input.chars() { source.push(if c<32 || c==127 { "_" } else { std.text.from_scalar(c) }) }
+    let fragment=source.find("#") ?? source.len()
+    let query=source[0..fragment].find("?") ?? fragment
+    let url=source[0..query]
+    let result=array()
+    let path: u64=0
+    let bare=false
+    if (try url.find(":")) is .Ok(colon) && valid_scheme(url[0..colon]) {
+        let end=url.find_from("/",colon+1) ?? url.len()
+        let port=url[colon+1..end]
+        let numeric: Option<u64>=try std.num.parse_u64(port)
+        bare=!port.is_empty() && port.len()<=5 && numeric.is_some()
+        if !bare {
+            result.put("scheme",text(url[0..colon].clone()))
+            path=colon+1
+        }
+    }
+    if bare || url[path..url.len()].starts_with("//") {
+        if !bare { path+=2 }
+        let end=url.find_from("/",path) ?? url.len()
+        let authority=url[path..end]
+        if !(authority.is_empty() && result.str_at("scheme").eq_ignore_ascii_case("file")) {
+            if !host_fields(authority,mut result) { return boolean(false) }
+        }
+        path=end
+    }
+    if path<url.len() || source.is_empty() { result.put("path",text(url[path..url.len()].clone())) }
+    if query<fragment { result.put("query",text(source[query+1..fragment].clone())) }
+    if fragment<source.len() { result.put("fragment",text(source[fragment+1..source.len()].clone())) }
+    if component== -1 { return result }
+    let names=["scheme","host","port","user","pass","path","query","fragment"]
+    if component<0 || component>=8 { return boolean(false) }
+    result.get(names[component.to_u64()])
+}
+
+priv fn query_parts(data: Val, root: str, prefix: str, sep: str, form: bool, depth: u64, mut out: str) -> bool {
+    if depth>=64 { return false }
+    for i in 0..data.items.len() {
+        let item=data.items[i]
+        if item.kind is .Null | .Resource { continue }
+        let field=data.keys[i]
+        let key=if depth>0 { "$root[$field]" } else if is_integer(field) { "$prefix$field" } else { field.clone() }
+        if item.kind is .Array | .Object {
+            if !query_parts(item,key,"",sep,form,depth+1,mut out) { return false }
+        } else {
+            if !out.is_empty() { out.push(sep) }
+            out.push(php_url_encode(text(key),form))
+            out.push("=")
+            if item.kind is .Bool && !item.truth() { out.push("0") } else { out.push(php_url_encode(item,form)) }
+            if out.len()>16777216 { return false }
+        }
+    }
+    true
+}
+
+pub fn php_query_string(data: Val, prefix: str, sep: str, form: bool) -> str {
+    let out=""
+    if !query_parts(data,"",prefix,sep,form,0,mut out) { return "" }
+    out
+}
+
+pub fn Machine.url_api(mut vm: Machine, name: str, args: Arguments) -> Option<Val> needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+    let result=match name {
+        "rawurlencode" | "urlencode" => text(php_url_encode(args.items.at(0),name=="urlencode"))
+        "rawurldecode" | "urldecode" => php_url_decode(args.items.at(0),name=="urldecode")
+        "parse_url" | "wp_parse_url" => php_parse_url(args.items.at(0).php_string(),if args.items.items.len()<2 { -1 } else { args.items.at(1).int() })
+        "parse_str" | "wp_parse_str" => {
+            let parsed=php_form(http.Form.parse(args.items.at(0).php_string()),0)
+            if name=="wp_parse_str" { parsed=vm.apply("wp_parse_str",arr([parsed]),true)? }
+            vm.return_arg(args,1,parsed)
+            null()
+        }
+        "http_build_query" => {
+            let data=vm.export_value(args.items.at(0))
+            let sep=if args.items.at(2).kind is .Null { "&" } else { args.items.at(2).php_string() }
+            text(php_query_string(data,args.items.at(1).php_string(),sep,args.items.at(3).int()!=2))
+        }
+        _ => return .None
+    }
+    .Some(result)
+}
+
+test "URL components distinguish absent and empty fields and keep encoded data reversible" {
+    provide { std.sys.Host, NoSite } {
+        let vm=Machine.new()
+        let output=vm.run_source(r#"<?php
+            $query=http_build_query(['name'=>'sea & sky','set'=>['blue',2], 'ok'=>false,'skip'=>null]);
+            parse_str('a.b=c+d&nested[ink]=blue&n%5B%5D=1&n[]=3',$parsed);
+            return [rawurlencode(' /~+!*é'),urlencode(' /~+!*é'),urldecode('x+a%2f%2B%u'),bin2hex(rawurldecode('%FF+%00')),
+             parse_url('https://demo.test:8000/name?field=yes#part'),parse_url('/entry?'),parse_url('//[::1]:90',PHP_URL_HOST),
+             parse_url('http://demo.test',PHP_URL_PATH),parse_url('relative/#title'),parse_url('http://bad:91700'),
+             $query,http_build_query([1=>'x y'],'k',';',PHP_QUERY_RFC3986),$parsed];
+        "#,"urls.php")?
+        assert output.json()==r#"["%20%2F~%2B%21%2A%C3%A9","+%2F%7E%2B%21%2A%C3%A9","x a/+%u","ff2b00",{"scheme":"https","host":"demo.test","port":8000,"path":"/name","query":"field=yes","fragment":"part"},{"path":"/entry","query":""},"[::1]",null,{"path":"relative/","fragment":"title"},false,"name=sea+%26+sky&set%5B0%5D=blue&set%5B1%5D=2&ok=0","k1=x%20y",{"a_b":"c d","nested":{"ink":"blue"},"n":["1","3"]}]"#
+    }
+}
