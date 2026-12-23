@@ -1,0 +1,202 @@
+namespace bloodpress
+
+@derive(Show)
+pub struct PhpError {
+    file: str
+    line: u64
+    detail: str
+}
+
+@derive(Copy, Eq, Show)
+pub enum Lexeme { Html, Word, Variable, Number, Literal, Interpolated, Symbol, End }
+
+pub struct Token {
+    kind: Lexeme
+    value: str
+    line: u64
+}
+
+pub fn php_name_start(b: u8) -> bool {
+    b >= 128 || b == 95 || b >= 65 && b <= 90 || b >= 97 && b <= 122
+}
+
+pub fn php_name_byte(b: u8) -> bool { php_name_start(b) || std.text.is_ascii_digit(b) }
+
+priv fn php_operator(s: str) -> str {
+    for op in ["?->","??=","===","!==","<=>","**=","<<=",">>=","...","::","=>","->","??","++","--","==","!=","<>","<=",">=","||","&&","**",".=","+=","-=","*=","/=","%=","&=","|=","^=","<<",">>","#[","<?","?>"] {
+        if s.starts_with(op) { return op.clone() }
+    }
+    s[0..1].clone()
+}
+
+priv fn php_number_end(s: str, start: u64) -> u64 {
+    let i = start
+    if s.byte(i) == 48 && i + 1 < s.len() {
+        let prefix = std.text.ascii_lower(s.byte(i + 1))
+        if prefix == 120 || prefix == 98 || prefix == 111 {
+            i += 2
+            while i < s.len() && (s.byte(i) == 95 || std.text.is_ascii_hexdigit(s.byte(i))) { i += 1 }
+            return i
+        }
+    }
+    let decimal = false
+    let exponent = false
+    while i < s.len() {
+        let b = s.byte(i)
+        if std.text.is_ascii_digit(b) || b == 95 { i += 1 }
+        else if !decimal && !exponent && b == 46 {
+            decimal = true
+            i += 1
+        } else if !exponent && (b == 69 || b == 101) {
+            exponent = true
+            i += 1
+            if i < s.len() && (s.byte(i) == 43 || s.byte(i) == 45) { i += 1 }
+        } else { break }
+    }
+    i
+}
+
+priv fn heredoc(s: str, mut pos: u64, file: str, line: u64) -> Token fails { PhpError } {
+    let invalid = PhpError { file: file.clone(), line, detail: "Unterminated heredoc" }
+    let end = s.find_from("\n",pos + 3) ?? fail invalid
+    let header = s[pos + 3..end].trim()
+    let literal = header.starts_with("'")
+    let name = std.text.trim_matches(std.text.trim_matches(header,"'"),"\"")
+    if name.is_empty() { fail invalid }
+    let left = end + 1
+    let at = left
+    while at < s.len() {
+        let right = s.find_from("\n",at) ?? s.len()
+        let row = s[at..right].trim_start()
+        if row.starts_with(name) && (row.len() == name.len() || !php_name_byte(row.byte(name.len()))) {
+            let strip = right - row.len() - at
+            pos = at + strip + name.len()
+            let body = s[left..at].clone()
+            body = std.text.strip_suffix(body,"\n") ?? body.clone()
+            body = std.text.strip_suffix(body,"\r") ?? body.clone()
+            if strip != 0 {
+                let indent = s[at..at + strip]
+                body = std.text.strip_prefix(body,indent) ?? body.clone()
+                body = body.replace("\n$indent","\n")
+            }
+            return Token { kind: if literal { .Literal } else { .Interpolated }, line, value: body }
+        }
+        at = right + 1
+    }
+    fail invalid
+}
+
+priv fn string_literal(s: str, mut pos: u64, file: str, line: u64) -> Token fails { PhpError } {
+    let quote = s.byte(pos)
+    pos += 1
+    let start = pos
+    let complex: u64 = 0
+    while pos < s.len() {
+        let b = s.byte(pos)
+        if b == 92 && pos + 1 < s.len() { pos += 2; continue }
+        if quote == 34 && b == 123 && pos + 1 < s.len() && s.byte(pos + 1) == 36 { complex += 1 }
+        if complex > 0 && b == 125 { complex -= 1 }
+        if b == quote && complex == 0 {
+            let value = s[start..pos].clone()
+            pos += 1
+            if quote == 39 {
+                return Token { kind: .Literal, value: value.replace("\\'","'").replace("\\\\","\\"), line }
+            }
+            return Token { kind: .Interpolated, value, line }
+        }
+        pos += 1
+    }
+    fail PhpError { file: file.clone(), line, detail: "Unterminated quoted string" }
+}
+
+/// Mixed PHP templates enter code mode only on a full opening tag or the
+/// short echo tag. Keep literal slices and line numbers across mode changes.
+pub fn php_tokens(s: str, file: str) -> Vec<Token> fails { PhpError } {
+    let result: Vec<Token> = []
+    let at: u64 = 0
+    let line: u64 = 1
+    let code = false
+    if s.len() > 4194304 { fail PhpError { file:file.clone(),line,detail:"Source exceeds 4 MiB" } }
+    while at < s.len() {
+        if result.len() >= 300000 { fail PhpError { file:file.clone(),line,detail:"Token limit exceeded" } }
+        if !code {
+            let start = at
+            let echo_tag = false
+            while at < s.len() {
+                at = s.find_from("<?",at) ?? s.len()
+                if at == s.len() { break }
+                echo_tag = s[at..s.len()].starts_with("<?=")
+                if echo_tag || (at + 5 <= s.len() && s.is_char_boundary(at + 5) && s[at..at + 5].eq_ignore_ascii_case("<?php")
+                    && (at + 5 == s.len() || std.text.is_ascii_space(s.byte(at + 5)))) { break }
+                at += 2
+            }
+            if at > start {
+                result.push(Token { kind:.Html, value:s[start..at].clone(), line })
+                line += s[start..at].count("\n")
+            }
+            if at == s.len() { break }
+            code = true
+            at += if echo_tag { 3 } else { 5 }
+            if echo_tag { result.push(Token { kind:.Word, value:"echo", line }) }
+            continue
+        }
+        let b = s.byte(at)
+        if std.text.is_ascii_space(b) {
+            if b == 10 { line += 1 }
+            at += 1
+            continue
+        }
+        let start = at
+        let next = if at + 1 < s.len() { s.byte(at + 1) } else { 0u8 }
+        if b == 63 && next == 62 {
+            result.push(Token { kind:.Symbol, value:";", line })
+            code = false
+            at += 2
+            if at < s.len() && s.byte(at) == 13 { at += 1 }
+            if at < s.len() && s.byte(at) == 10 { line += 1; at += 1 }
+        } else if (b == 47 && next == 47) || (b == 35 && next != 91) {
+            while at < s.len() && s.byte(at) != 10 {
+                if s.byte(at) == 63 && at + 1 < s.len() && s.byte(at + 1) == 62 { break }
+                at += 1
+            }
+        } else if b == 47 && next == 42 {
+            let end = s.find_from("*/",at + 2) ?? fail PhpError { file:file.clone(), line, detail:"Unclosed comment" }
+            at = end + 2
+            line += s[start..at].count("\n")
+        } else if b == 39 || b == 34 {
+            result.push(string_literal(s,mut at,file,line)?)
+            line += s[start..at].count("\n")
+        } else if b == 60 && s[at..s.len()].starts_with("<<<") {
+            result.push(heredoc(s,mut at,file,line)?)
+            line += s[start..at].count("\n")
+        } else if b == 36 && php_name_start(next) {
+            at += 2
+            while at < s.len() && php_name_byte(s.byte(at)) { at += 1 }
+            result.push(Token { kind:.Variable, value:s[start + 1..at].clone(), line })
+        } else if php_name_start(b) || (b == 92 && php_name_start(next)) {
+            at += 1
+            while at < s.len() && (php_name_byte(s.byte(at)) || s.byte(at) == 92) { at += 1 }
+            result.push(Token { kind:.Word, value:s[start..at].clone(), line })
+        } else if std.text.is_ascii_digit(b) || (b == 46 && std.text.is_ascii_digit(next)) {
+            at = php_number_end(s,at)
+            result.push(Token { kind:.Number, value:s[start..at].clone().replace("_",""), line })
+        } else {
+            let op = php_operator(s[at..s.len()])
+            at += op.len()
+            result.push(Token { kind:.Symbol, value:op, line })
+        }
+    }
+    result.push(Token { kind:.End, value:"", line })
+    result
+}
+
+test "PHP lexer keeps templates, operators, Unicode names and line numbers" {
+    let stream = php_tokens("before\n<?= \u{24}café ?? 'empty' ?>\nafter<?php /* tail */ echo 1_000;","example.php")?
+    assert stream[0].kind is .Html
+    assert stream[1].value == "echo"
+    assert stream[2].kind is .Variable && stream[2].value == "café"
+    assert stream[3].value == "??"
+    assert stream[6].value == "after" && stream[6].line == 3
+    assert stream[8].value == "1000"
+    assert (try php_tokens("<?php /* unfinished","test.php")).is_err()
+}
