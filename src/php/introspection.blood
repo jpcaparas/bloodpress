@@ -10,6 +10,9 @@ pub fn native_class(name: str) -> bool {
 /// Keep in sync with the native PHP and site dispatchers.
 pub fn intrinsic(name: str) -> bool {
     match name {
+        "get_intermediate_image_sizes" | "wp_get_registered_image_subsizes" | "wp_get_additional_image_sizes" | "add_image_size" => true
+        "set_post_thumbnail_size" | "has_image_size" | "remove_image_size" | "image_resize_dimensions" => true
+        "wp_constrain_dimensions" => true
         "get_rest_url" => true
         "wp_send_json" | "wp_send_json_error" | "wp_send_json_success" | "status_header" => true
         "nocache_headers" | "wp_get_nocache_headers" => true

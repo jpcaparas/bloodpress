@@ -42,6 +42,7 @@ pub fn Machine.for_site(site: Site, req: Request, cfg: Config) -> Machine {
     let database=vm.instance("wpdb",tables)
     vm.store_global("wpdb",database)
     vm.store_global("table_prefix",text(cfg.prefix))
+    vm.init_image_sizes()
     if req.admin() { vm.register_item("enqueue_scripts","jquery",boolean(true)) }
     vm.register_item("scripts","wp-i18n",arr([text("/bp-assets/i18n.js"),array(),null()]))
     vm.register_item("scripts","jquery",arr([text("/bp-assets/extension-dom.js"),array(),null()]))

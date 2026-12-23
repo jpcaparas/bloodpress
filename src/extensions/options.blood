@@ -28,7 +28,7 @@ pub fn Machine.options_api(mut vm: Machine, name: str, args: Val) -> Val needs {
     if name == "get_option" || name == "get_site_option" {
         let pre = vm.apply("pre_option_$key",arr([boolean(false),text(key),fallback.clone()]),true)?
         if !(pre.kind is .Bool) || pre.truth() { return pre }
-        let value = vm.read_option(key)? ?? return vm.apply("default_option_$key",arr([fallback,text(key),boolean(args.items.len()>1)]),true)?
+        let value = vm.read_option(key)? ?? (vm.site.image_option(key) ?? return vm.apply("default_option_$key",arr([fallback,text(key),boolean(args.items.len()>1)]),true)?)
         return vm.apply("option_$key",arr([value,text(key)]),true)?
     }
     if !Db.writable() || key == "alloptions" || key == "notoptions" { return boolean(false) }

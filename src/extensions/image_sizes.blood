@@ -1,0 +1,107 @@
+namespace bloodpress
+
+pub fn SizeSpec.image_args(spec: SizeSpec) -> Val {
+    obj([("width",uint(spec.width)),("height",uint(spec.height)),("crop",boolean(spec.crop))]).php_array()
+}
+
+pub fn Machine.init_image_sizes(mut vm: Machine) {
+    let extra=array()
+    for spec in vm.site.picture_sizes() {
+        if spec.key=="1536x1536" || spec.key=="2048x2048" { extra.put(spec.key,spec.image_args()) }
+    }
+    vm.store_global("_wp_additional_image_sizes",extra)
+}
+
+/// Earlier journals relied on the uploader's implicit defaults.
+pub fn Site.image_option(site: Site, name: str) -> Option<Val> {
+    if !name.ends_with("_size_w") && !name.ends_with("_size_h") && !name.ends_with("_crop") { return .None }
+    for spec in site.picture_sizes() {
+        if name=="${spec.key}_size_w" { return .Some(text("${spec.width}")) }
+        if name=="${spec.key}_size_h" { return .Some(text("${spec.height}")) }
+        if name=="${spec.key}_crop" { return .Some(text(if spec.crop { "1" } else { "0" })) }
+    }
+    .None
+}
+
+pub fn Machine.intermediate_sizes(mut vm: Machine) -> Val needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+    let out=array()
+    for spec in vm.site.picture_sizes() {
+        if spec.key=="1536x1536" || spec.key=="2048x2048" { continue }
+        out.put(spec.key,spec.image_args())
+    }
+    let sizes=merge_arrays(arr([out,vm.get_global("_wp_additional_image_sizes")]),true)
+    let keys=vm.apply("intermediate_image_sizes",arr([strings(sizes.keys)]),true)?
+    let list=array()
+    for key in keys.items {
+        if sizes.has(key.data) { list.put(key.data,sizes.get(key.data)) }
+    }
+    list
+}
+
+pub fn size_fields(key: str, data: Val) -> SizeSpec {
+    SizeSpec {key:key.clone(),width:std.num.min(16384,number(data.str_at("width"))),
+        height:std.num.min(16384,number(data.str_at("height"))),crop:data.get("crop").truth()}
+}
+
+priv fn image_bounds(args: Val) -> Val {
+    let w=number(args.at(0).data)
+    let h=number(args.at(1).data)
+    if w>1048576 || h>1048576 { return boolean(false) }
+    let crop=args.at(4)
+    let spec=size_fields("",obj([("width",args.at(2)),("height",args.at(3)),("crop",crop.clone())]))
+    let (cw,ch,x,y)=spec.bounds(w,h) ?? return boolean(false)
+    let left=match crop.at(0).data { "left"=>0u64,"right"=>w-cw,_=>(w-cw)/2 }
+    let top=match crop.at(1).data { "top"=>0u64,"bottom"=>h-ch,_=>(h-ch)/2 }
+    arr([uint(0),uint(0),uint(left),uint(top),uint(x),uint(y),uint(cw),uint(ch)])
+}
+
+pub fn Machine.image_sizes_api(mut vm: Machine, name: str, args: Val) -> Option<Val> needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+    let result=match name {
+        "get_intermediate_image_sizes" => strings(vm.intermediate_sizes()?.keys)
+        "wp_get_registered_image_subsizes" => vm.intermediate_sizes()?
+        "wp_get_additional_image_sizes" => vm.get_global("_wp_additional_image_sizes")
+        "add_image_size" | "set_post_thumbnail_size" => {
+            let extra=vm.get_global("_wp_additional_image_sizes")
+            let custom=name=="add_image_size"
+            let key=if custom { args.at(0).data } else { "post-thumbnail" }
+            let i=if custom { 1u64 } else { 0u64 }
+            let crop=if args.items.len()>i+2 { args.at(i+2) } else { boolean(false) }
+            extra.put(key,obj([("width",uint(number(args.at(i).data))),("height",uint(number(args.at(i+1).data))),("crop",crop)]).php_array())
+            vm.store_global("_wp_additional_image_sizes",extra)
+            null()
+        }
+        "has_image_size" | "remove_image_size" => {
+            let extra=vm.get_global("_wp_additional_image_sizes")
+            let key=args.at(0).data
+            let found=extra.has(key)
+            if found && name=="remove_image_size" { extra.drop_key(key); vm.store_global("_wp_additional_image_sizes",extra) }
+            boolean(found)
+        }
+        "image_resize_dimensions" => {
+            let supplied=arr([null(),args.at(0),args.at(1),args.at(2),args.at(3),args.at(4)])
+            let pre=vm.apply(name,supplied,true)?
+            if pre.kind is .Null { image_bounds(args) } else { pre }
+        }
+        "wp_constrain_dimensions" => {
+            let next=image_bounds(args)
+            if next.truth() { arr([next.at(4),next.at(5)]) } else { arr([args.at(0),args.at(1)]) }
+        }
+        _ => return .None
+    }
+    .Some(result)
+}
+
+test "registered image sizes respect extension filters and dimensions preserve aspect ratio" {
+    provide { std.sys.Host, NoSite } {
+        let vm=Machine.for_site(Site {},Request {},Config {})
+        let result=vm.run_source(r#"<?php
+            add_image_size('cover',500,400,true);
+            $cover=wp_get_registered_image_subsizes()['cover'];
+            add_filter('intermediate_image_sizes',fn($keys)=>array_diff($keys,['large']));
+            return [$cover['width'],in_array('large',get_intermediate_image_sizes()),remove_image_size('cover'),
+                has_image_size('cover'),image_resize_dimensions(1200,800,120,120,true),
+                wp_constrain_dimensions(1200,800,300,300)];
+        "#,"sizes.php")?
+        assert result.json()=="[500,false,true,false,[0,0,200,0,120,120,800,800],[300,200]]"
+    }
+}

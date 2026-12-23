@@ -88,8 +88,9 @@ pub fn Machine.presentation_api(mut vm: Machine, name: str, args: Val) -> Option
             if name.starts_with("the_") { vm.echo_text(out)? } else { text(out) }
         }
         "edit_post_link" | "get_edit_post_link" => {
-            if !vm.req.can_post("edit",vm.post) { return .Some(null()) }
-            let url = "${vm.site.base}/wp-admin/post.php?post=${vm.post.id}&action=edit"
+            let post=vm.post_arg(if name=="get_edit_post_link" { a.clone() } else { args.at(3) })?
+            if post.id==0 || !vm.req.can_post("edit",post) { return .Some(null()) }
+            let url = "${vm.site.base}/wp-admin/post.php?post=${post.id}&action=edit"
             if name=="get_edit_post_link" { text(url) }
             else {
                 let label = if a.data.is_empty() { "Edit" } else { a.data.clone() }
