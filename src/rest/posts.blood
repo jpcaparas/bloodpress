@@ -116,8 +116,8 @@ pub fn post_document(p: Post, info: PostInfo, site: Site, req: Request) -> Val n
         data.put("comment_status",text(p.comments))
         data.put("ping_status",text(p.pings))
         if p.kind == "post" {
-            let sticky = site.option("sticky_posts")
-            data.put("sticky",boolean(sticky.contains(";i:${p.id};")))
+            let sticky = unserialize(site.option("sticky_posts")) ?? array()
+            data.put("sticky",boolean(sticky.has_id(p.id)))
         }
         let template = info.meta.str_at("_wp_page_template")
         data.put("template",text(if template == "default" { "" } else { template.clone() }))

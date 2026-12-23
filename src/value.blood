@@ -94,6 +94,7 @@ priv fn json_into(v: Val, mut s: str) {
     match v.kind {
         .Null | .Reference | .Handle | .Callback => s.push("null")
         .Bool => s.push(if v.data.is_empty() { "false" } else { "true" })
+        .Real if v.data == "NAN" || v.data.ends_with("INF") => s.push("null")
         .Int | .Real => s.push(v.data)
         .Text => s.push(std.json.encode(v.data))
         .Array | .Object => {
