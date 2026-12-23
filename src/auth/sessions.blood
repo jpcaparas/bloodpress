@@ -1,0 +1,162 @@
+namespace bloodpress
+
+pub struct Account {
+    id: u64
+    login: str
+    hash: str
+}
+
+pub fn account_for(login: str, email: bool) -> Option<Account> needs { Db } fails { DbError } {
+    if login.is_empty() || login.len() > 320 || login.contains("|") { return .None }
+    let field = if email { "user_email" } else { "user_login" }
+    let rows = query("SELECT ID,user_login,user_pass FROM ${Db.prefix()}users WHERE LOWER($field)=LOWER(?) ORDER BY ID LIMIT 1",[login.clone()])?
+    if rows.is_empty() { return .None }
+    .Some(Account { id: number(rows[0][0]), login: rows[0][1].clone(), hash: rows[0][2].clone() })
+}
+
+pub fn authenticate(login: str, password: str) -> Option<Account> needs { Db } fails { DbError } {
+    if password.is_empty() { return .None }
+    let who = account_for(login.trim(),false)?
+    if who.is_none() && login.contains("@") { who = account_for(login.trim(),true)? }
+    let user = who ?? return .None
+    if !check_password(password,user.hash) { return .None }
+    .Some(user)
+}
+
+priv fn verifier(token: str) -> str { std.enc.hex_str(std.crypto.sha256(token)) }
+
+priv fn sessions(id: u64) -> Val needs { Db } fails { DbError } {
+    let stored = user_meta(id,"session_tokens")?
+    if stored.is_empty() { return array() }
+    let value = unserialize(stored) ?? fail DbError.Encoding
+    if !(value.kind is .Array) { fail .Encoding }
+    value
+}
+
+priv fn expiration(record: Val) -> u64 {
+    if record.kind is .Int { return number(record.data) }
+    number(record.str_at("expiration"))
+}
+
+/// Serialize concurrent changes to the same user's session map. With
+/// MariaDB, lock the owning row even when the first metadata row is absent.
+pub fn change_session(id: u64, token: str, expires: u64, now: u64, agent: str) needs { Db } fails { DbError } {
+    if !Db.writable() { fail .ReadOnly }
+    let _ = Db.query(if Db.sqlite() { "BEGIN IMMEDIATE" } else { "BEGIN" },[])?
+    if !Db.sqlite() {
+        let _ = query("SELECT ID FROM ${Db.prefix()}users WHERE ID=$id FOR UPDATE",[])?
+    }
+    let old = sessions(id)?
+    let fresh = array()
+    let key = verifier(token)
+    for i in 0..old.items.len() {
+        if old.keys[i] != key && expiration(old.items[i]) > now {
+            fresh.put(old.keys[i],old.items[i].clone())
+        }
+    }
+    if expires > now {
+        let entry = array()
+        entry.put("expiration",uint(expires))
+        entry.put("ip",text("127.0.0.1"))
+        entry.put("ua",text(if agent.len() <= 1024 { agent } else { "" }))
+        entry.put("login",uint(now))
+        fresh.put(key,entry)
+    }
+    if fresh.items.is_empty() { remove_user_meta(id,"session_tokens")? }
+    else { set_user_meta(id,"session_tokens",fresh.serialized())? }
+    let _ = Db.query("COMMIT",[])?
+}
+
+pub fn cookie_value(header: str, name: str) -> str {
+    for pair in header.split(";") {
+        let item = pair.trim()
+        if !item.starts_with("$name=") { continue }
+        let result = ""
+        std.url.decode_component(item[name.len() + 1..item.len()],mut result) ?? return ""
+        return result
+    }
+    ""
+}
+
+pub fn restore_session(mut req: Request, site: Site, keys: SigningKeys, header: str, front: bool, now: u64) needs { Db } fails { DbError } {
+    if header.is_empty() { return }
+    let value = cookie_value(header,site.cookie_name(front))
+    if value.len() > 1024 || value.is_empty() { return }
+    let parts = value.split("|")
+    if parts.len() != 4 || parts[2].is_empty() || parts[3].len() != 64 { return }
+    let expires = number(parts[1])
+    if expires <= now { return }
+    let who = account_for(parts[0],false)? ?? return
+    if who.login != parts[0] { return }
+    let expected = keys.cookie_mac(site,front,who.login,who.hash,expires,parts[2])
+    if !std.crypto.ct_eq(parts[3],expected) { return }
+    let session = sessions(who.id)?.get(verifier(parts[2]))
+    if expiration(session) <= now { return }
+    req.identify(site,who.id)?
+    req.token = parts[2].clone()
+    req.rest_nonce = keys.nonce_value(req,"wp_rest",now)
+    req.logout_nonce = keys.nonce_value(req,"log-out",now)
+}
+
+priv fn cookie_line(site: Site, front: bool, value: str, remember: bool) -> str {
+    let path = if front { "${site.mount}/" } else { "${site.mount}/wp-admin" }
+    let extra = if value.is_empty() { "; Max-Age=0" } else if remember { "; Max-Age=1209600" } else { "" }
+    let secure = if site.secure() { "; Secure" } else { "" }
+    "${site.cookie_name(front)}=${encode(value)}; Path=$path$extra; HttpOnly; SameSite=Lax$secure"
+}
+
+pub fn log_in(site: Site, keys: SigningKeys, user: Account, to: str, remember: bool, agent: str) -> http.Response needs { Db, std.sys.Clock, std.sys.Random } fails { DbError } {
+    let now = unix_now()
+    let expires = now + if remember { 1209600 } else { 172800 }
+    let token = random_token(32)?
+    change_session(user.id,token,expires,now,agent)?
+    let response = redirect(302,to)
+    for front in [false,true] {
+        let tag = keys.cookie_mac(site,front,user.login,user.hash,expires,token)
+        let cookie = cookie_line(site,front,"${user.login}|$expires|$token|$tag",remember)
+        response = response.with_added_header("Set-Cookie",cookie)
+    }
+    response
+}
+
+pub fn log_out(req: Request, site: Site) -> http.Response needs { Db, std.sys.Clock } fails { DbError } {
+    if req.user_id > 0 { change_session(req.user_id,req.token,0,unix_now(),"")? }
+    let response = redirect(302,"${site.base}/wp-login.php?loggedout=true")
+    for front in [false,true] {
+        response = response.with_added_header("Set-Cookie",cookie_line(site,front,"",false))
+    }
+    response
+}
+
+test "cookies distinguish names and preserve plus signs" {
+    assert cookie_value("session=x; foo=abc%7Cdef%2Bghi; other=tail","foo") == "abc|def+ghi"
+    assert cookie_value("foo2=bar", "foo") == ""
+    assert cookie_value("foo=%xx", "foo") == ""
+}
+
+test "editor sessions work in SQLite and are individually revocable" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("bp-login")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let cfg = Config { sqlite: std.path.join(dir.path(),"sessions.sqlite"), writable: true,
+            demo_password: "isolated test phrase", url: "http://localhost:8282" }
+        prepare_demo(cfg)?
+        provide { SQLite(cfg) } {
+            let site = Site.load(cfg)?
+            let user = authenticate("editor@example.test",cfg.demo_password)? ?? fail DbError.Missing
+            let keys = signing_keys()?
+            let response = log_in(site,keys,user,"${site.base}/wp-admin/",true,"test")?
+            let header = response.header("Set-Cookie") ?? fail DbError.Missing
+            assert header.contains("HttpOnly")
+            let req = Request {}
+            restore_session(mut req,site,keys,header,false,unix_now())?
+            assert req.can("edit_posts")
+            assert !user_meta(user.id,"session_tokens")?.contains(req.token)
+            assert keys.valid_nonce(req,"wp_rest",req.rest_nonce,unix_now())
+            let _ = log_out(req,site)?
+            let again = Request {}
+            restore_session(mut again,site,keys,header,false,unix_now())?
+            assert again.user_id == 0
+        }
+    }
+}

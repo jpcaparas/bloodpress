@@ -1,0 +1,100 @@
+namespace bloodpress
+
+pub struct SigningKeys {
+    auth: str
+    secure: str
+    front: str
+    nonce: str
+}
+
+/// WordPress uses keyed MD5 only for the compatibility key derivation and
+/// nonce formats. Authentication cookies are signed with HMAC-SHA256.
+priv fn legacy_mac(key: [u8], message: [u8]) -> str {
+    let pad: [u8; 64] = [0; 64]
+    if key.len() > 64 {
+        let hashed = std.crypto.md5(key)
+        for i in 0..16 { pad[i] = hashed[i] }
+    } else {
+        for i in 0..key.len() { pad[i] = key[i] }
+    }
+    let left: Vec<u8> = []
+    let right: Vec<u8> = []
+    for i in 0..64 {
+        left.push(pad[i] ^ 0x36)
+        right.push(pad[i] ^ 0x5c)
+    }
+    left.push_bytes(message)
+    right.push_bytes(std.crypto.md5(left.view_of()))
+    std.enc.hex_str(std.crypto.md5(right.view_of()))
+}
+
+priv fn scheme_key(root: str, scheme: str) -> str needs { std.sys.Env } fails { DbError } {
+    let key = env("BP_${scheme}_KEY","")
+    let salt = env("BP_${scheme}_SALT","")
+    if key.is_empty() && salt.is_empty() { return std.enc.hex_str(std.crypto.hmac_sha256(root,scheme)) }
+    if key.is_empty() || salt.is_empty() { fail .Configuration }
+    "$key$salt"
+}
+
+pub fn signing_keys() -> SigningKeys needs { std.sys.Random, std.sys.Env } fails { DbError } {
+    let root = env("BP_SESSION_SECRET","")
+    if root.is_empty() { root = random_token(48)? }
+    if root.len() < 32 { fail .Configuration }
+    SigningKeys {
+        auth: scheme_key(root,"AUTH")?
+        secure: scheme_key(root,"SECURE_AUTH")?
+        front: scheme_key(root,"LOGGED_IN")?
+        nonce: scheme_key(root,"NONCE")?
+    }
+}
+
+pub fn unix_now() -> u64 needs { std.sys.Clock } {
+    (std.sys.Clock.wall().ns / 1000000000).to_u64()
+}
+
+pub fn Site.secure(site: Site) -> bool { site.base.starts_with("https://") }
+
+pub fn Site.cookie_name(site: Site, front: bool) -> str {
+    let prefix = if front { "wordpress_logged_in_" } else if site.secure() { "wordpress_sec_" } else { "wordpress_" }
+    "$prefix${std.enc.hex_str(std.crypto.md5(site.base))}"
+}
+
+pub fn SigningKeys.cookie_mac(keys: SigningKeys, site: Site, front: bool, name: str, hash: str, expires: u64, token: str) -> str {
+    if hash.len() < 12 || !hash.is_ascii() { return "" }
+    let offset = if hash.starts_with(r#"$P$"#) || hash.starts_with(r#"$2y$"#) { 8 } else { hash.len() - 4 }
+    let fragment = hash[offset..offset + 4]
+    let secret = if front { keys.front } else if site.secure() { keys.secure } else { keys.auth }
+    let key = legacy_mac(secret,"$name|$fragment|$expires|$token")
+    std.enc.hex_str(std.crypto.hmac_sha256(key,"$name|$expires|$token"))
+}
+
+pub fn SigningKeys.nonce_at(keys: SigningKeys, req: Request, action: str, tick: u64) -> str {
+    let mac = legacy_mac(keys.nonce,"$tick|$action|${req.user_id}|${req.token}")
+    mac[20..30].clone()
+}
+
+pub fn SigningKeys.nonce_value(keys: SigningKeys, req: Request, action: str, now: u64) -> str {
+    keys.nonce_at(req,action,(now + 43199) / 43200)
+}
+
+pub fn SigningKeys.valid_nonce(keys: SigningKeys, req: Request, action: str, value: str, now: u64) -> bool {
+    if value.len() != 10 || req.user_id == 0 || req.token.is_empty() { return false }
+    let tick = (now + 43199) / 43200
+    std.crypto.ct_eq(value,keys.nonce_at(req,action,tick)) || (tick > 0 && std.crypto.ct_eq(value,keys.nonce_at(req,action,tick - 1)))
+}
+
+test "nonce validation covers two ticks and binds the user, session and action" {
+    assert legacy_mac("Jefe","what do ya want for nothing?") == "750c783e6ab0b503eaa86e310a5db738"
+    let keys = SigningKeys { auth: "a", secure: "b", front: "c", nonce: "d" }
+    let req = Request { user_id: 9, token: "session-a" }
+    let nonce = keys.nonce_value(req,"wp_rest",43200)
+    assert keys.valid_nonce(req,"wp_rest",nonce,43200)
+    assert keys.valid_nonce(req,"wp_rest",nonce,43201)
+    assert !keys.valid_nonce(req,"wp_rest",nonce,86401)
+    assert !keys.valid_nonce(req,"log-out",nonce,43201)
+    req.token = "session-b"
+    assert !keys.valid_nonce(req,"wp_rest",nonce,43201)
+    req.token = "session-a"
+    req.user_id = 10
+    assert !keys.valid_nonce(req,"wp_rest",nonce,43201)
+}
