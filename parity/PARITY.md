@@ -1,8 +1,8 @@
 # Bloodpress parity
 
-**354 passed, 16 failed** across 370 paired requests.
+**386 passed, 10 failed** across 396 paired requests.
 
-Both servers receive the same method, path, query, supplied headers and body. Redirects stay visible. Each row compares status, Content-Type and Location. Transport ends there. Title compares the HTML title, with a content marker when indicated. Exact compares the UTF-8 body. REST checks Allow, pagination, robots, nosniff, Link, Vary and CORS headers. JSON compares the entire decoded body, including error messages, ignoring object order. HEAD checks for empty bodies. Differences show reference first and the first divergent JSON path where applicable.
+Both servers receive the same method, path, query, supplied headers and body. Redirects stay visible. Each row compares status, Content-Type and Location. Transport ends there. Title compares the HTML title, with a content marker when indicated. Exact compares the UTF-8 body. Feed headers include Last-Modified, ETag and Link. Conditional requests reuse the reference validators. REST checks Allow, pagination, robots, nosniff, Link, Vary and CORS headers. JSON compares the entire decoded body, including error messages, ignoring object order. HEAD checks for empty bodies. Differences show reference first and the first divergent JSON path where applicable.
 
 ## REST discovery
 
@@ -15,14 +15,16 @@ These rows are a sample. They do not certify complete route or schema coverage, 
 | Result | Request | Scope | Differences |
 |---|---|---|---|
 | pass | `GET /` | title |  |
-| pass | `GET /oracle/site/2026/12/23/hello-world/` | title + marker |  |
+| pass | `GET /2026/12/23/hello-world/` | title + marker |  |
+| pass | `GET /2026/12/23/hello-world/feed/` | exact + feed headers |  |
 | pass | `GET /2026/` | title + marker |  |
 | pass | `GET /2026/12/` | title + marker |  |
 | pass | `GET /2026/12/23/` | title + marker |  |
 | pass | `GET /?m=202612` | transport |  |
 | pass | `GET /?year=2026&monthnum=12&day=23` | transport |  |
 | pass | `GET /2026/12/23/page/999/` | transport |  |
-| pass | `GET /oracle/site/sample-page/` | title + marker |  |
+| pass | `GET /sample-page/` | title + marker |  |
+| pass | `GET /sample-page/feed/` | exact + feed headers |  |
 | pass | `GET /?p=1` | transport |  |
 | pass | `GET /?page_id=2` | transport |  |
 | pass | `GET /?page_id=3` | transport |  |
@@ -94,16 +96,40 @@ These rows are a sample. They do not certify complete route or schema coverage, 
 | pass | `POST /xmlrpc.php (nested multicall)` | exact |  |
 | pass | `POST /xmlrpc.php (unknown method)` | exact |  |
 | pass | `POST /xmlrpc.php (truncated XML)` | exact |  |
-| FAIL | `GET /robots.txt` | exact | body |
-| FAIL | `GET /feed/` | exact | HTTP 200 vs 404, Content-Type, body |
-| FAIL | `GET /comments/feed/` | exact | HTTP 200 vs 404, Content-Type, body |
-| FAIL | `GET /wp-sitemap.xml` | exact | body |
-| FAIL | `GET /wp-sitemap-posts-post-1.xml` | exact | body |
+| pass | `GET /wp-sitemap-posts-post-999999.xml` | transport |  |
+| pass | `GET /wp-sitemap-taxonomies-unknown-1.xml` | transport |  |
+| pass | `GET /wp-sitemap-unknown-1.xml` | transport |  |
+| pass | `GET /feed/` | exact + feed headers |  |
+| pass | `GET /comments/feed/` | exact + feed headers |  |
+| pass | `GET /?feed=rss2` | exact + feed headers |  |
+| pass | `GET /?feed=comments-rss2` | exact + feed headers |  |
+| pass | `GET /feed/rss2/` | exact + feed headers |  |
+| pass | `GET /feed/rss/` | exact + feed headers |  |
+| pass | `GET /feed/atom/` | exact + feed headers |  |
+| pass | `GET /comments/feed/atom/` | exact + feed headers |  |
+| pass | `GET /feed/rdf/` | exact + feed headers |  |
+| pass | `GET /category/uncategorized/feed/` | exact + feed headers |  |
+| pass | `GET /author/admin/feed/` | exact + feed headers |  |
+| pass | `GET /?s=hello&feed=rss2` | exact + feed headers |  |
+| pass | `HEAD /feed/` | feed headers |  |
+| pass | `GET /feed/ (with If-None-Match)` | exact + feed headers |  |
+| pass | `GET /feed/ (with If-Modified-Since)` | exact + feed headers |  |
+| pass | `GET /?feed=unknown-format` | transport |  |
+| pass | `GET /robots.txt` | exact |  |
+| pass | `GET /?robots=1` | exact |  |
+| pass | `GET /wp-sitemap.xml` | exact |  |
+| pass | `GET /wp-sitemap-posts-post-1.xml` | exact |  |
+| pass | `GET /wp-sitemap-posts-page-1.xml` | exact |  |
+| pass | `GET /wp-sitemap-taxonomies-category-1.xml` | exact |  |
+| pass | `GET /wp-sitemap-users-1.xml` | exact |  |
+| pass | `GET /sitemap.xml` | exact |  |
+| pass | `GET /?sitemap=index` | exact |  |
+| pass | `GET /?sitemap=posts&sitemap-subtype=post&paged=1` | exact |  |
 | FAIL | `GET /wp-json/` | REST JSON | body.routes./batch/v1.endpoints[0].args.requests.maxItems missing |
 | pass | `GET /?rest_route=/wp/v2/posts` | REST JSON |  |
 | FAIL | `GET /wp-json/wp/v2` | REST JSON | body.routes./wp/v2/posts.endpoints[0].allow_batch missing |
 | pass | `GET /wp-json/missing/v1/route` | REST JSON |  |
-| FAIL | `GET /wp-json/oembed/1.0/embed` | REST JSON | HTTP 404 vs 400, Content-Type, Allow, X-Robots-Tag, X-Content-Type-Options, Link, Vary, Access-Control-Expose-Headers, Access-Control-Allow-Headers, invalid JSON |
+| pass | `GET /wp-json/oembed/1.0/embed` | REST JSON |  |
 | FAIL | `GET /wp-json/wp-abilities/v1` | REST JSON | body.routes./wp-abilities/v1/categories.endpoints[0].args type |
 | pass | `GET /wp-json/wp-site-health/v1` | REST JSON |  |
 | pass | `GET /wp-json/wp-block-editor/v1` | REST JSON |  |

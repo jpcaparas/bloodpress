@@ -6,6 +6,7 @@ pub enum Check {
     Transport
     Document
     Exact
+    Feed
 }
 
 pub struct Case {
@@ -16,6 +17,8 @@ pub struct Case {
     body: str = ""
     origin: str = ""
     xml: str = ""
+    validator: str = ""
+    token: str = ""
 }
 
 pub struct Results {
@@ -32,6 +35,7 @@ priv fn request_case(base: str, c: Case) -> http.ClientResponse needs { http.Cli
         req = req.clone().with_header("Content-Type","text/xml") ?? req.clone()
     } else if !c.body.is_empty() { req = req.with_json_body(c.body) }
     if !c.origin.is_empty() { req = req.clone().with_header("Origin", c.origin) ?? req.clone() }
+    if !c.validator.is_empty() { req = req.clone().with_header(c.validator, c.token) ?? req.clone() }
     http.Client.execute(req)?
 }
 
@@ -81,6 +85,9 @@ priv fn compare(a: http.ClientResponse, b: http.ClientResponse, c: Case) -> str 
     let differences: Vec<str> = []
     if a.status != b.status { differences.push("HTTP ${a.status} vs ${b.status}") }
     let headers: Vec<str> = ["Content-Type", "Location"]
+    if c.check is .Feed {
+        for name in ["Last-Modified","ETag","Link"] { headers.push(name.clone()) }
+    }
     if c.check is .Json {
         for name in ["Allow", "X-WP-Total", "X-WP-TotalPages", "X-Robots-Tag", "X-Content-Type-Options", "Link", "Vary", "Access-Control-Expose-Headers", "Access-Control-Allow-Headers", "Access-Control-Allow-Origin", "Access-Control-Allow-Methods", "Access-Control-Allow-Credentials"] {
             headers.push(name.clone())
@@ -105,7 +112,7 @@ priv fn compare(a: http.ClientResponse, b: http.ClientResponse, c: Case) -> str 
                     differences.push("invalid JSON")
                 }
             }
-            .Exact => if left != right { differences.push("body") }
+            .Exact | .Feed => if left != right { differences.push("body") }
             .Transport => ()
             .Document => {
                 if title(left).is_empty() || title(left) != title(right) { differences.push("title") }
@@ -132,6 +139,7 @@ priv fn check_name(c: Case) -> str {
         .Document => if c.contains.is_empty() { "title" } else { "title + marker" }
         .Transport => "transport"
         .Exact => "exact"
+        .Feed => if c.method is .Head { "feed headers" } else { "exact + feed headers" }
     }
 }
 
@@ -139,7 +147,7 @@ priv fn row(mut results: Results, c: Case, diff: str) {
     let status = if diff.is_empty() { "pass" } else { "FAIL" }
     if diff.is_empty() { results.passed += 1 } else { results.failed += 1 }
     let path = c.path.replace("|", "%7C").replace("${backtick()}", "%60")
-    let note = if !c.xml.is_empty() { " (${c.xml})" } else if !c.origin.is_empty() { " (with Origin)" } else if c.body == "{" { " (malformed JSON)" } else if !c.body.is_empty() { " ${c.body.replace("|","%7C").replace(backtick(),"%60")}" } else { "" }
+    let note = if !c.validator.is_empty() { " (with ${c.validator})" } else if !c.xml.is_empty() { " (${c.xml})" } else if !c.origin.is_empty() { " (with Origin)" } else if c.body == "{" { " (malformed JSON)" } else if !c.body.is_empty() { " ${c.body.replace("|","%7C").replace(backtick(),"%60")}" } else { "" }
     let request = "${label(c)} $path$note"
     results.rows.push("| $status | ${backtick()}$request${backtick()} | ${check_name(c)} | ${diff.replace("|", "\\|")} |\n")
 }
@@ -149,7 +157,7 @@ priv fn backtick() -> str { "\u{60}" }
 priv fn report(r: Results) -> str {
     let out = "# Bloodpress parity\n\n"
     out.push("**${r.passed} passed, ${r.failed} failed** across ${r.passed + r.failed} paired requests.\n\n")
-    out.push("Both servers receive the same method, path, query, supplied headers and body. Redirects stay visible. Each row compares status, Content-Type and Location. Transport ends there. Title compares the HTML title, with a content marker when indicated. Exact compares the UTF-8 body. REST checks Allow, pagination, robots, nosniff, Link, Vary and CORS headers. JSON compares the entire decoded body, including error messages, ignoring object order. HEAD checks for empty bodies. Differences show reference first and the first divergent JSON path where applicable.\n\n")
+    out.push("Both servers receive the same method, path, query, supplied headers and body. Redirects stay visible. Each row compares status, Content-Type and Location. Transport ends there. Title compares the HTML title, with a content marker when indicated. Exact compares the UTF-8 body. Feed headers include Last-Modified, ETag and Link. Conditional requests reuse the reference validators. REST checks Allow, pagination, robots, nosniff, Link, Vary and CORS headers. JSON compares the entire decoded body, including error messages, ignoring object order. HEAD checks for empty bodies. Differences show reference first and the first divergent JSON path where applicable.\n\n")
     out.push("## REST discovery\n\n${r.inventory}\n\n")
     out.push("## Coverage limits\n\n")
     out.push("These rows are a sample. They do not certify complete route or schema coverage, authenticated writes, persistence, editor interactions, plugin behavior, scheduling, multisite or performance. HTML styling and chrome intentionally differ. No response is replayed by the product.\n\n")

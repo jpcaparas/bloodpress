@@ -8,6 +8,7 @@ priv fn public_cases(mut cases: Vec<Case>, base: str, kind: str) needs { http.Cl
     let heading = first.field("title") ?? return
     let marker = heading.str_or("rendered", "") ?? return
     cases.push(Case { path: url.path.clone(), check: .Document, contains: marker.clone() })
+    cases.push(Case {path:"${no_slash(url.path)}/feed/",check:.Feed})
     if kind != "posts" { return }
     let date = first.str_or("date","") ?? return
     if date.len() < 10 || !date.is_ascii() { return }
@@ -59,7 +60,20 @@ pub fn cases_for(base: str) -> Vec<Case> needs { http.Client } {
     for path in ["/wp-sitemap-posts-post-999999.xml","/wp-sitemap-taxonomies-unknown-1.xml","/wp-sitemap-unknown-1.xml"] {
         cases.push(Case {path:path.clone(),check:.Transport})
     }
-    for path in ["/robots.txt", "/?robots=1", "/feed/", "/comments/feed/", "/wp-sitemap.xml", "/wp-sitemap-posts-post-1.xml",
+    for path in ["/feed/", "/comments/feed/", "/?feed=rss2", "/?feed=comments-rss2", "/feed/rss2/", "/feed/rss/",
+        "/feed/atom/", "/comments/feed/atom/", "/feed/rdf/", "/category/uncategorized/feed/", "/author/admin/feed/",
+        "/?s=hello&feed=rss2"] {
+        cases.push(Case {path:path.clone(),check:.Feed})
+    }
+    cases.push(Case {path:"/feed/",method:.Head,check:.Feed})
+    if (try http.Client.execute(http.ClientRequest.get("$base/feed/"))) is .Ok(feed) {
+        for (name,validator) in [("ETag","If-None-Match"),("Last-Modified","If-Modified-Since")] {
+            let values=feed.headers.get_all(name)
+            if !values.is_empty() { cases.push(Case {path:"/feed/",check:.Feed,validator:validator.clone(),token:values[0].clone()}) }
+        }
+    }
+    cases.push(Case {path:"/?feed=unknown-format",check:.Transport})
+    for path in ["/robots.txt", "/?robots=1", "/wp-sitemap.xml", "/wp-sitemap-posts-post-1.xml",
         "/wp-sitemap-posts-page-1.xml", "/wp-sitemap-taxonomies-category-1.xml", "/wp-sitemap-users-1.xml",
         "/sitemap.xml", "/?sitemap=index", "/?sitemap=posts&sitemap-subtype=post&paged=1"] {
         cases.push(Case { path: path.clone(), check: .Exact })
