@@ -1,0 +1,108 @@
+namespace bloodpress
+
+/// Keep legacy feed metadata on the compatibility version exposed through
+/// PHP. The HTTP generator header identifies the application serving it.
+pub const COMPAT_VERSION: str = "7.2"
+
+pub fn feed_text(value: str) -> str {
+    let decoded=html_string("html_entity_decode",arr([text(value)])).php_string()
+    esc(decoded).replace("&amp;","&#038;").replace("–","&#8211;").replace("“","&#8220;").replace("”","&#8221;").replace("’","&#8217;")
+}
+
+/// Strip only the code points XML 1.0 cannot represent, including those
+/// from imported content, before handing an archive to a feed reader.
+pub fn feed_xml(xml: str) -> str {
+    let dirty=false
+    for c in xml.chars() {
+        if (c<32 && c!=9 && c!=10 && c!=13) || c==65534 || c==65535 { dirty=true; break }
+    }
+    if !dirty { return xml.clone() }
+    let clean=""
+    for c in xml.chars() {
+        if (c>=32 && c!=65534 && c!=65535) || c==9 || c==10 || c==13 { clean.push(std.text.from_scalar(c)) }
+    }
+    clean
+}
+
+pub fn feed_data(value: str) -> str {
+    "<![CDATA[${value.replace("]]>","]]]]><![CDATA[>")}]]>"
+}
+
+pub fn NewsFeed.period_tags(feed: NewsFeed) -> str {
+    "\t<sy:updatePeriod>\n\t${xml_text(feed.period)}\t</sy:updatePeriod>\n\t<sy:updateFrequency>\n\t${xml_text(feed.frequency)}\t</sy:updateFrequency>\n"
+}
+
+pub fn FeedItem.title_tag(item: FeedItem, comments: bool) -> str {
+    let label=feed_text(item.title)
+    if comments { "\t\t<title>\n\t\t$label\t\t</title>\n" } else { "\t\t<title>$label</title>\n" }
+}
+
+pub fn NewsFeed.heading(feed: NewsFeed) -> str {
+    let label=feed_text(feed.title)
+    if feed.comments { "\n\t$label\t" } else { label }
+}
+
+priv fn NewsFeed.rss_item(feed: NewsFeed, item: FeedItem) -> str {
+    let link=feed_text(item.link)
+    let out="\t<item>\n${item.title_tag(feed.comments)}\t\t<link>$link</link>\n"
+    if !feed.comments {
+        if item.replies { out.push("\t\t\t\t\t<comments>$link#comments</comments>\n\t\t") }
+        else { out.push("\t\t") }
+    }
+    out.push("\n\t\t<dc:creator>${feed_data(item.author)}</dc:creator>\n")
+    out.push("\t\t<pubDate>${date_text(item.published,"r",0)}</pubDate>\n")
+    if !feed.comments {
+        out.push("\t\t")
+        for term in item.terms { out.push("\t\t<category>${feed_data(term)}</category>\n") }
+    }
+    out.push("\t\t<guid isPermaLink=\"false\">${feed_text(item.guid)}</guid>\n\n")
+    out.push("\t\t\t\t\t<description>${feed_data(item.summary)}</description>\n")
+    if !feed.short {
+        if !feed.comments { out.push("\t\t\t\t\t\t\t") }
+        out.push("\t\t\t<content:encoded>${feed_data(item.body)}</content:encoded>\n")
+        if !feed.comments { out.push("\t\t\t") }
+    }
+    out.push("\t\t\n")
+    if !feed.comments {
+        if item.replies {
+            out.push("\t\t\t\t\t<wfw:commentRss>${feed_text(item.thread)}</wfw:commentRss>\n")
+            out.push("\t\t\t<slash:comments>${item.total}</slash:comments>\n")
+        }
+        out.push("\t\t\n\t\t\n")
+    }
+    out.push("\t\t\t${item.extra}</item>\n")
+    out
+}
+
+priv fn NewsFeed.rss2(feed: NewsFeed) -> str {
+    let out="<rss version=\"2.0\"\n\txmlns:content=\"http://purl.org/rss/1.0/modules/content/\"\n"
+    if !feed.comments { out.push("\txmlns:wfw=\"http://wellformedweb.org/CommentAPI/\"\n") }
+    out.push("\txmlns:dc=\"http://purl.org/dc/elements/1.1/\"\n\txmlns:atom=\"http://www.w3.org/2005/Atom\"\n")
+    out.push("\txmlns:sy=\"http://purl.org/rss/1.0/modules/syndication/\"\n")
+    if feed.comments { out.push("\t\n\t>\n") }
+    else { out.push("\txmlns:slash=\"http://purl.org/rss/1.0/modules/slash/\"\n\t>\n\n") }
+    out.push("<channel>\n\t<title>${feed.heading()}</title>\n")
+    out.push("\t<atom:link href=\"${feed_text(feed.url)}\" rel=\"self\" type=\"application/rss+xml\" />\n")
+    out.push("\t<link>${feed_text(feed.link)}</link>\n\t<description>${feed_text(feed.description)}</description>\n")
+    out.push("\t<lastBuildDate>${date_text(feed.updated,"r",0)}</lastBuildDate>\n")
+    if !feed.comments { out.push("\t<language>${xml_text(feed.language)}</language>\n") }
+    out.push(feed.period_tags())
+    out.push("\t<generator>https://wordpress.org/?v=$COMPAT_VERSION</generator>\n${feed.head}")
+    for item in feed.entries { out.push(feed.rss_item(item)) }
+    if !feed.entries.is_empty() { out.push("\t") }
+    out.push("</channel>\n</rss>\n")
+    out
+}
+
+pub fn NewsFeed.encode(feed: NewsFeed) -> str {
+    let space=if feed.comments && feed.format=="atom" { " " } else { "" }
+    let xml="<?xml version=\"1.0\" encoding=\"UTF-8\"$space?>"
+    let body=match feed.format {
+        "atom" => feed.atom()
+        "rss" => feed.rss_legacy()
+        "rdf" => feed.rdf()
+        _ => feed.rss2()
+    }
+    xml.push(body)
+    feed_xml(xml)
+}

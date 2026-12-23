@@ -17,7 +17,7 @@ pub struct Comment {
     agent: str = ""
 }
 
-priv const COMMENT_FIELDS: str = "c.comment_ID,c.comment_post_ID,c.comment_parent,c.user_id,c.comment_author,c.comment_author_url,c.comment_author_email,c.comment_date,c.comment_date_gmt,c.comment_content,c.comment_type,c.comment_approved,p.post_type,p.post_date,p.post_name,c.comment_author_IP,c.comment_agent"
+pub const COMMENT_FIELDS: str = "c.comment_ID,c.comment_post_ID,c.comment_parent,c.user_id,c.comment_author,c.comment_author_url,c.comment_author_email,c.comment_date,c.comment_date_gmt,c.comment_content,c.comment_type,c.comment_approved,p.post_type,p.post_date,p.post_name,c.comment_author_IP,c.comment_agent"
 
 pub fn Comment.from_row(row: Vec<str>) -> Comment fails { DbError } {
     if row.len() < 15 { fail .Protocol }

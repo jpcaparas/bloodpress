@@ -11,8 +11,9 @@ pub fn redirect(status: u16, location: str) -> http.Response {
 priv fn masthead(site: Site, title: str, head: str, opening: str) -> str needs { Db } fails { DbError } {
     let home = esc(site.home)
     let label = esc(site.name)
+    let feed = esc(site.feed_link("rss2",false))
     let out = "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><title>$title</title>"
-    out.push("<meta name=\"theme-color\" content=\"#FFF6F0\"><link rel=\"icon\" type=\"image/svg+xml\" href=\"/bp-assets/brand/favicon.svg\"><link rel=\"stylesheet\" href=\"/bp-assets/folio.css\"><link rel=\"alternate\" type=\"application/rss+xml\" href=\"$home/feed/\">$head</head><body>$opening")
+    out.push("<meta name=\"theme-color\" content=\"#FFF6F0\"><link rel=\"icon\" type=\"image/svg+xml\" href=\"/bp-assets/brand/favicon.svg\"><link rel=\"stylesheet\" href=\"/bp-assets/folio.css\"><link rel=\"alternate\" type=\"application/rss+xml\" href=\"$feed\">$head</head><body>$opening")
     out.push("<header class=\"mast\"><a class=\"identity\" href=\"$home/\"><img src=\"/bp-assets/brand/bloodpress-mark-light.svg\" alt=\"\" width=\"36\" height=\"38\">$label</a><nav>")
     let menu = Selection { where_sql: "p.post_type='page' AND p.post_status='publish' AND p.post_parent=0", order: "p.menu_order,p.post_title", limit: 12 }
     for p in menu.posts()? {
@@ -28,6 +29,9 @@ pub fn front(req: Request, site: Site, mut vm: Machine) -> http.Response needs {
     if extensions && vm.flow is .Exit { return vm.web_response() }
     if !matched && (req.path=="/robots.txt" || req.has("robots") || req.has("sitemap") || req.path.ends_with(".xml")) {
         if vm.discovery_file(site,req)? is .Some(document) { return document }
+    }
+    if !matched && req.is_read() {
+        if feed_target(req,site) is .Some(target) { return vm.serve_feed(site,req,target)? }
     }
     let a=if matched {
         let query=vm.req.clone()
@@ -47,6 +51,7 @@ pub fn front(req: Request, site: Site, mut vm: Machine) -> http.Response needs {
     if extensions && vm.render_theme()? { return vm.web_response() }
     let home = esc(site.home)
     let name = esc(site.name)
+    let feed = esc(site.feed_link("rss2",false))
     let title = if a.missing { "Missing page &#8211; $name" }
         else if a.single { "${esc(a.posts[0].title)} &#8211; $name" }
         else if !a.heading.is_empty() { "${esc(a.heading)} &#8211; $name" }
@@ -92,7 +97,7 @@ pub fn front(req: Request, site: Site, mut vm: Machine) -> http.Response needs {
     }
     if a.more { out.push("<a href=\"${esc(a.page_link(site,a.page+1))}\">Earlier entries →</a>") }
     if a.page > 1 { out.push("<a href=\"${esc(a.page_link(site,a.page-1))}\">← Later entries</a>") }
-    out.push("</main><footer><b>$name</b><a href=\"$home/feed/\">RSS</a><a class=\"colophon\" href=\"${esc(site.base)}/wp-admin/\"><img src=\"/bp-assets/brand/bloodpress-logo-light.svg\" width=\"126\" height=\"32\" alt=\"Bloodpress\"></a></footer>")
+    out.push("</main><footer><b>$name</b><a href=\"$feed\">RSS</a><a class=\"colophon\" href=\"${esc(site.base)}/wp-admin/\"><img src=\"/bp-assets/brand/bloodpress-logo-light.svg\" width=\"126\" height=\"32\" alt=\"Bloodpress\"></a></footer>")
     if extensions {
         vm.action("wp_footer")?
         vm.print_assets("scripts",true)?
@@ -100,12 +105,22 @@ pub fn front(req: Request, site: Site, mut vm: Machine) -> http.Response needs {
     }
     out.push("</body></html>")
     let status: u16 = if a.missing { 404 } else { 200 }
-    let response = html(status, out).with_header("Link", "<${site.home}/wp-json/>; rel=\"https://api.w.org/\"")
-    if a.single && !a.missing {
-        let p = a.posts[0]
-        response = response.with_added_header("Link", "<${site.home}/wp-json/wp/v2/${p.kind}s/${p.id}>; rel=\"alternate\"; title=\"JSON\"; type=\"application/json\"")
-        response = response.with_added_header("Link", "<${site.home}/?p=${p.id}>; rel=shortlink")
-        if p.pings == "open" { response = response.with_header("X-Pingback", "${site.base}/xmlrpc.php") }
+    a.resource_links(site,html(status, out))
+}
+
+pub fn Archive.resource_links(a: Archive, site: Site, move response: http.Response) -> http.Response {
+    response=response.with_added_header("Link","<${site.api()}/>; rel=\"https://api.w.org/\"")
+    if a.missing || a.object_id==0 { return response }
+    let route=match a.kind {
+        "single" if !a.posts.is_empty() => posts_base(a.posts[0].kind)
+        "category" | "post_tag" => tax_route(a.kind)
+        "author" => "users"
+        _ => return response
+    }
+    response=response.with_added_header("Link","<${site.api()}/wp/v2/$route/${a.object_id}>; rel=\"alternate\"; title=\"JSON\"; type=\"application/json\"")
+    if a.single {
+        if !site.pattern.is_empty() { response=response.with_added_header("Link","<${site.home}/?p=${a.object_id}>; rel=shortlink") }
+        if a.posts[0].pings=="open" { response=response.with_header("X-Pingback","${site.base}/xmlrpc.php") }
     }
     response
 }

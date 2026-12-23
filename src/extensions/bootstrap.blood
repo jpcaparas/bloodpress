@@ -113,7 +113,7 @@ pub fn Machine.for_site(site: Site, req: Request, cfg: Config) -> Machine {
     let format=obj([("thousands_sep",text(",")),("decimal_point",text("."))]).php_array()
     let locale=vm.instance("WP_Locale",obj([("number_format",format),("text_direction",text("ltr"))]))
     vm.store_global("wp_locale",locale)
-    vm.store_global("wp_version",text("7.2"))
+    vm.store_global("wp_version",text(COMPAT_VERSION))
     vm.constants.put("REST_API_VERSION",text("2.0"))
     let query = http.Form.parse(req.query_string)
     let get = if req.is_read() { php_form(req.params,0) } else { php_form(query,0) }

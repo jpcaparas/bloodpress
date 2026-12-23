@@ -1,0 +1,219 @@
+namespace bloodpress
+
+pub struct FeedItem {
+    title: str
+    link: str
+    guid: str
+    author: str
+    author_url: str
+    published: str
+    modified: str
+    summary: str
+    body: str
+    terms: Vec<str> = []
+    replies: bool = false
+    total: u64 = 0
+    thread: str = ""
+    parent: str = ""
+    parent_guid: str = ""
+    extra: str = ""
+}
+
+pub struct NewsFeed {
+    title: str
+    url: str
+    link: str
+    description: str
+    language: str
+    format: str
+    comments: bool
+    short: bool
+    updated: str = ""
+    entries: Vec<FeedItem> = []
+    head: str = ""
+    period: str = "hourly"
+    frequency: str = "1"
+}
+
+pub fn Site.feed_limit(site: Site) -> u64 {
+    let n=number(site.option("posts_per_rss"))
+    if n==0 { 10 } else { std.num.min(1000u64,n) }
+}
+
+priv fn feed_rows(items: Vec<Post>) -> (Map<u64,User>,Map<u64,Vec<str>>) needs { Db } fails { DbError } {
+    let users=Map.new<u64,User>()
+    let terms=Map.new<u64,Vec<str>>()
+    if items.is_empty() { return (users,terms) }
+    let t=Db.prefix()
+    let ids: Vec<str>=[]
+    let authors: Vec<str>=[]
+    for p in items { ids.push("${p.id}"); authors.push("${p.author}") }
+    let people=query("SELECT ID,display_name,user_url FROM ${t}users WHERE ID IN (${sql_ids(authors)})",[])?
+    for row in people {
+        let id=number(row[0])
+        users.insert(id,User {id,name:row[1].clone(),url:row[2].clone()})
+    }
+    let rows=query("SELECT rel.object_id,term.name FROM ${t}term_relationships rel JOIN ${t}term_taxonomy tt ON tt.term_taxonomy_id=rel.term_taxonomy_id JOIN ${t}terms term ON term.term_id=tt.term_id WHERE rel.object_id IN (${sql_ids(ids)}) AND tt.taxonomy IN ('category','post_tag') ORDER BY tt.taxonomy,term.name",[])?
+    for row in rows {
+        let id=number(row[0])
+        let list=terms.lookup(id) ?? []
+        if !list.contains(row[1]) { list.push(row[1].clone()) }
+        terms.insert(id,list)
+    }
+    (users,terms)
+}
+
+priv fn Machine.feed_items(mut vm: Machine, mut feed: NewsFeed, site: Site, archive: Archive) needs { PhpHost } fails { DbError, PhpError } {
+    let (users,terms)=feed_rows(archive.posts)?
+    let extensions=!vm.frames.is_empty()
+    for p in archive.posts {
+        if post_time(p.modified_gmt)>post_time(feed.updated) { feed.updated=p.modified_gmt.clone() }
+        let author=users.lookup(p.author) ?? User {}
+        let link=p.link(site)
+        let title=texturize(p.title)
+        let body=""
+        let summary=""
+        let extra=""
+        if extensions {
+            vm.advance_post()?
+            title=vm.apply("the_title_rss",arr([text(vm.filtered_title(p)?)]),true)?.php_string()
+            link=vm.apply("the_permalink_rss",arr([text(link)]),true)?.php_string()
+        }
+        if p.password.is_empty() {
+            if extensions {
+                summary=vm.apply("the_excerpt_rss",arr([text(vm.filtered_excerpt(p)?)]),true)?.php_string()
+                if !feed.short {
+                    body=vm.apply("the_content_feed",arr([text(vm.filtered_content(p)?),text(feed.format)]),true)?.php_string()
+                }
+            } else {
+                summary=if p.excerpt.is_empty() { strip_tags(p.summary()).trim() } else { p.excerpt.clone() }
+                if !feed.short { body=p.body(site)? }
+            }
+        }
+        if extensions {
+            vm.action(if feed.format=="atom" { "atom_entry" } else { "${feed.format}_item" })?
+            extra=vm.drain()
+        }
+        let discuss=p.comments=="open" || p.comment_count>0
+        feed.entries.push(FeedItem {title,link:link.clone(),guid:p.guid.clone(),author:author.name.clone(),author_url:author.url.clone(),
+            published:p.gmt.clone(),modified:p.modified_gmt.clone(),summary,body,terms:terms.lookup(p.id) ?? [],
+            replies:discuss,total:p.comment_count,thread:site.feed_link(feed.format,false,link),extra})
+    }
+}
+
+priv fn Machine.discussion_items(mut vm: Machine, mut feed: NewsFeed, site: Site, archive: Archive) needs { PhpHost } fails { DbError, PhpError } {
+    let t=Db.prefix()
+    let sel=Selection {limit:site.feed_limit(),order:"c.comment_date_gmt DESC,c.comment_ID DESC"}
+    sel.offset=(archive.page-1)*sel.limit
+    sel.add("c.comment_approved='1' AND p.post_status='publish' AND p.post_password=''")
+    if archive.single {
+        if archive.posts.is_empty() { return }
+        sel.add("p.ID=${archive.posts[0].id}")
+    } else if archive.kind!="home" {
+        if archive.posts.is_empty() { return }
+        let ids: Vec<str>=[]
+        for p in archive.posts { ids.push("${p.id}") }
+        sel.add("p.ID IN (${sql_ids(ids)})")
+    } else { sel.add("p.post_type IN ('post','page')") }
+    let rows=query("SELECT $COMMENT_FIELDS,p.post_title,p.guid FROM ${t}comments c JOIN ${t}posts p ON c.comment_post_ID=p.ID WHERE ${sel.where_sql} ORDER BY ${sel.order} LIMIT ${sel.limit} OFFSET ${sel.offset}",sel.params)?
+    for row in rows {
+        let c=Comment.from_row(row)?
+        c.post.title=row[17].clone()
+        c.post.guid=row[18].clone()
+        if post_time(c.gmt)>post_time(feed.updated) { feed.updated=c.gmt.clone() }
+        let author=if c.name.is_empty() { "Anonymous" } else { c.name.clone() }
+        let title=if archive.single { "By: $author" } else { "Comment on ${c.post.title} by $author" }
+        let parent=c.post.link(site)
+        let reference=c.post.guid.clone()
+        if c.parent>0 { parent.push("#comment-${c.parent}"); reference.push("#comment-${c.parent}") }
+        let content=render_content(c.content)
+        let extra=""
+        if !vm.frames.is_empty() {
+            vm.post=c.post.clone()
+            vm.store_global("post",vm.instance("WP_Post",c.post.php_fields()))
+            vm.store_global("comment",vm.instance("WP_Comment",c.php_fields()))
+            content=vm.apply("comment_text_rss",arr([text(content)]),true)?.php_string()
+            vm.action(if feed.format=="atom" { "comment_atom_entry" } else { "commentrss2_item" })?
+            extra=vm.drain()
+        }
+        feed.entries.push(FeedItem {title,link:c.link(site),guid:"${c.post.guid}#comment-${c.id}",author,author_url:c.url.clone(),
+            published:c.gmt.clone(),modified:c.gmt.clone(),summary:esc(c.content),body:content,parent,parent_guid:reference,extra})
+    }
+}
+
+priv fn feed_title(site: Site, a: Archive, comments: bool) -> str {
+    if comments {
+        if a.single && !a.posts.is_empty() { return "Comments on: ${a.posts[0].title}" }
+        return "Comments for ${site.name}"
+    }
+    if a.missing && a.page>1 { return "Page not found – ${site.name}" }
+    if !a.search.is_empty() { return "Search Results for “${a.search}” – ${site.name}" }
+    if !a.heading.is_empty() { return "${a.heading} – ${site.name}" }
+    site.name.clone()
+}
+
+priv fn NewsFeed.response(feed: NewsFeed, req: Request, site: Site, a: Archive) -> http.Response {
+    let status:u16=if a.missing && a.page>1 { 404 } else { 200 }
+    let mime="${feed_type(feed.format)}; charset=UTF-8"
+    let date=date_text(feed.updated,r"D, d M Y H:i:s \G\M\T",0)
+    let tag="\"${std.enc.hex_str(std.crypto.md5(date))}\""
+    let match_tag=req.headers.get("if_none_match").at(0).php_string()
+    let match_time=req.headers.get("if_modified_since").at(0).php_string()
+    let fresh=!date.is_empty() && status==200 && (match_tag==tag || match_tag.is_empty() && match_time==date)
+    let response=if fresh { http.Response.status(304) } else { http.Response.text(status,feed.encode()) }
+    if !date.is_empty() { response=response.with_header("Last-Modified",date).with_header("ETag",tag) }
+    if !fresh { response=a.resource_links(site,move response) }
+    response.with_content_type(mime).with_header("X-Generator","Bloodpress")
+}
+
+pub fn Machine.serve_feed(mut vm: Machine, site: Site, req: Request, target: FeedTarget) -> http.Response needs { PhpHost } fails { DbError, PhpError } {
+    let query=if vm.frames.is_empty() { req.clone() } else { vm.req.clone() }
+    query.path=target.path.clone()
+    let a=public_query(query,site,true)?
+    a.redirect=""
+    let format=target.format
+    let comments=(target.comments || a.single && !req.has("withoutcomments")) && (format=="rss2" || format=="atom")
+    let active=!vm.frames.is_empty()
+    if active {
+        vm.req.params.push(("feed",format.clone()))
+        if comments { vm.req.params.push(("withcomments","1")) }
+        vm.archive=a.clone()
+        vm.prepare_loop()
+        let id=number(vm.get_global("wp_query").data)
+        vm.cells[id].put("is_feed",boolean(true))
+        vm.cells[id].put("is_comment_feed",boolean(comments))
+        let _=vm.apply("wp",arr([vm.get_global("wp")]),false)?
+        vm.action("template_redirect")?
+        if vm.flow is .Exit { return vm.web_response() }
+        let tag="do_feed_$format"
+        if vm.has_hook(tag,null()).truth() {
+            let _=vm.apply(tag,arr([boolean(comments),text(format)]),false)?
+            if vm.flow is .Exit || !vm.output.is_empty() { return vm.web_response() }
+        }
+    }
+    if feed_type(format)=="application/octet-stream" {
+        return http.Response.text(404,"<error><code>wp_die</code><message>Unknown feed format.</message><data><status>404</status></data></error>\n")
+            .with_content_type("text/xml; charset=UTF-8")
+    }
+    let uri=if req.original_path.is_empty() { "${site.mount}${req.path}" } else { req.uri() }
+    let url=std.url.parse(site.home) ?? fail DbError.Configuration
+    let language=site.option("WPLANG").replace("_","-")
+    let link=if a.single && !a.posts.is_empty() && a.posts[0].kind=="post" { a.posts[0].link(site) } else { site.home.clone() }
+    let feed=NewsFeed {title:feed_title(site,a,comments),url:"${url.origin()}$uri",link,
+        description:site.option("blogdescription"),language:if language.is_empty() { "en-US" } else { language },
+        format:format.clone(),comments,short:site.option("rss_use_excerpt")=="1" || format=="rss"}
+    if active {
+        feed.period=vm.apply("rss_update_period",arr([text(feed.period)]),true)?.php_string()
+        feed.frequency=vm.apply("rss_update_frequency",arr([text(feed.frequency)]),true)?.php_string()
+        feed.title=vm.apply("wp_title_rss",arr([text(feed.title)]),true)?.php_string()
+        let hook=if comments { if format=="atom" { "comments_atom_head" } else { "commentsrss2_head" } } else { "${format}_head" }
+        vm.action(hook)?
+        feed.head=vm.drain()
+    }
+    if comments { vm.discussion_items(mut feed,site,a)? }
+    else { vm.feed_items(mut feed,site,a)? }
+    if feed.updated.is_empty() {
+        feed.updated=scalar("SELECT MAX(post_modified_gmt) FROM ${Db.prefix()}posts WHERE post_type='post' AND post_status='publish'",[])?
+    }
+    feed.response(req,site,a)
+}

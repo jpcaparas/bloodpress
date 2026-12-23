@@ -22,7 +22,7 @@ pub fn Machine.bloginfo(vm: Machine, key: str) -> str {
         "description" => vm.site.option("blogdescription")
         "admin_email" => vm.site.option("admin_email")
         "charset" => if vm.site.option("blog_charset").is_empty() { "UTF-8" } else { vm.site.option("blog_charset") }
-        "version" => "7.2"
+        "version" => COMPAT_VERSION
         "html_type" => "text/html"
         "language" => {
             let code = vm.site.option("WPLANG")
@@ -31,9 +31,12 @@ pub fn Machine.bloginfo(vm: Machine, key: str) -> str {
         "stylesheet_url" => "${vm.site.base}/wp-content/themes/${vm.theme}/style.css"
         "stylesheet_directory" => "${vm.site.base}/wp-content/themes/${vm.theme}"
         "template_url" | "template_directory" => "${vm.site.base}/wp-content/themes/${vm.template}"
-        "rss2_url" => "${vm.site.home}/feed/"
-        "atom_url" => "${vm.site.home}/feed/atom/"
-        "comments_rss2_url" => "${vm.site.home}/comments/feed/"
+        "rss2_url" => vm.site.feed_link("rss2",false)
+        "rss_url" => vm.site.feed_link("rss",false)
+        "rdf_url" => vm.site.feed_link("rdf",false)
+        "atom_url" => vm.site.feed_link("atom",false)
+        "comments_atom_url" => vm.site.feed_link("atom",true)
+        "comments_rss2_url" => vm.site.feed_link("rss2",true)
         "pingback_url" => "${vm.site.base}/xmlrpc.php"
         _ => vm.site.name.clone()
     }
@@ -180,6 +183,7 @@ pub fn Machine.cms_api(mut vm: Machine, name: str, args: Val) -> Val needs { Php
             if vm.admin_menu_api(name,args)? is .Some(value) { return value }
             if vm.role_api(name,args)? is .Some(value) { return value }
             if vm.transient_api(name,args)? is .Some(value) { return value }
+            if vm.feed_links(name,args)? is .Some(value) { return value }
             if vm.links_api(name,args)? is .Some(value) { return value }
             if vm.post_write_api(name,args)? is .Some(value) { return value }
             if vm.object_terms_api(name,args)? is .Some(value) { return value }

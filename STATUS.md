@@ -149,6 +149,15 @@ is still unverified.
 - Site settings, published posts and pages, simple search, dated permalinks,
   category, tag, author and date archives, ID redirects, basic nested
   blocks and excerpts render through Folio.
+- Feed readers can follow `/feed/`, `/comments/feed/`, individual threads,
+  searches and archives with pretty links. Plain links use `?feed=rss2`
+  or `?feed=comments-rss2`. RSS 2, Atom, RDF and RSS 0.92 use live data,
+  moderation, excerpt settings and HTTP validators. The PHP hooks cover
+  feed links, headers and items. Enclosures and all custom feed formats
+  are still incomplete.
+- `/robots.txt` and `/wp-sitemap.xml` use site visibility and the configured
+  URL. Sitemaps include posts, pages, authors and tags and categories with
+  entries. Plain sites can request `?robots=1` and `?sitemap=index`.
 - The XML-RPC endpoint handles discovery, demo calls, bounded multicalls,
   site and user reads, including authenticated profiles. Use
   `system.listMethods` to inspect the current subset. Binary uploads,

@@ -72,9 +72,9 @@ priv fn Archive.singular(mut a: Archive, mut sel: Selection, site: Site, req: Re
 
 /// Map the incoming path and query variables to a shared query. A request
 /// can be a valid collection with no entries, or an absent object.
-pub fn public_query(req: Request, site: Site) -> Archive needs { Db } fails { DbError } {
+pub fn public_query(req: Request, site: Site, feed: bool = false) -> Archive needs { Db } fails { DbError } {
     let out = Archive {}
-    let limit = std.num.clamp(number(site.option("posts_per_page")),1,100)
+    let limit = if feed { site.feed_limit() } else { std.num.clamp(number(site.option("posts_per_page")),1,100) }
     let sel = Selection {limit:limit+1}
     sel.add("p.post_status='publish'")
     let path = out.split_page(req)
@@ -109,13 +109,13 @@ pub fn public_query(req: Request, site: Site) -> Archive needs { Db } fails { Db
     } else if !date.is_empty() && date.len() == path.split("/").len() || req.has("year") || req.has("monthnum") || req.has("day") || req.has("m") {
         out.by_date(mut sel,site,req,date)
     } else if path.is_empty() {
-        if site.option("show_on_front") == "page" && number(site.option("page_on_front")) != 0 && !req.has("post_type") {
+        if !feed && site.option("show_on_front") == "page" && number(site.option("page_on_front")) != 0 && !req.has("post_type") {
             out.singular(mut sel,site,req,path,number(site.option("page_on_front")))?
             return out
         }
         let kind = if req.get("post_type") == "page" { "page" } else { "post" }
         sel.filter("p.post_type=?",kind)
-        if kind == "post" {
+        if kind == "post" && !feed {
             let sticky = unserialize(site.option("sticky_posts")) ?? array()
             let ids: Vec<str> = []
             for item in sticky.items { if number(item.data) > 0 { ids.push(item.data.clone()) } }
@@ -125,6 +125,7 @@ pub fn public_query(req: Request, site: Site) -> Archive needs { Db } fails { Db
         out.singular(mut sel,site,req,path,0)?
         return out
     }
+    if feed { out.redirect="" }
     if out.missing || !out.redirect.is_empty() { return out }
     sel.offset = (out.page-1)*limit
     out.posts = sel.posts()?

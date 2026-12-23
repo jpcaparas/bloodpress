@@ -32,6 +32,8 @@ pub fn intrinsic(name: str) -> bool {
         "gzdeflate" | "gzinflate" | "zlib_encode" | "zlib_decode" => true
         "umask" => true
         "is_robots" | "is_favicon" | "is_trackback" | "is_embed" => true
+        "get_feed_link" | "get_default_feed" | "get_post_comments_feed_link" | "get_author_feed_link" => true
+        "get_category_feed_link" | "get_term_feed_link" | "get_tag_feed_link" | "feed_content_type" => true
         "is_comment_feed" | "is_tax" | "is_post_type_archive" | "is_time" => true
         "is_day" | "is_month" | "is_year" => true
         "wp_make_link_relative" | "set_url_scheme" => true

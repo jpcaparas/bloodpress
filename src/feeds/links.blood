@@ -1,0 +1,99 @@
+namespace bloodpress
+
+/// A feed is a view of an ordinary archive. Keep the incoming URL for the
+/// self link and pass the path before the feed suffix to the query layer.
+pub struct FeedTarget {
+    format: str
+    comments: bool = false
+    path: str = "/"
+}
+
+pub fn feed_target(req: Request, site: Site) -> Option<FeedTarget> {
+    let format=req.get("feed")
+    let path=std.text.trim_matches(req.path,"/")
+    let comments=req.has("withcomments") && req.get("withcomments")!="0"
+    if format.is_empty() {
+        if site.pattern.is_empty() || path.is_empty() { return .None }
+        let pieces=path.split("/")
+        let n=pieces.len()
+        format=pieces[n-1].clone()
+        match format {
+            "feed" | "rss2" | "rss" | "atom" | "rdf" => ()
+            _ => return .None
+        }
+        n-=1
+        if n>0 && pieces[n-1]=="feed" { n-=1 }
+        if n==1 && pieces[0]=="comments" { n=0; comments=true }
+        path=std.text.join(pieces.slice(0,n),"/")
+    } else if format.starts_with("comments-") {
+        comments=true
+        format=std.text.strip_prefix(format,"comments-") ?? ""
+    }
+    if format=="feed" { format="rss2" }
+    .Some(FeedTarget {format,comments,path:if path.is_empty() || path=="index.php" { "/" } else { "/$path/" }})
+}
+
+pub fn feed_type(format: str) -> str {
+    match format {
+        "atom" => "application/atom+xml"
+        "rdf" => "application/rdf+xml"
+        "rss" | "rss2" | "feed" => "application/rss+xml"
+        _ => "application/octet-stream"
+    }
+}
+
+pub fn Site.feed_link(site: Site, format: str, comments: bool, base: str = "") -> str {
+    let kind=if format.is_empty() || format=="feed" { "rss2" } else { format.clone() }
+    let home=if base.is_empty() { site.home.clone() } else { base.clone() }
+    if site.pattern.is_empty() || home.contains("?") {
+        let sep=if home.contains("?") { "&" } else { "/?" }
+        let prefix=if comments { "comments-" } else { "" }
+        return "$home${sep}feed=$prefix${encode(kind)}"
+    }
+    let prefix=if comments { "comments/" } else { "" }
+    let suffix=if kind=="rss2" { "" } else { "/${encode(kind)}" }
+    let tail=if site.pattern.ends_with("/") { "/" } else { "" }
+    "${no_slash(home)}/${prefix}feed$suffix$tail"
+}
+
+pub fn Machine.feed_links(mut vm: Machine, name: str, args: Val) -> Option<Val> needs { PhpHost } fails { PhpError } {
+    match name {
+        "get_default_feed" | "feed_content_type" | "get_feed_link" | "get_post_comments_feed_link" |
+        "get_author_feed_link" | "get_category_feed_link" | "get_tag_feed_link" | "get_term_feed_link" => ()
+        _ => return .None
+    }
+    let a=args.at(0)
+    let b=args.at(1)
+    let result=match name {
+        "get_default_feed" => vm.apply("default_feed",arr([text("rss2")]),true)?
+        "feed_content_type" => vm.apply("feed_content_type",arr([text(feed_type(a.data)),a]),true)?
+        "get_feed_link" => {
+            let typ=if !a.truth() { vm.apply("default_feed",arr([text("rss2")]),true)?.php_string() } else { a.php_string() }
+            let kind=std.text.strip_prefix(typ,"comments-") ?? typ.clone()
+            let url=vm.site.feed_link(kind,typ.starts_with("comments-"))
+            vm.apply("feed_link",arr([text(url),text(typ)]),true)?
+        }
+        "get_post_comments_feed_link" => {
+            let p=vm.post_arg(a)?
+            if p.id==0 { return .Some(text("")) }
+            let url=vm.site.feed_link(b.data,false,p.link(vm.site))
+            vm.apply("post_comments_feed_link",arr([text(url),uint(p.id),b]),true)?
+        }
+        "get_author_feed_link" => {
+            let author=(get_user(number(a.data)) ?? fail vm.error("Could not read author")) ?? return .Some(text(""))
+            let url=vm.site.feed_link(b.data,false,author.link(vm.site))
+            vm.apply("author_feed_link",arr([text(url),b]),true)?
+        }
+        "get_category_feed_link" | "get_tag_feed_link" | "get_term_feed_link" => {
+            let tax=if name=="get_category_feed_link" { "category" } else if name=="get_tag_feed_link" { "post_tag" } else { b.php_string() }
+            let format=if name=="get_term_feed_link" { args.at(2) } else { b }
+            let term=(lookup_term(tax,number(a.data),"") ?? fail vm.error("Could not read term")) ?? return .Some(text(""))
+            let address=term.link(vm.site) ?? fail vm.error("Could not link term")
+            let url=vm.site.feed_link(format.data,false,address)
+            let filter=if tax=="category" { "category_feed_link" } else if tax=="post_tag" { "tag_feed_link" } else { "taxonomy_feed_link" }
+            vm.apply(filter,arr([text(url),format,text(tax)]),true)?
+        }
+        _ => return .None
+    }
+    .Some(result)
+}

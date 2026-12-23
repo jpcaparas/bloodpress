@@ -1,0 +1,88 @@
+namespace bloodpress
+
+priv fn feed_body(r: http.Response) -> str fails { DbError } {
+    if r.body is .Text(content) { return content.clone() }
+    fail DbError.Missing
+}
+
+test "feed formats, validators, pages, comment moderation and protected entries" {
+    provide { std.sys.Host } {
+        let tmp=std.r#test.TempDir.with_prefix("bp-feed")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let cfg=Config {sqlite:"${tmp.path()}/db.sqlite",prefix:"journal_",writable:true,demo_password:"example for tests",url:"https://local.test/notes"}
+        prepare_demo(cfg)?
+        provide { PluginTransport.Offline, SQLite(cfg) } {
+            let site=Site.load(cfg)?
+            let vm=Machine {}
+            for (path,kind) in [("/feed/","rss"),("/comments/feed/","rss"),("/feed/rss/","rss"),("/feed/rdf/","rdf:RDF"),("/feed/atom/","feed"),("/before-the-ferry/feed/atom/","feed")] {
+                let r=front(Request {path:path.clone()},site,mut vm)?
+                assert r.status==200
+                let body=feed_body(r)?
+                let xml=parse_xml(body) ?? fail DbError.Missing
+                assert xml.name==kind && body.contains("/notes/before-the-ferry/") && !body.contains("rainy-thursday")
+                assert body.contains("railway bridge")==(path.contains("comments") || path.contains("before-the-ferry"))
+            }
+            let req=Request {path:"/feed/"}
+            let res=front(req,site,mut vm)?
+            for (name,header) in [("if_none_match","ETag"),("if_modified_since","Last-Modified")] {
+                let v=res.header(header) ?? fail DbError.Missing
+                let copy=req.clone()
+                copy.headers=object()
+                copy.headers.put(name,arr([text(v)]))
+                let fresh=front(copy,site,mut vm)?
+                assert fresh.status==304
+            }
+            site.options.insert("rss_use_excerpt","1")
+            site.options.insert("posts_per_rss","2")
+            site.options.insert("show_on_front","page")
+            site.options.insert("page_on_front","4")
+            let short=feed_body(front(req,site,mut vm)?)?
+            assert !short.contains("<content:encoded>") && short.contains("pocket-map") && !short.contains("borrowed-light")
+            req.params.push(("paged","2"))
+            let next=feed_body(front(req,site,mut vm)?)?
+            assert next.contains("borrowed-light") && !next.contains("pocket-map")
+            let discussion=Request {path:"/comments/feed/"}
+            let _=Db.query("UPDATE journal_comments SET comment_approved='0'",[])?
+            assert !feed_body(front(discussion,site,mut vm)?)?.contains("railway bridge")
+            let _=Db.query("UPDATE journal_comments SET comment_approved='1'",[])?
+            let _=Db.query("UPDATE journal_posts SET post_password='private' WHERE post_name='before-the-ferry'",[])?
+            assert !feed_body(front(discussion,site,mut vm)?)?.contains("railway bridge")
+            site.options.insert("rss_use_excerpt","0")
+            site.pattern=""
+            assert site.feed_link("atom",true)=="https://local.test/notes/?feed=comments-atom"
+            let plain=Request {params:[("feed","rss2")]}
+            let protected=feed_body(front(plain,site,mut vm)?)?
+            assert protected.contains("A pocket map of small things") && protected.contains("/?p=2") && !protected.contains("herons")
+            assert front(Request {params:[("feed","unknown")]},site,mut vm)?.status==404
+        }
+    }
+}
+
+test "feed extensions see query flags and can add metadata without breaking CDATA" {
+    let caption="Oceans & rivers ]]> <rising>"
+    let entry=parse_xml("<entry><title>${feed_data(caption)}</title></entry>") ?? fail DbError.Missing
+    assert entry.field("title")==caption
+    assert feed_xml("a\u{02}b\n🐋")=="ab\n🐋"
+    provide { std.sys.Host } {
+        let tmp=std.r#test.TempDir.with_prefix("bp-feed")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let cfg=Config {sqlite:"${tmp.path()}/db.sqlite",prefix:"notes_",writable:true,demo_password:"example for tests",url:"https://local.test/notes"}
+        prepare_demo(cfg)?
+        provide { PluginTransport.Offline, SQLite(cfg) } {
+            let site=Site.load(cfg)?
+            let req=Request {path:"/feed/"}
+            let full=Machine.for_site(site,req,cfg)
+            let _=full.run_source(r#"<?php
+                add_action('rss2_head',function(){
+                    if(is_feed('rss2') && !is_comment_feed()) echo '<source>'.get_feed_link('atom').'</source>';
+                });
+                add_filter('the_content_feed',function($body){return $body.'marked for feeds';});
+                add_action('rss2_item',function(){echo '<readers>open</readers>';});
+            "#,"newsletter.php")?
+            let body=feed_body(front(req,site,mut full)?)?
+            assert body.contains("<source>https://local.test/notes/feed/atom/</source>")
+            assert body.contains("marked for feeds") && body.contains("<readers>open</readers>")
+            assert parse_xml(body).is_some()
+        }
+    }
+}

@@ -1,0 +1,97 @@
+namespace bloodpress
+
+priv fn atom_time(value: str) -> str { date_text(value,r"Y-m-d\TH:i:s\Z",0) }
+
+priv fn NewsFeed.atom_entry(feed: NewsFeed, item: FeedItem) -> str {
+    let link=feed_text(item.link)
+    let out="\t<entry>\n"
+    if feed.comments {
+        out.push(item.title_tag(true))
+        out.push("\t\t<link rel=\"alternate\" href=\"$link\" type=\"text/html\" />\n\n")
+    }
+    out.push("\t\t<author>\n\t\t\t<name>${feed_text(item.author)}</name>\n")
+    let url=clean_link(item.author_url)
+    if feed.comments {
+        if !url.is_empty() { out.push("\t\t\t<uri>${feed_text(url)}</uri>\n") }
+        out.push("\t\t</author>\n\n")
+    } else {
+        if !url.is_empty() { out.push("\t\t\t\t\t\t\t<uri>${feed_text(url)}</uri>\n\t\t\t\t") }
+        out.push("\t\t</author>\n\n")
+        out.push("\t\t<title type=\"html\">${feed_data(item.title)}</title>\n")
+        out.push("\t\t<link rel=\"alternate\" type=\"text/html\" href=\"$link\" />\n\n")
+    }
+    out.push("\t\t<id>${feed_text(item.guid)}</id>\n\t\t<updated>${atom_time(item.modified)}</updated>\n")
+    out.push("\t\t<published>${atom_time(item.published)}</published>\n")
+    if !feed.comments {
+        for term in item.terms {
+            out.push("\t\t<category scheme=\"${feed_text(feed.link)}\" term=\"${esc(term)}\" />\n")
+        }
+    }
+    if !feed.comments || feed.short { out.push("\t\t<summary type=\"html\">${feed_data(item.summary)}</summary>\n") }
+    out.push("\n")
+    if !feed.short {
+        out.push("\t\t\t\t\t<content type=\"html\" xml:base=\"$link\">${feed_data(item.body)}</content>\n\t\t\n")
+    }
+    if feed.comments {
+        out.push("\t\t\t\t\t<thr:in-reply-to ref=\"${feed_text(item.parent_guid)}\" href=\"${feed_text(item.parent)}\" type=\"text/html\" />\n\t\t")
+    } else if item.replies {
+        out.push("\t\t\t\t\t<link rel=\"replies\" type=\"text/html\" href=\"$link#comments\" thr:count=\"${item.total}\" />\n")
+        out.push("\t\t\t<link rel=\"replies\" type=\"application/atom+xml\" href=\"${feed_text(item.thread)}\" thr:count=\"${item.total}\" />\n")
+        out.push("\t\t\t<thr:total>${item.total}</thr:total>\n\t")
+    }
+    out.push("\t\t${item.extra}</entry>\n")
+    out
+}
+
+pub fn NewsFeed.atom(feed: NewsFeed) -> str {
+    let url=feed_text(feed.url)
+    let out="<feed\n\txmlns=\"http://www.w3.org/2005/Atom\"\n\txml:lang=\"${esc(feed.language)}\"\n\txmlns:thr=\"http://purl.org/syndication/thread/1.0\"\n\t>\n"
+    out.push("\t<title type=\"text\">${feed.heading()}</title>\n\t<subtitle type=\"text\">${feed_text(feed.description)}</subtitle>\n\n")
+    out.push("\t<updated>${atom_time(feed.updated)}</updated>\n\n")
+    out.push("\t<link rel=\"alternate\" type=\"text/html\" href=\"${feed_text(feed.link)}\" />\n")
+    let self_link="\t<link rel=\"self\" type=\"application/atom+xml\" href=\"$url\" />\n"
+    if feed.comments { out.push("${self_link}\t<id>$url</id>\n") }
+    else { out.push("\t<id>$url</id>\n$self_link\n\t") }
+    out.push("<generator uri=\"https://wordpress.org/\" version=\"$COMPAT_VERSION\">WordPress</generator>\n${feed.head}")
+    for item in feed.entries { out.push(feed.atom_entry(item)) }
+    out.push("\t</feed>\n")
+    out
+}
+
+pub fn NewsFeed.rss_legacy(feed: NewsFeed) -> str {
+    let out="<rss version=\"0.92\">\n<channel>\n\t<title>${feed.heading()}</title>\n\t<link>${feed_text(feed.link)}</link>\n"
+    out.push("\t<description>${feed_text(feed.description)}</description>\n\t<lastBuildDate>${date_text(feed.updated,"r",0)}</lastBuildDate>\n")
+    out.push("\t<docs>http://backend.userland.com/rss092</docs>\n\t<language>${xml_text(feed.language)}</language>\n")
+    out.push("\t<!-- generator=\"WordPress/$COMPAT_VERSION\" -->\n${feed.head}\n")
+    for item in feed.entries {
+        out.push("\t<item>\n${item.title_tag(false)}\t\t<description>${feed_data(item.summary)}</description>\n")
+        out.push("\t\t<link>${feed_text(item.link)}</link>\n\t\t\t${item.extra}</item>\n")
+    }
+    out.push("</channel>\n</rss>\n")
+    out
+}
+
+pub fn NewsFeed.rdf(feed: NewsFeed) -> str {
+    let home=feed_text(feed.link)
+    let out="<rdf:RDF\n\txmlns=\"http://purl.org/rss/1.0/\"\n\txmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\"\n"
+    out.push("\txmlns:dc=\"http://purl.org/dc/elements/1.1/\"\n\txmlns:sy=\"http://purl.org/rss/1.0/modules/syndication/\"\n")
+    out.push("\txmlns:admin=\"http://webns.net/mvcb/\"\n\txmlns:content=\"http://purl.org/rss/1.0/modules/content/\"\n\t>\n")
+    out.push("<channel rdf:about=\"$home\">\n\t<title>${feed.heading()}</title>\n\t<link>$home</link>\n")
+    out.push("\t<description>${feed_text(feed.description)}</description>\n\t<dc:date>${atom_time(feed.updated)}\t</dc:date>\n")
+    out.push(feed.period_tags())
+    out.push("\t<sy:updateBase>2000-01-01T12:00+00:00</sy:updateBase>\n\t<admin:generatorAgent rdf:resource=\"https://wordpress.org/?v=$COMPAT_VERSION\" />\n${feed.head}")
+    out.push("\t<items>\n\t\t<rdf:Seq>\n")
+    for item in feed.entries { out.push("\t\t\t\t\t<rdf:li rdf:resource=\"${feed_text(item.link)}\"/>\n") }
+    out.push("\t\t\t\t</rdf:Seq>\n\t</items>\n</channel>\n")
+    for item in feed.entries {
+        let link=feed_text(item.link)
+        out.push("<item rdf:about=\"$link\">\n\t<title>${feed_text(item.title)}</title>\n\t<link>$link</link>\n\n")
+        out.push("\t<dc:creator>${feed_data(item.author)}</dc:creator>\n\t<dc:date>${atom_time(item.published)}</dc:date>\n\t\t")
+        for term in item.terms { out.push("\t<dc:subject>${feed_data(term)}</dc:subject>\n") }
+        out.push("\n\t\t\t<description>${feed_data(item.summary)}</description>\n")
+        if !feed.short { out.push("\t\t<content:encoded>${feed_data(item.body)}</content:encoded>\n") }
+        out.push("\t\n\t${item.extra}</item>\n")
+    }
+    out.push("</rdf:RDF>\n")
+    out
+}
