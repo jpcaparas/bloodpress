@@ -1,0 +1,73 @@
+namespace bloodpress
+
+pub fn cli_help() needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln("Bloodpress\n  serve [PORT] | demo [PORT] | demo-password\n  php-run FILE [ARGS ...] | php-lint FILE ...\n  [--demo] site | option get NAME | option update NAME VALUE\n  [--demo] plugin list | plugin activate SLUG | plugin deactivate SLUG\n  [--demo] theme list | theme activate SLUG\n  [--demo] eval-file FILE [ARGS ...]")
+}
+
+pub fn site_cli(cfg: Config, args: Vec<str>, start: u64) -> u8 needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Stdio } fails { DbError, PhpError, std.sys.IoError } {
+    let command = args.get_cloned(start) ?? ""
+    let verb = args.get_cloned(start+1) ?? ""
+    let key = args.get_cloned(start+2) ?? ""
+    let site = Site.load(cfg)?
+    if command == "site" {
+        std.sys.Stdio.write_out("${site.name}\n")?
+        return 0
+    }
+    if command == "option" && !key.is_empty() {
+        if verb == "get" {
+            let rows = query("SELECT option_value FROM ${Db.prefix()}options WHERE option_name=?",[key.clone()])?
+            if rows.is_empty() { return 1 }
+            let value = rows[0][0].clone()
+            let decoded = unserialize(value) ?? text(value)
+            std.sys.Stdio.write_out(if decoded.kind is .Text { "${decoded.data}\n" } else { "${decoded.json()}\n" })?
+            return 0
+        }
+        if verb == "update" && start+3 < args.len() {
+            if !Db.writable() { fail DbError.ReadOnly }
+            put_option(key,args[start+3])?
+            return 0
+        }
+    }
+    let req = Request {now:std.sys.Clock.wall().ns}
+    let vm = Machine.for_site(site,req,cfg.content)
+    vm.constants.put("WP_CLI",boolean(true))
+    if command == "plugin" || command == "theme" {
+        let catalog = if command == "plugin" { plugins(site,cfg.content) } else { themes(site,cfg.content) }
+        if verb == "list" {
+            std.sys.Stdio.write_out("slug\tstatus\tversion\tfile\n")?
+            for ext in catalog {
+                let status = if ext.active { "active" } else { "inactive" }
+                std.sys.Stdio.write_out("${ext.slug()}\t$status\t${ext.version}\t${ext.key}\n")?
+            }
+            return 0
+        }
+        if !key.is_empty() && (verb == "activate" || command == "plugin" && verb == "deactivate") {
+            if !Db.writable() { fail DbError.ReadOnly }
+            for ext in catalog {
+                if key != ext.key && key != ext.slug() { continue }
+                if ext.active != (verb == "activate") {
+                    vm.load_extensions()?
+                    if ext.theme { vm.switch_theme(ext)? }
+                    else { vm.plugin_status(ext.key,verb == "activate")? }
+                }
+                std.sys.Stdio.write_out("${vm.output}${ext.name} ${verb}d\n")?
+                return 0
+            }
+            std.sys.Stdio.eprintln("Unknown $command '$key'")
+            return 1
+        }
+    }
+    if command == "eval-file" && !verb.is_empty() {
+        vm.load_extensions()?
+        let params = array()
+        for i in start+2..args.len() { params.push(text(args[i])) }
+        vm.store_global("args",params)
+        let _ = vm.run_file(verb,false)?
+        if vm.flow is .Throw { fail vm.error("Uncaught PHP exception") }
+        std.sys.Stdio.write_out(vm.output)?
+        if vm.flow is .Exit && vm.result.kind is .Int { return (number(vm.result.data) & 255).to_u8() }
+        return 0
+    }
+    cli_help()
+    2
+}

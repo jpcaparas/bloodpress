@@ -1,0 +1,128 @@
+namespace bloodpress
+
+pub fn Machine.for_site(site: Site, req: Request, content: str) -> Machine {
+    let vm = Machine.new()
+    vm.site = site.clone()
+    vm.req = req.clone()
+    vm.content = std.path.normalize(content)
+    let style = site.option("stylesheet")
+    let template = site.option("template")
+    if extension_path(style) { vm.theme = style }
+    if extension_path(template) { vm.template = template }
+    if vm.template.is_empty() { vm.template = vm.theme.clone() }
+    let root = std.path.parent(vm.content) ?? "."
+    vm.constants.put("ABSPATH",text("${no_slash(root)}/"))
+    vm.constants.put("WP_CONTENT_DIR",text(vm.content))
+    vm.constants.put("WP_CONTENT_URL",text("${site.base}/wp-content"))
+    vm.constants.put("WP_PLUGIN_DIR",text("${vm.content}/plugins"))
+    vm.constants.put("WP_PLUGIN_URL",text("${site.base}/wp-content/plugins"))
+    vm.constants.put("WPMU_PLUGIN_DIR",text("${vm.content}/mu-plugins"))
+    vm.constants.put("WPINC",text("wp-includes"))
+    vm.constants.put("WP_DEBUG",boolean(false))
+    vm.constants.put("WP_ENVIRONMENT_TYPE",text("local"))
+    vm.constants.put("WP_USE_THEMES",boolean(!req.admin() && req.route().is_none()))
+    if req.admin() { vm.constants.put("WP_ADMIN",boolean(true)) }
+    if req.route().is_some() { vm.constants.put("REST_REQUEST",boolean(true)) }
+    for (name,seconds) in [("MINUTE",60u64),("HOUR",3600u64),("DAY",86400u64),("WEEK",604800u64),("MONTH",2592000u64),("YEAR",31536000u64)] {
+        vm.constants.put("${name}_IN_SECONDS",uint(seconds))
+    }
+    for key in ["OBJECT","OBJECT_K","ARRAY_A","ARRAY_N"] { vm.constants.put(key,text(key)) }
+    vm.store_global("wp_version",text("7.2"))
+    let get = array()
+    let post = array()
+    for (k,v) in req.params {
+        if req.is_read() { get.put(k,text(v)) }
+        else { post.put(k,text(v)) }
+    }
+    vm.store_global("_GET",get)
+    vm.store_global("_POST",post)
+    vm.store_global("_REQUEST",req.payload().php_array())
+    vm.store_global("_COOKIE",array())
+    vm.store_global("_FILES",array())
+    let server = array()
+    server.put("REQUEST_URI",text(req.path))
+    server.put("REQUEST_METHOD",text(method_name(req.method)))
+    server.put("HTTP_HOST",text(std.text.strip_prefix(site.origin(),"http://") ?? (std.text.strip_prefix(site.origin(),"https://") ?? "")))
+    server.put("HTTPS",text(if site.secure() { "on" } else { "" }))
+    vm.store_global("_SERVER",server)
+    vm
+}
+
+pub fn Machine.load_extensions(mut vm: Machine) needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+    let dir = "${vm.content}/mu-plugins"
+    for mu in php_files(dir,false) {
+        let _ = vm.run_file("$dir/$mu",true)?
+        let _ = vm.apply("mu_plugin_loaded",arr([text("$dir/$mu")]),false)?
+    }
+    vm.action("muplugins_loaded")?
+    let plugins = vm.site.active_plugins()
+    for file in plugins {
+        let path = "${vm.content}/plugins/$file"
+        if !(std.sys.Fs.exists(path) ?? false) { continue }
+        let _ = vm.run_file(path,true)?
+        let _ = vm.apply("plugin_loaded",arr([text(path)]),false)?
+    }
+    vm.action("plugins_loaded")?
+    vm.action("setup_theme")?
+    let theme_dirs = [vm.theme.clone(),vm.template.clone()]
+    for key in theme_dirs {
+        if key.is_empty() || key == "folio" { continue }
+        let path = "${vm.content}/themes/$key/functions.php"
+        if std.sys.Fs.exists(path) ?? false { let _ = vm.run_file(path,true)? }
+    }
+    vm.action("after_setup_theme")?
+    vm.action("widgets_init")?
+    vm.action("init")?
+    vm.action("wp_loaded")?
+    if vm.req.admin() { vm.action("admin_init")? }
+    if vm.flow is .Throw { fail vm.error("Uncaught extension exception") }
+}
+
+pub fn Machine.plugin_status(mut vm: Machine, key: str, active: bool) needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+    if !Db.writable() { fail vm.error("Open a writable copy to change plugins") }
+    let current = vm.site.active_plugins()
+    if current.contains(key) == active { return }
+    let next: Vec<str> = []
+    for plugin in current { if plugin != key { next.push(plugin.clone()) } }
+    if active {
+        if !extension_path(key) || !key.ends_with(".php") { fail vm.error("Invalid plugin path") }
+        let path = "${vm.content}/plugins/$key"
+        let source = read_php(path)?
+        if extension_info(source,key,false,false).is_none() { fail vm.error("Missing plugin header") }
+        let _ = vm.run_file(path,true)?
+        let _ = vm.apply("activate_plugin",arr([text(key),boolean(false)]),false)?
+        let _ = vm.apply("activate_$key",arr([boolean(false)]),false)?
+        next.push(key.clone())
+        next.sort()
+    } else {
+        let _ = vm.apply("deactivate_plugin",arr([text(key),boolean(false)]),false)?
+        let _ = vm.apply("deactivate_$key",arr([boolean(false)]),false)?
+    }
+    if !(vm.flow is .Normal) { fail vm.error("Plugin stopped during state change") }
+    let encoded = strings(next).serialized()
+    put_option("active_plugins",encoded) ?? fail vm.error("Could not save plugin state")
+    vm.site.options.insert("active_plugins",encoded)
+    let _ = vm.apply(if active { "activated_plugin" } else { "deactivated_plugin" },arr([text(key),boolean(false)]),false)?
+}
+
+pub fn Machine.switch_theme(mut vm: Machine, selected: Extension) needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+    if !Db.writable() || !selected.theme || !extension_path(selected.key) { fail vm.error("Cannot switch theme on this site") }
+    let parent = if selected.parent.is_empty() { selected.key.clone() } else { selected.parent.clone() }
+    if !extension_path(parent) { fail vm.error("Invalid parent theme") }
+    if parent != "folio" {
+        let dir = "${vm.content}/themes/$parent"
+        if !(std.sys.Fs.exists("$dir/index.php") ?? false) && !(std.sys.Fs.exists("$dir/templates/index.html") ?? false) {
+            fail vm.error("Missing theme index template")
+        }
+    }
+    let old = vm.theme.clone()
+    begin_write() ?? fail vm.error("Unable to write theme settings")
+    errdefer rollback_write()
+    for (key,value) in [("stylesheet",selected.key.clone()),("template",parent.clone()),("current_theme",selected.name.clone()),("theme_switched",old.clone())] {
+        put_option(key,value) ?? fail vm.error("Could not write $key")
+    }
+    commit_write() ?? fail vm.error("Unable to commit theme settings")
+    vm.theme = selected.key.clone()
+    vm.template = parent
+    let _ = vm.apply("switch_theme",arr([text(selected.name),text(selected.key),text(old)]),false)?
+}

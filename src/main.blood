@@ -39,7 +39,7 @@ priv layer Server(cfg: Config, reg: Registry, keys: SigningKeys): http.App needs
     fn handle(mut req: http.Request) -> http.Response {
         handle_http(req, cfg, reg, keys) catch {
             e => {
-                std.sys.Stdio.eprintln("Database error: $e")
+                std.sys.Stdio.eprintln("Bloodpress: $e")
                 http.Response.text(500, "Bloodpress could not load this site.")
             }
         }
@@ -53,6 +53,7 @@ pub fn main() -> u8 {
             let command = args.get_cloned(0) ?? "serve"
             if command == "php-run" { return run_php(args) }
             if command == "php-lint" { return lint_php(args) }
+            if command == "help" || command == "--help" { cli_help(); return 0 }
             let cfg = config()?
             if command == "demo-password" {
                 reset_demo_password(demo_config(8080))?
@@ -71,16 +72,22 @@ pub fn main() -> u8 {
                     http.serve(port.to_u16()) ?? return 1
                 }
             } else {
-                provide { MySQL(cfg) } {
-                    let site = Site.load(cfg)?
-                    std.sys.Stdio.write_out("${site.name}\n")?
+                let start = if command == "--demo" { 1u64 } else { 0u64 }
+                if start == 1 { cfg = demo_config(number(env("BP_PORT","8080"))) }
+                if !cfg.sqlite.is_empty() {
+                    return provide { SQLite(cfg) } { site_cli(cfg,args,start)? }
                 }
+                return provide { MySQL(cfg) } { site_cli(cfg,args,start)? }
             }
             0
         } catch {
             std.sys.IoError { .. } => 1
+            PhpError { file, line, detail } => {
+                std.sys.Stdio.eprintln("$file:$line: $detail")
+                1
+            }
             e => {
-                std.sys.Stdio.eprintln("Database error: $e")
+                std.sys.Stdio.eprintln("Bloodpress: $e")
                 1
             }
         }

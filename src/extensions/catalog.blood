@@ -1,0 +1,122 @@
+namespace bloodpress
+
+pub struct Extension {
+    key: str
+    name: str
+    version: str = ""
+    description: str = ""
+    author: str = ""
+    uri: str = ""
+    author_uri: str = ""
+    parent: str = ""
+    minimum: str = ""
+    php: str = ""
+    domain: str = ""
+    active: bool = false
+    theme: bool = false
+}
+
+pub fn extension_path(path: str) -> bool {
+    if path.is_empty() || path.contains("\\") || path.contains(":") || path.contains("\u{0}") { return false }
+    for leaf in path.split("/") {
+        if leaf.is_empty() || leaf.starts_with(".") { return false }
+        for c in leaf.chars() { if c < 32 || c == 127 { return false } }
+    }
+    true
+}
+
+priv fn headers(source: str) -> Val {
+    let values = array()
+    let end = std.num.min(8192,source.len())
+    while !source.is_char_boundary(end) { end -= 1 }
+    for line in source[0..end].clone().split("\n") {
+        let pos = line.find(":") ?? continue
+        let key = std.text.lower(line[0..pos].clone().trim())
+        let i: u64 = 0
+        while i < key.len() && (key.byte(i) == 47 || key.byte(i) == 42 || key.byte(i) == 35 || key.byte(i) == 32 || key.byte(i) == 9) { i += 1 }
+        if i == key.len() { continue }
+        let label = key[i..key.len()].clone()
+        if values.has(label) { continue }
+        let tail = line[pos+1..line.len()].clone().trim()
+        let close = tail.find("*/") ?? tail.len()
+        values.put(label,text(tail[0..close].clone().trim()))
+    }
+    values
+}
+
+pub fn extension_info(source: str, key: str, theme: bool, active: bool) -> Option<Extension> {
+    let metadata = headers(source)
+    let name = metadata.str_at(if theme { "theme name" } else { "plugin name" })
+    if name.is_empty() { return .None }
+    .Some(Extension {
+        key:key.clone(),name,version:metadata.str_at("version"),description:metadata.str_at("description"),
+        author:metadata.str_at("author"), author_uri:metadata.str_at("author uri"),
+        uri:metadata.str_at(if theme { "theme uri" } else { "plugin uri" }),
+        parent:metadata.str_at("template"),domain:metadata.str_at("text domain"),
+        minimum:metadata.str_at("requires at least"),php:metadata.str_at("requires php"),active,theme
+    })
+}
+
+pub fn Site.active_plugins(site: Site) -> Vec<str> {
+    let list: Vec<str> = []
+    let raw = unserialize(site.option("active_plugins")) ?? array()
+    for item in raw.items {
+        if item.kind is .Text && item.data.ends_with(".php") && extension_path(item.data) { list.push(item.data.clone()) }
+    }
+    list
+}
+
+pub fn php_files(dir: str, nested: bool) -> Vec<str> needs { std.sys.Fs } {
+    let files: Vec<str> = []
+    let entries = std.sys.Fs.list(dir) ?? return files
+    for item in entries {
+        if !extension_path(item.name) { continue }
+        if item.kind is .File && item.name.ends_with(".php") { files.push(item.name.clone()) }
+        if nested && item.kind is .Dir {
+            let sub = php_files(std.path.join(dir,item.name),false)
+            for file in sub { files.push("${item.name}/$file") }
+        }
+    }
+    files.sort()
+    files
+}
+
+pub fn plugins(site: Site, content: str) -> Vec<Extension> needs { std.sys.Fs } {
+    let result: Vec<Extension> = []
+    let dir = std.path.join(content,"plugins")
+    let active = site.active_plugins()
+    for path in php_files(dir,true) {
+        let code = read_php(std.path.join(dir,path)) ?? continue
+        if extension_info(code,path,false,active.contains(path)) is .Some(plugin) { result.push(plugin.clone()) }
+    }
+    result
+}
+
+pub fn themes(site: Site, content: str) -> Vec<Extension> needs { std.sys.Fs } {
+    let selected = site.option("stylesheet")
+    let result: Vec<Extension> = [Extension {key:"folio",name:"Folio",version:"0.1.0",description:"A quiet journal with a type-led layout.",theme:true,active:selected=="folio"}]
+    let dir = std.path.join(content,"themes")
+    let entries = std.sys.Fs.list(dir) ?? return result
+    for item in entries {
+        if !(item.kind is .Dir) || !extension_path(item.name) || item.name == "folio" { continue }
+        let style = std.sys.Fs.read_text("$dir/${item.name}/style.css") ?? continue
+        if extension_info(style,item.name,true,item.name == selected) is .Some(theme) { result.push(theme.clone()) }
+    }
+    result
+}
+
+pub fn Extension.slug(e: Extension) -> str {
+    if e.theme { return e.key.clone() }
+    let path = std.text.strip_suffix(e.key,".php") ?? e.key.clone()
+    let first = path.find("/") ?? return path
+    path[0..first].clone()
+}
+
+test "read plugin file headers with CRLF, comment prefixes and colon-bearing URLs" {
+    let source = "<?php\r\n/**\r\n * Plugin Name: Issue Index\r\n * Version: 0.9\r\n * Plugin URI: https://example.test/plugin\r\n */"
+    let plugin = extension_info(source,"issue/main.php",false,true) ?? fail NotFound {}
+    assert plugin.name == "Issue Index" && plugin.version == "0.9"
+    assert plugin.uri == "https://example.test/plugin"
+    assert plugin.slug() == "issue"
+    assert !extension_path("plugins/../config.php") && !extension_path("/other/index.php")
+}
