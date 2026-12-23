@@ -2,10 +2,11 @@ namespace bloodpress
 
 pub fn merge_arrays(lists: Val, preserve: bool) -> Val {
     let out = array()
+    let next: u64=0
     for list in lists.items {
         for i in 0..list.items.len() {
             let key = list.keys[i]
-            if !preserve && is_integer(key) { out.push(list.at(i)) }
+            if !preserve && is_integer(key) { out.put("$next",list.at(i)); next+=1 }
             else { out.put(key,list.at(i)) }
         }
     }

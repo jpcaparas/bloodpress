@@ -10,6 +10,15 @@ pub fn native_class(name: str) -> bool {
 /// Keep in sync with the native PHP and site dispatchers.
 pub fn intrinsic(name: str) -> bool {
     match name {
+        "reset" | "key" | "current" | "pos" => true
+        "end" | "next" | "prev" | "key_exists" => true
+        "array_key_exists" | "array_key_first" | "array_key_last" | "array_is_list" => true
+        "array_shift" | "array_unshift" | "array_push" | "array_pop" => true
+        "array_splice" | "array_slice" | "array_fill" | "array_fill_keys" => true
+        "array_combine" | "array_search" | "array_diff_key" | "array_diff_assoc" => true
+        "array_intersect_key" | "array_intersect_assoc" | "array_flip" | "array_count_values" => true
+        "array_unique" | "array_reverse" | "array_chunk" | "array_column" => true
+        "array_change_key_case" | "array_sum" | "array_product" | "array_reduce" => true
         "file_exists" | "is_file" | "is_dir" | "is_readable" => true
         "is_writable" | "is_writeable" | "is_executable" | "filetype" => true
         "filemtime" | "filectime" | "filesize" | "fileperms" => true

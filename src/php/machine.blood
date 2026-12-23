@@ -50,6 +50,7 @@ pub struct Machine {
     generators: Vec<PhpGenerator> = []
     generator_ids: Map<u64,u64> = Map.new<u64,u64>()
     cells: Vec<Val> = []
+    array_positions: Map<u64,i64> = Map.new<u64,i64>()
     statics: Map<str,u64> = Map.new<str,u64>()
     constants: Val = array()
     functions: Map<str,PhpFunction> = Map.new<str,PhpFunction>()

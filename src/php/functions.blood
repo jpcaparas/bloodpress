@@ -3,6 +3,7 @@ namespace bloodpress
 pub struct Arguments {
     items: Val = array()
     references: Vec<u64> = []
+    targets: Map<u64,Location> = Map.new<u64,Location>()
 }
 
 pub fn Machine.declare_function(mut vm: Machine, id: u64, owner: str) -> Val fails { PhpError } {
@@ -42,6 +43,22 @@ pub fn Machine.declare_function(mut vm: Machine, id: u64, owner: str) -> Val fai
 }
 
 pub fn Machine.eval_args(mut vm: Machine, kids: Vec<u64>) -> Arguments needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+    vm.collect_args(kids,"")?
+}
+
+priv fn output_argument(name: str, i: u64) -> bool {
+    match name {
+        "array_shift" | "array_pop" | "array_unshift" | "array_push" | "array_splice" | "array_walk" | "array_walk_recursive" |
+        "sort" | "rsort" | "asort" | "arsort" | "usort" | "uasort" | "uksort" | "ksort" | "krsort" | "shuffle" | "natsort" | "natcasesort" => i==0
+        "str_replace" | "str_ireplace" => i==3
+        "preg_match" | "preg_match_all" => i==2
+        "preg_replace" | "preg_replace_callback" => i==4
+        "parse_str" => i==1
+        _ => false
+    }
+}
+
+priv fn Machine.collect_args(mut vm: Machine, kids: Vec<u64>, name: str) -> Arguments needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
     let args = Arguments {}
     for i in 1..kids.len() {
         let id = kids[i]
@@ -55,10 +72,15 @@ pub fn Machine.eval_args(mut vm: Machine, kids: Vec<u64>) -> Arguments needs { D
             }
         } else {
             let expr = if node.op is .Named { node.kids[0] } else { id }
-            let value = vm.eval(expr)?
+            let base = vm.program.code[expr].clone()
+            let value=if base.op is .Subscript | .Member | .StaticMember && output_argument(name,i-1) {
+                let loc=vm.location(expr)?
+                let before=vm.read_at(loc)
+                args.targets.insert(i-1,loc)
+                before
+            } else { vm.eval(expr)? }
             if node.op is .Named { args.items.put(node.data,value) }
             else { args.items.push(value) }
-            let base = vm.program.code[expr].clone()
             if base.op is .Variable { args.references.push(vm.local(base.data)) }
             else { args.references.push(0) }
         }
@@ -176,6 +198,7 @@ pub fn Machine.call_node(mut vm: Machine, ins: Instruction) -> Val needs { Db, s
         let id = ins.kids[1]
         if vm.program.code[id].op is .Spread && vm.program.code[id].kids[0] == 0 { return callback }
     }
-    let args = vm.eval_args(ins.kids)?
+    let callee=std.text.lower(std.text.strip_prefix(callback.data,"\\") ?? callback.data.clone())
+    let args = vm.collect_args(ins.kids,callee)?
     vm.dispatch_call(callback,args)?
 }

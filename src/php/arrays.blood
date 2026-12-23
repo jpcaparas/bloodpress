@@ -1,0 +1,294 @@
+namespace bloodpress
+
+priv fn append_part(mut out: Val, items: Val, start: u64, end: u64, preserve: bool, mut next: u64) {
+    for i in start..end {
+        let key=items.keys[i]
+        if !preserve && is_integer(key) {
+            out.keys.push("$next")
+            next+=1
+        } else { out.keys.push(key.clone()) }
+        out.items.push(items.at(i))
+    }
+}
+
+pub fn array_slice(items: Val, offset: i64, length: Val, preserve: bool) -> Val {
+    let (start,end)=php_range(items.items.len(),offset,length)
+    let next: u64=0
+    let out=array()
+    append_part(mut out,items,start,end,preserve,mut next)
+    out
+}
+
+priv fn Machine.mutate_array(mut vm: Machine, name: str, args: Arguments) -> Val {
+    let list=args.items.at(0)
+    let n=list.items.len()
+    if name=="array_pop" {
+        if n==0 { return null() }
+        let value=list.items.pop() ?? return null()
+        let _=list.keys.pop() ?? return null()
+        vm.return_arg(args,0,list)
+        return value
+    }
+    if name=="array_push" {
+        let next=number(list.next_index())
+        for i in 1..args.items.items.len() {
+            list.keys.push("$next")
+            list.items.push(args.items.at(i))
+            next+=1
+        }
+        let len=list.items.len()
+        vm.return_arg(args,0,list)
+        return uint(len)
+    }
+    let shift=name=="array_shift"
+    let front=name=="array_unshift"
+    let cut=if front { (0u64,0u64) } else if shift { (0u64,std.num.min(n,1)) }
+        else { php_range(n,args.items.at(1).int(),args.items.at(2)) }
+    let extra=if front { args.items.tail(1) } else if shift { array() } else { args.items.at(3).php_array() }
+    let out=array()
+    let next: u64=0
+    append_part(mut out,list,0,cut.0,false,mut next)
+    for item in extra.items {
+        out.keys.push("$next")
+        out.items.push(item.clone())
+        next+=1
+    }
+    append_part(mut out,list,cut.1,n,false,mut next)
+    let result=if front { uint(out.items.len()) } else if shift { list.at(0) }
+        else { array_slice(list,cut.0.to_i64(),uint(cut.1-cut.0),false) }
+    vm.return_arg(args,0,out)
+    result
+}
+
+priv fn Machine.array_position(mut vm: Machine, name: str, args: Arguments) -> Val {
+    let cell=args.references.get_cloned(0) ?? 0
+    let items=vm.deref(args.items.at(0))
+    let len=items.items.len().to_i64()
+    let old=vm.array_positions.lookup(cell) ?? 0
+    let index=match name {
+        "reset" => 0i64
+        "end" => len-1
+        "next" => old+1
+        "prev" => old-1
+        _ => old
+    }
+    if cell!=0 { vm.array_positions.insert(cell,index) }
+    if index<0 || index>=len { return if name=="key" { null() } else { boolean(false) } }
+    if name=="key" { php_index(items.keys[index.to_u64()]) } else { items.at(index.to_u64()) }
+}
+
+priv fn array_combine_keys(keys: Val, values: Val, fill: bool) -> Val {
+    let out=array()
+    if !fill && keys.items.len()!=values.items.len() { return boolean(false) }
+    for i in 0..keys.items.len() {
+        let key=keys.items[i].php_string()
+        out.put(key,if fill { values.clone() } else { values.at(i) })
+    }
+    out
+}
+
+priv fn array_select_keys(items: Val, needle: Val, filtered: bool, strict: bool) -> Val {
+    let out=array()
+    for i in 0..items.items.len() {
+        if !filtered || php_equal(items.items[i],needle,strict) { out.push(php_index(items.keys[i])) }
+    }
+    out
+}
+
+priv fn set_operation(name: str, args: Val) -> Val {
+    let input=args.at(0)
+    let intersect=name.starts_with("array_intersect")
+    let keyed=name.ends_with("_key")
+    let assoc=name.ends_with("_assoc")
+    let out=array()
+    for i in 0..input.items.len() {
+        let key=input.keys[i]
+        let item=input.items[i]
+        let keep=true
+        for j in 1..args.items.len() {
+            let list=args.items[j]
+            let found=if keyed { list.has(key) }
+                else if assoc { list.has(key) && item.php_string()==list.get(key).php_string() }
+                else { list.items.any({ candidate => item.php_string()==candidate.php_string() }) }
+            if intersect!=found { keep=false; break }
+        }
+        if keep { out.put(key,item.clone()) }
+    }
+    out
+}
+
+priv fn Machine.array_map_values(mut vm: Machine, args: Val) -> Val needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+    let callback=args.at(0)
+    let keep=args.items.len()==2
+    let out=array()
+    let len: u64=0
+    for i in 1..args.items.len() { len=std.num.max(len,args.items[i].items.len()) }
+    for row in 0..len {
+        let values=array()
+        for i in 1..args.items.len() { values.push(args.items[i].at(row)) }
+        let entry=if callback.kind is .Null {
+            if keep { values.at(0) } else { values }
+        } else { vm.invoke(callback,values)? }
+        if keep { out.put(args.items[1].keys[row],entry) }
+        else { out.push(entry) }
+    }
+    out
+}
+
+pub fn Machine.array_api(mut vm: Machine, name: str, args: Arguments) -> Option<Val> needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+    if !name.starts_with("array_") {
+        return match name {
+            "reset" | "key" | "current" | "pos" | "end" | "next" | "prev" => .Some(vm.array_position(name,args))
+            "in_array" | "key_exists" => vm.array_api(if name=="in_array" { "array_in" } else { "array_key_exists" },args)?
+            _ => .None
+        }
+    }
+    let a=args.items.at(0)
+    let b=args.items.at(1)
+    let c=args.items.at(2)
+    let n=a.items.len()
+    let result=match name {
+        "array_merge" | "array_replace" => merge_arrays(args.items,name=="array_replace")
+        "array_keys" => array_select_keys(a,b,args.items.items.len()>1,c.truth())
+        "array_values" => arr(a.items.clone())
+        "array_key_exists" => boolean(b.has(a.php_key()))
+        "array_key_first" | "array_key_last" => if n==0 { null() } else { php_index(a.keys[if name=="array_key_first" { 0 } else { n-1 }]) }
+        "array_is_list" => boolean(a.is_list())
+        "array_shift" | "array_unshift" | "array_push" | "array_pop" | "array_splice" => vm.mutate_array(name,args)
+        "array_slice" => array_slice(a,b.int(),c,args.items.at(3).truth())
+        "array_fill" => {
+            if b.int()<0 || b.int()>100000 { fail vm.error("Invalid array length") }
+            let out=array()
+            let index=a.int()
+            for _ in 0..b.int().to_u64() {
+                out.keys.push("$index")
+                out.items.push(c.clone())
+                if index==9223372036854775807 { break }
+                index+=1
+            }
+            out
+        }
+        "array_fill_keys" | "array_combine" => array_combine_keys(a,b,name=="array_fill_keys")
+        "array_in" | "array_search" => {
+            for i in 0..b.items.len() {
+                if php_equal(a,b.items[i],c.truth()) {
+                    return .Some(if name=="array_in" { boolean(true) } else { php_index(b.keys[i]) })
+                }
+            }
+            boolean(false)
+        }
+        "array_diff" | "array_diff_key" | "array_diff_assoc" | "array_intersect" | "array_intersect_key" | "array_intersect_assoc" => set_operation(name,args.items)
+        "array_flip" | "array_count_values" => {
+            let out=array()
+            for i in 0..n {
+                let item=a.items[i]
+                if !(item.kind is .Int | .Text) { continue }
+                let key=item.php_key()
+                let value=if name=="array_flip" { php_index(a.keys[i]) } else { integer(out.get(key).int()+1) }
+                out.put(key,value)
+            }
+            out
+        }
+        "array_unique" => {
+            let seen=Map.new<str,u64>()
+            let out=array()
+            for i in 0..n {
+                let key=if b.int()==1 { "${a.items[i].float()}" } else { a.items[i].php_string() }
+                if seen.contains(key) { continue }
+                seen.insert(key,1)
+                out.put(a.keys[i],a.at(i))
+            }
+            out
+        }
+        "array_reverse" => {
+            let out=array()
+            let next: u64=0
+            for i in 0..n { append_part(mut out,a,n-i-1,n-i,b.truth(),mut next) }
+            out
+        }
+        "array_chunk" => {
+            if b.int()<1 { fail vm.error("Invalid chunk length") }
+            let out=array()
+            let i: u64=0
+            while i<n {
+                out.push(array_slice(a,i.to_i64(),b,c.truth()))
+                i+=b.int().to_u64()
+            }
+            out
+        }
+        "array_column" => {
+            let out=array()
+            for entry in a.items {
+                let item=vm.deref(entry)
+                if !(b.kind is .Null) && !item.has(b.php_key()) { continue }
+                let value=if b.kind is .Null { entry.clone() } else { item.get(b.php_key()) }
+                if !(c.kind is .Null) && item.has(c.php_key()) { out.put(item.get(c.php_key()).php_key(),value) }
+                else { out.put(out.next_index(),value) }
+            }
+            out
+        }
+        "array_change_key_case" => {
+            let out=array()
+            for i in 0..n {
+                let key=if b.int()==1 { std.text.ascii_upper_str(a.keys[i]) } else { std.text.ascii_lower_str(a.keys[i]) }
+                out.put(key,a.at(i))
+            }
+            out
+        }
+        "array_sum" | "array_product" => {
+            let out=integer(if name=="array_sum" { 0 } else { 1 })
+            let op=if name=="array_sum" { "+" } else { "*" }
+            for item in a.items { out=php_binary(op,out,item) ?? fail vm.error("Non-numeric array element") }
+            out
+        }
+        "array_map" => vm.array_map_values(args.items)?
+        "array_filter" => {
+            let out=array()
+            for i in 0..n {
+                let item=a.at(i)
+                let keep=if b.kind is .Null { item.truth() }
+                    else {
+                        let params=match c.int() {
+                            1=>arr([item.clone(),php_index(a.keys[i])])
+                            2=>arr([php_index(a.keys[i])])
+                            _=>arr([item.clone()])
+                        }
+                        vm.invoke(b,params)?.truth()
+                    }
+                if keep { out.put(a.keys[i],item) }
+            }
+            out
+        }
+        "array_reduce" => {
+            let carry=c.clone()
+            for item in a.items { carry=vm.invoke(b,arr([carry,item.clone()]))? }
+            carry
+        }
+        _ => return .None
+    }
+    .Some(result)
+}
+
+test "PHP arrays update nested arguments, preserve map keys and invoke callbacks" {
+    provide { std.sys.Host, NoSite } {
+        let vm=Machine.new()
+        let output=vm.run_source(r#"<?php
+            $map=['one'=>null,'two'=>5,'three'=>8];
+            $box=['stack'=>['a','b','c']];
+            $pop=array_pop($box['stack']);
+            array_unshift($box['stack'],'z');
+            array_push($box['stack'],'d');
+            $removed=array_splice($box['stack'],1,2,['x','y']);
+            $arr=[3,5,3,9];
+            $first=reset($map);
+            $after=next($map);
+            return [array_key_exists('one',$map),array_keys($map),array_values(array_unique($arr)),$pop,$box,$removed,
+                $first,$after,key($map),end($map),array_sum($arr),array_slice($arr,-2),
+                array_column([['k'=>'red','v'=>9],['k'=>'blue','v'=>7]],'v','k'),
+                array_filter($map,fn($k)=>$k==='two',ARRAY_FILTER_USE_KEY),
+                array_map(fn($a,$b)=>$a+$b,[1,2],[3,4]),array_reduce([1,2,3],fn($sum,$n)=>$sum+$n,0),
+                array_keys(array_merge(['name'=>'oak',6=>'a'],[10=>'b']))];
+        "#,"arrays.php")?
+        assert output.json()==r#"[true,["one","two","three"],[3,5,9],"c",{"stack":["z","x","y","d"]},["a","b"],null,5,"two",8,20,[3,9],{"red":9,"blue":7},{"two":5},[4,6],6,["name",0,1]]"#
+    }
+}

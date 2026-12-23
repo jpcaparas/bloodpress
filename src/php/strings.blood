@@ -92,7 +92,10 @@ priv fn translated(s: str, source: Val, dest: Val) -> str {
 
 pub fn Machine.return_arg(mut vm: Machine, args: Arguments, index: u64, move value: Val) {
     let cell=args.references.get_cloned(index) ?? 0
-    if cell!=0 { vm.cells[cell]=value }
+    if cell!=0 {
+        let _=vm.array_positions.remove(cell)
+        vm.cells[cell]=value
+    } else if args.targets.lookup(index) is .Some(loc) { vm.set_at(loc,value,false) }
 }
 
 priv fn Machine.replace_string(mut vm: Machine, source: str, search: str, replacement: str, insensitive: bool, mut count: u64) -> str fails { PhpError } {
