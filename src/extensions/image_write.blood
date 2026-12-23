@@ -1,0 +1,94 @@
+namespace bloodpress
+
+priv fn Machine.write_thumbnail(vm: Machine, file: Attachment, picture: Picture, mut managed: Val) -> Option<Val> needs { Db, std.sys.Fs } {
+    let stem=media_stem(file.path)
+    let prefix="$stem-${picture.width}x${picture.height}"
+    let relative="$prefix.${picture.extension}"
+    let owned=false
+    for entry in managed.items { if entry.data==relative { owned=true; break } }
+    let target=upload_path(vm.site,relative,true) ?? return .None
+    if owned {
+        if !vm.write_local(target,picture.bytes.view_of(),false) { return .None }
+    } else {
+        relative=write_media(vm.site,prefix,picture.extension,picture.bytes.view_of()) ?? return .None
+        managed.push(text(relative))
+    }
+    let name=std.path.file_name(relative) ?? return .None
+    .Some(obj([("file",text(name)),("width",uint(picture.width)),("height",uint(picture.height)),
+        ("mime-type",text(media_mime(picture.extension))),("filesize",uint(picture.bytes.len()))]).php_array())
+}
+
+priv fn Machine.generate_sizes(mut vm: Machine, id: u64, path: str, missing_only: bool) -> Val needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+    if !Db.writable() { return array() }
+    let record=get_attachment(id,vm.site) ?? fail vm.error("Unable to retrieve attachment")
+    let file=record ?? return array()
+    if !extension_path(file.path) { return array() }
+    let attached=vm.attachment_path(file,false)
+    let original=vm.attachment_path(file,true)
+    let resolved=std.path.normalize(path)
+    if resolved!=std.path.normalize(attached) && resolved!=std.path.normalize(original) { return array() }
+    let bytes=vm.read_local(resolved) ?? return array()
+    let picture=image.decode(bytes.view_of(),media_caps()) ?? return array()
+    let details=file.details.php_array()
+    details.put("file",text(file.path))
+    details.put("width",uint(picture.w.to_u64()))
+    details.put("height",uint(picture.h.to_u64()))
+    details.put("filesize",uint(bytes.len()))
+    if !details.has("image_meta") { details.put("image_meta",image_defaults()) }
+    let sizes=if missing_only { details.get("sizes").php_array() } else { array() }
+    details.put("sizes",sizes.clone())
+    let registered=vm.intermediate_sizes()?
+    let allowed=vm.apply("intermediate_image_sizes_advanced",arr([registered,details.clone(),uint(id)]),true)?
+    let list=post_meta(id,"_bp_media_files") ?? fail vm.error("Unable to read media file list")
+    let owned=unserialize(list) ?? array()
+    let managed=owned.php_array()
+    let ext=media_extension(file.path)
+    for key in allowed.keys {
+        if sizes.has(key) { continue }
+        let spec=size_fields(key,allowed.get(key))
+        let thumbnail=make_picture(picture,spec,ext) ?? continue
+        let saved=vm.write_thumbnail(file,thumbnail,mut managed) ?? continue
+        sizes.put(key,saved)
+    }
+    if managed.items.len()!=owned.items.len() {
+        set_post_meta(id,"_bp_media_files",managed.serialized()) ?? fail vm.error("Could not save media file list")
+    }
+    details.put("sizes",sizes)
+    vm.apply("wp_generate_attachment_metadata",arr([details,uint(id),text(if missing_only { "update" } else { "create" })]),true)?
+}
+
+priv fn Machine.update_image_metadata(mut vm: Machine, id: u64, data: Val) -> Val needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+    if !Db.writable() { return boolean(false) }
+    let p=vm.post_arg(uint(id))?
+    if p.kind!="attachment" { return boolean(false) }
+    let value=vm.apply("wp_update_attachment_metadata",arr([data.clone(),uint(id)]),true)?
+    let method=if value.truth() { "update_post_meta" } else { "delete_post_meta" }
+    let changes=arr([uint(id),text("_wp_attachment_metadata")])
+    if value.truth() { changes.push(slash_fields(value,false,0)) }
+    vm.metadata_api(method,changes)? ?? boolean(false)
+}
+
+pub fn Machine.image_write_api(mut vm: Machine, name: str, args: Val) -> Option<Val> needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+    let result=match name {
+        "wp_generate_attachment_metadata" => vm.generate_sizes(vm.post_id(args.at(0)),args.at(1).php_string(),false)?
+        "wp_update_attachment_metadata" => vm.update_image_metadata(vm.post_id(args.at(0)),args.at(1))?
+        "wp_update_image_subsizes" | "wp_create_image_subsizes" => {
+            let update=name=="wp_update_image_subsizes"
+            let id=vm.post_id(args.at(if update { 0 } else { 1 }))
+            let path=if update {
+                let info=get_attachment(id,vm.site) ?? fail vm.error("Could not load attachment")
+                let record=info ?? return .Some(vm.registration_error("invalid_attachment","Attachment unavailable."))
+                vm.attachment_path(record,true)
+            } else { args.at(0).data }
+            let metadata=vm.generate_sizes(id,path,update)?
+            if metadata.truth() { let _=vm.update_image_metadata(id,metadata)? }
+            metadata
+        }
+        "wp_delete_file" => {
+            let filtered=vm.apply(name,arr([args.at(0)]),true)?
+            vm.file_change_api("unlink",arr([filtered])) ?? boolean(false)
+        }
+        _ => return .None
+    }
+    .Some(result)
+}

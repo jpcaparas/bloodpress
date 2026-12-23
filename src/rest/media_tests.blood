@@ -32,6 +32,24 @@ test "attachment files, derived sizes, metadata, edited copies and links share o
             let original = post_meta(id,"_wp_attached_file")?
             let path = upload_path(site,original,false) ?? fail DbError.Missing
             assert std.sys.Fs.read(path)? == req.upload.bytes
+            let derivative="${media_stem(path)}-1x1.png"
+            let pixels=std.sys.Fs.read(derivative)?
+            std.sys.Fs.remove(derivative)?
+            let vm=Machine.for_site(site,req,cfg)
+            vm.store_global("attachment",uint(id))
+            let restored=vm.run_source(r#"<?php
+                require_once ABSPATH.'wp-admin/includes/image.php';
+                $original=wp_get_original_image_path($attachment);
+                $editor=wp_get_image_editor($original);
+                $target=$editor->generate_filename('1x1');
+                $before=file_exists($target);
+                $data=wp_generate_attachment_metadata($attachment,$original);
+                wp_update_attachment_metadata($attachment,$data);
+                return [$before,file_exists($target),$data['sizes']['thumbnail']['width'],
+                    wp_get_attachment_metadata($attachment)['file']===_wp_relative_upload_path($original)];
+            "#,"regenerate.php")?
+            assert restored.json()=="[false,true,1,true]"
+            assert std.sys.Fs.read(derivative)?==pixels && std.sys.Fs.read(path)?==req.upload.bytes
             let collision = api_request(reg,site,req,route)?
             assert collision.data.str_at("source_url").ends_with("/sample-image-1.png")
             req.upload = Upload {}
@@ -47,7 +65,7 @@ test "attachment files, derived sizes, metadata, edited copies and links share o
             req.json = obj([("force",boolean(true))])
             assert api_request(reg,site,req,item)?.data.flag("deleted")
             assert post_meta(1,"_thumbnail_id")?.is_empty()
-            assert !std.sys.Fs.exists(path)?
+            assert !std.sys.Fs.exists(path)? && !std.sys.Fs.exists(derivative)?
             assert api_request(reg,site,Request {},item)?.status==404
             assert !post_meta(number(collision.data.str_at("id")),"_wp_attached_file")?.is_empty()
         }

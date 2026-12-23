@@ -49,6 +49,7 @@ pub fn Machine.native_method(mut vm: Machine, receiver: Val, class: str, method:
         vm.cells[number(receiver.data)].put("data",args.at(0))
         return null()
     }
+    if class.eq_ignore_ascii_case("WP_Image_Editor") { return vm.image_editor_method(object,key,args)? }
     if class.eq_ignore_ascii_case("Closure") {
         if key=="bind" { return vm.bind_closure(args.at(0),args.at(1),if args.items.len()>2 { args.at(2) } else { text("static") })? }
         if key=="bindto" { return vm.bind_closure(receiver,args.at(0),if args.items.len()>1 { args.at(1) } else { text("static") })? }

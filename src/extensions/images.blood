@@ -1,0 +1,124 @@
+namespace bloodpress
+
+pub fn Machine.attachment_path(vm: Machine, file: Attachment, original: bool) -> str needs { std.sys.Fs } {
+    let relative=file.path.clone()
+    let leaf=file.details.str_at("original_image")
+    if original && extension_path(leaf) && !leaf.contains("/") {
+        let parent=std.path.parent(relative) ?? ""
+        relative=if parent.is_empty() { leaf.clone() } else { "$parent/$leaf" }
+    }
+    upload_path(vm.site,relative,false) ?? ""
+}
+
+priv fn Machine.file_image_info(vm: Machine, path: str) -> Val needs { std.sys.Fs } {
+    let bytes=vm.read_local(path) ?? return null()
+    let header=image.inspect(bytes.view_of(),media_caps()) ?? return null()
+    let size=obj([("width",uint(header.w.to_u64())),("height",uint(header.h.to_u64()))]).php_array()
+    obj([("file",text(path)),("size",size),("mime_type",text(header.format.mime()))])
+}
+
+pub fn Machine.image_editor_method(vm: Machine, editor: Val, name: str, args: Val) -> Val fails { PhpError } {
+    let size=editor.get("size")
+    if name=="get_size" { return size }
+    let suffix="${size.str_at("width")}x${size.str_at("height")}"
+    if name=="get_suffix" { return text(suffix) }
+    if name=="generate_filename" {
+        let path=editor.str_at("file")
+        let parent=std.path.parent(path) ?? "."
+        if args.at(0).truth() { suffix=args.at(0).php_string() }
+        if args.at(1).truth() { parent=args.at(1).php_string() }
+        let stem=media_stem(std.path.file_name(path) ?? "")
+        let ext=if args.at(2).truth() { args.at(2).php_string() } else { media_extension(path) }
+        return text("${no_slash(parent)}/$stem-$suffix.$ext")
+    }
+    fail vm.error("Unknown image editor method $name")
+}
+
+priv fn upload_types() -> Val {
+    let types=array()
+    for extensions in ["jpg|jpeg|jpe","png","gif","webp","txt","pdf","mp3","mp4|m4v","ogg|oga"] {
+        types.put(extensions,text(media_mime(extensions.split("|")[0])))
+    }
+    types
+}
+
+pub fn Machine.images_api(mut vm: Machine, name: str, args: Val) -> Option<Val> needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+    let result=match name {
+        "wp_basename" => {
+            let path=args.at(0).php_string().replace("\\","/")
+            let leaf=std.path.file_name(path) ?? ""
+            text(if args.at(1).truth() { std.text.strip_suffix(leaf,args.at(1).data) ?? leaf.clone() } else { leaf.clone() })
+        }
+        "wp_get_mime_types" | "get_allowed_mime_types" => {
+            let types=vm.apply("mime_types",arr([upload_types()]),true)?
+            if name=="get_allowed_mime_types" { vm.apply("upload_mimes",arr([types,args.at(0)]),true)? } else { types }
+        }
+        "wp_check_filetype" => {
+            let ext=media_extension(args.at(0).data)
+            let types=if args.at(1).truth() { args.at(1) } else { upload_types() }
+            let mime=boolean(false)
+            for key in types.keys { if key.split("|").contains(ext) { mime=types.get(key); break } }
+            obj([("ext",if mime.truth() { text(ext) } else { boolean(false) }),("type",mime)]).php_array()
+        }
+        "wp_image_editor_supports" => {
+            let settings=args.at(0)
+            let mime=settings.str_at("mime_type")
+            let supported=mime.is_empty() || mime=="image/png" || mime=="image/jpeg" || mime=="image/gif" || mime=="image/webp"
+            let methods: Vec<str>=["resize","crop","rotate","flip","get_size","multi_resize","save","generate_filename"]
+            for method in settings.get("methods").items {
+                if !methods.contains(method.data) { supported=false }
+            }
+            boolean(supported)
+        }
+        "wp_get_image_editor" | "file_is_displayable_image" | "wp_getimagesize" => {
+            let data=vm.file_image_info(args.at(0).php_string())
+            if name=="file_is_displayable_image" { boolean(data.truth()) }
+            else if name=="wp_getimagesize" {
+                if !data.truth() { return .Some(boolean(false)) }
+                let size=data.get("size")
+                let mime=data.str_at("mime_type")
+                let kind=match mime { "image/gif"=>1u64,"image/jpeg"=>2,"image/png"=>3,"image/webp"=>18,_=>0 }
+                let values=arr([size.get("width"),size.get("height"),uint(kind),text("width=\"${size.str_at("width")}\" height=\"${size.str_at("height")}\"")])
+                values.put("mime",text(mime))
+                values
+            } else if !data.truth() { vm.registration_error("image_no_editor","Could not read this image.") }
+            else { vm.instance("WP_Image_Editor",data) }
+        }
+        "_wp_relative_upload_path" | "_wp_get_attachment_relative_path" => {
+            let path=std.path.normalize(args.at(0).php_string())
+            let root=std.path.normalize("${vm.site.content_dir}/uploads")
+            let relative=std.text.strip_prefix(path,"$root/") ?? path.clone()
+            if name=="_wp_relative_upload_path" { vm.apply(name,arr([text(relative),text(path)]),true)? }
+            else { text(std.path.parent(relative) ?? "") }
+        }
+        "get_post_mime_type" | "wp_attachment_is_image" | "wp_attachment_is" => {
+            let p=vm.post_arg(args.at(if name=="wp_attachment_is" { 1 } else { 0 }))?
+            let kind=if name=="wp_attachment_is" { args.at(0).data } else { "image" }
+            if p.id==0 { boolean(false) }
+            else if name=="get_post_mime_type" { text(p.mime) }
+            else { boolean(p.kind=="attachment" && (p.mime.starts_with("$kind/") || p.mime.ends_with("/$kind"))) }
+        }
+        "wp_get_attachment_metadata" | "get_attached_file" | "wp_get_original_image_path" | "wp_get_attachment_url" |
+        "wp_get_attachment_image_src" | "wp_get_attachment_image_url" | "wp_get_attachment_image" => {
+            let id=vm.post_id(args.at(0))
+            let record=get_attachment(id,vm.site) ?? fail vm.error("Could not retrieve attachment")
+            let file=record ?? return .Some(boolean(false))
+            let filtered=if name=="wp_get_attachment_metadata" {
+                if file.details.items.is_empty() { boolean(false) } else { file.details.clone() }
+            } else if name=="wp_get_attachment_url" { text(file.url) }
+            else if name=="get_attached_file" || name=="wp_get_original_image_path" {
+                let path=vm.attachment_path(file,name=="wp_get_original_image_path")
+                if path.is_empty() { boolean(false) } else { text(path) }
+            } else {
+                let size=if args.at(1).truth() { args.at(1).data } else { "thumbnail" }
+                if name=="wp_get_attachment_image_url" { return .Some(text(file.source(size))) }
+                if name=="wp_get_attachment_image" { return .Some(text(file.image_tag(id,size))) }
+                arr([text(file.source(size)),uint(file.dimension(size,"width")),uint(file.dimension(size,"height")),boolean(file.details.get("sizes").has(size))])
+            }
+            if (name=="get_attached_file" || name=="wp_get_attachment_metadata" || name=="wp_get_original_image_path") && args.at(1).truth() { filtered }
+            else { vm.apply(name,arr([filtered,uint(id),args.at(1),args.at(2)]),true)? }
+        }
+        _ => return .None
+    }
+    .Some(result)
+}

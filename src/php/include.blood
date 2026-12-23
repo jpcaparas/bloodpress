@@ -33,6 +33,19 @@ pub fn Machine.include_path(mut vm: Machine, path: str, operation: str) -> Val n
     let dir = std.path.parent(caller) ?? "."
     let full = std.path.normalize(path)
     let root = std.path.normalize(vm.content)
+    // PHP plugins explicitly include groups of core functions. Bloodpress
+    // has these built in. An include must never open another CMS's files.
+    let base=vm.constants.str_at("ABSPATH")
+    if !base.is_empty() {
+        for module in ["admin","image","media","file","plugin","post","taxonomy","user"] {
+            if full==std.path.normalize("${base}wp-admin/includes/$module.php") {
+                let key="builtin:$full"
+                if operation.ends_with("_once") && vm.data.has(key) { return boolean(true) }
+                vm.data.put(key,boolean(true))
+                return uint(1)
+            }
+        }
+    }
     if !full.starts_with("/") && !full.starts_with("$root/") {
         full = std.path.normalize(std.path.join(dir,path))
     }

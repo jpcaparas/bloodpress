@@ -40,7 +40,7 @@ pub fn upload_path(site: Site, relative: str, create: bool) -> Option<str> needs
     .Some(path)
 }
 
-priv fn write_media(site: Site, path: str, ext: str, bytes: [u8]) -> str needs { std.sys.Fs } fails { DbError } {
+pub fn write_media(site: Site, path: str, ext: str, bytes: [u8]) -> str needs { std.sys.Fs } fails { DbError } {
     for i in 0..1000 {
         let suffix = if i==0 { "" } else { "-$i" }
         let relative = "$path$suffix.$ext"
@@ -67,7 +67,7 @@ pub fn discard_files(site: Site, files: Val) needs { std.sys.Fs } {
     }
 }
 
-priv fn image_defaults() -> Val {
+pub fn image_defaults() -> Val {
     let fields = array()
     for name in ["aperture","credit","camera","caption","created_timestamp","copyright","focal_length","iso","shutter_speed","title","orientation"] {
         fields.put(name,text(if name=="aperture" || name=="created_timestamp" || name=="focal_length" || name=="iso" || name=="shutter_speed" || name=="orientation" { "0" } else { "" }))

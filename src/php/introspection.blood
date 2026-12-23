@@ -2,7 +2,7 @@ namespace bloodpress
 
 pub fn native_class(name: str) -> bool {
     match std.text.lower(name) {
-        "wpdb" | "closure" | "generator" | "stdclass" | "exception" | "runtimeexception" | "wp_error" | "wp_role" | "wp_roles" | "wp_post_type" | "wp_taxonomy" | "wp_screen" | "wp_block_type" | "wp_user" | "wp_post" | "wp_term" | "wp_comment" | "wp_rest_controller" | "wp_rest_response" | "wp_rest_server" | "wp_rest_request" | "wp_http_response" => true
+        "wpdb" | "closure" | "generator" | "stdclass" | "exception" | "runtimeexception" | "wp_error" | "wp_role" | "wp_roles" | "wp_post_type" | "wp_taxonomy" | "wp_screen" | "wp_block_type" | "wp_user" | "wp_post" | "wp_term" | "wp_comment" | "wp_image_editor" | "wp_rest_controller" | "wp_rest_response" | "wp_rest_server" | "wp_rest_request" | "wp_http_response" => true
         _ => false
     }
 }
@@ -10,6 +10,13 @@ pub fn native_class(name: str) -> bool {
 /// Keep in sync with the native PHP and site dispatchers.
 pub fn intrinsic(name: str) -> bool {
     match name {
+        "wp_generate_attachment_metadata" | "wp_update_attachment_metadata" | "wp_update_image_subsizes" | "wp_create_image_subsizes" => true
+        "wp_delete_file" => true
+        "wp_basename" | "wp_get_mime_types" | "get_allowed_mime_types" | "wp_check_filetype" => true
+        "wp_image_editor_supports" | "wp_get_image_editor" | "file_is_displayable_image" | "wp_getimagesize" => true
+        "_wp_relative_upload_path" | "_wp_get_attachment_relative_path" | "get_post_mime_type" | "wp_attachment_is_image" => true
+        "wp_attachment_is" | "wp_get_attachment_metadata" | "get_attached_file" | "wp_get_original_image_path" => true
+        "wp_get_attachment_url" | "wp_get_attachment_image_src" | "wp_get_attachment_image_url" | "wp_get_attachment_image" => true
         "get_intermediate_image_sizes" | "wp_get_registered_image_subsizes" | "wp_get_additional_image_sizes" | "add_image_size" => true
         "set_post_thumbnail_size" | "has_image_size" | "remove_image_size" | "image_resize_dimensions" => true
         "wp_constrain_dimensions" => true
