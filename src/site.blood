@@ -21,7 +21,7 @@ pub fn Site.option(site: Site, key: str) -> str { site.options.get(key) ?? "" }
 
 pub fn Site.load(cfg: Config) -> Site needs { Db } fails { DbError } {
     let t = Db.prefix()
-    let rows = query("SELECT option_name,option_value FROM ${t}options WHERE autoload IN ('yes','on','auto','auto-on') OR option_name IN ('siteurl','home','blogname','permalink_structure','active_plugins')", [])?
+    let rows = query("SELECT option_name,option_value FROM ${t}options WHERE autoload IN ('yes','on','auto','auto-on') OR option_name IN ('siteurl','home','blogname','permalink_structure','active_plugins','${t}user_roles')", [])?
     let site = Site {}
     for row in rows { site.options.insert(row[0].clone(), row[1].clone()) }
     site.base = no_slash(site.option("siteurl"))
@@ -54,7 +54,11 @@ pub struct Request {
     json: Val = Val {}
     bad_body: bool = false
     user_id: u64 = 0
+    roles: Vec<str> = []
     caps: Vec<str> = []
+    token: str = ""
+    rest_nonce: str = ""
+    logout_nonce: str = ""
 }
 
 pub fn Request.get(req: Request, key: str) -> str {

@@ -15,10 +15,6 @@ pub fn Request.missing(req: Request, names: Vec<str>) -> Option<Rest> {
     .Some(missing_args(absent))
 }
 
-pub fn Request.can(req: Request, capability: str) -> bool {
-    req.user_id > 0 && (req.caps.contains(capability) || req.caps.contains("manage_network"))
-}
-
 priv fn denied(req: Request, cap: str, code: str, action: str) -> Option<Rest> {
     if req.can(cap) { return .None }
     let status: u16 = if req.user_id == 0 { 401 } else { 403 }

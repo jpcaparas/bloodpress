@@ -1,0 +1,127 @@
+namespace bloodpress
+
+pub fn user_meta(id: u64, key: str) -> str needs { Db } fails { DbError } {
+    scalar("SELECT meta_value FROM ${Db.prefix()}usermeta WHERE user_id=$id AND meta_key=? ORDER BY umeta_id LIMIT 1", [key.clone()])?
+}
+
+pub fn set_user_meta(id: u64, key: str, value: str) needs { Db } fails { DbError } {
+    let table = "${Db.prefix()}usermeta"
+    let existing = scalar("SELECT umeta_id FROM $table WHERE user_id=$id AND meta_key=? LIMIT 1",[key.clone()])?
+    if existing.is_empty() {
+        let _ = Db.query("INSERT INTO $table (user_id,meta_key,meta_value) VALUES ($id,?,?)",[key.clone(),value.clone()])?
+    } else {
+        let _ = Db.query("UPDATE $table SET meta_value=? WHERE user_id=$id AND meta_key=?",[value.clone(),key.clone()])?
+    }
+}
+
+pub fn remove_user_meta(id: u64, key: str) needs { Db } fails { DbError } {
+    let _ = Db.query("DELETE FROM ${Db.prefix()}usermeta WHERE user_id=$id AND meta_key=?", [key.clone()])?
+}
+
+pub fn default_roles() -> Val {
+    let roles = array()
+    let grants = array()
+    let previous: u64 = 0
+    for (slug,name,level,caps) in [
+        ("subscriber","Subscriber",0u64,"read"),
+        ("contributor","Contributor",1u64,"edit_posts delete_posts"),
+        ("author","Author",2u64,"upload_files edit_published_posts delete_published_posts publish_posts"),
+        ("editor","Editor",7u64,"manage_categories manage_links moderate_comments unfiltered_html edit_others_posts delete_others_posts edit_private_posts read_private_posts delete_private_posts edit_pages publish_pages edit_published_pages edit_others_pages edit_private_pages delete_pages delete_published_pages delete_others_pages delete_private_pages read_private_pages"),
+        ("administrator","Administrator",10u64,"switch_themes edit_themes activate_plugins edit_plugins edit_files manage_options edit_users delete_users create_users import export unfiltered_upload edit_dashboard update_plugins delete_plugins install_plugins update_themes install_themes update_core list_users remove_users promote_users edit_theme_options delete_themes")
+    ] {
+        for cap in caps.split(" ") { grants.put(cap,boolean(true)) }
+        while previous <= level {
+            grants.put("level_$previous",boolean(true))
+            previous += 1
+        }
+        let role = array()
+        role.put("name",text(name))
+        role.put("capabilities",grants.clone())
+        roles.put(slug,role)
+    }
+    roles
+}
+
+pub struct Membership {
+    roles: Vec<str> = []
+    grants: Val = array()
+    explicit: Val = array()
+}
+
+priv fn merge_grants(mut result: Val, caps: Val) {
+    for i in 0..caps.keys.len() {
+        let granted = caps.items[i].data == "1"
+        result.put(caps.keys[i],boolean(granted))
+    }
+}
+
+pub fn membership(roles: Val, assignments: Val) -> Membership {
+    let member = Membership { explicit: assignments.clone() }
+    for i in 0..assignments.keys.len() {
+        let key = assignments.keys[i]
+        if assignments.items[i].data != "1" || !roles.has(key) { continue }
+        member.roles.push(key.clone())
+        merge_grants(mut member.grants,roles.get(key).get("capabilities"))
+    }
+    merge_grants(mut member.grants,assignments)
+    member
+}
+
+pub fn user_membership(site: Site, id: u64) -> Membership needs { Db } fails { DbError } {
+    let t = Db.prefix()
+    let roles = unserialize(site.option("${t}user_roles")) ?? array()
+    let assigned = unserialize(user_meta(id,"${t}capabilities")?) ?? array()
+    membership(roles,assigned)
+}
+
+pub fn Request.identify(mut req: Request, site: Site, id: u64) needs { Db } fails { DbError } {
+    let member = user_membership(site,id)?
+    req.user_id = id
+    req.roles = member.roles.clone()
+    req.caps.clear()
+    for i in 0..member.grants.items.len() {
+        if member.grants.items[i].data == "1" { req.caps.push(member.grants.keys[i].clone()) }
+    }
+}
+
+pub fn Request.can(req: Request, capability: str) -> bool {
+    if req.user_id == 0 { return false }
+    match capability {
+        "exist" => true
+        "view_site_health_checks" | "manage_privacy_options" => req.caps.contains("manage_options")
+        "customize" => req.caps.contains("edit_theme_options")
+        _ => req.caps.contains(capability)
+    }
+}
+
+pub fn Request.can_post(req: Request, action: str, post: Post) -> bool {
+    let noun = if post.kind == "page" { "pages" } else { "posts" }
+    if post.kind == "wp_navigation" || post.kind == "wp_template" || post.kind == "wp_template_part" { return req.can("edit_theme_options") }
+    if action == "read" {
+        if post.status == "publish" { return true }
+        if post.author == req.user_id && req.can("read") { return true }
+        if post.status == "private" { return req.can("read_private_$noun") }
+        return req.can_post("edit",post)
+    }
+    if post.author != req.user_id && !req.can("${action}_others_$noun") { return false }
+    if post.status == "publish" || post.status == "future" { return req.can("${action}_published_$noun") }
+    if post.status == "private" && post.author != req.user_id { return req.can("${action}_private_$noun") }
+    req.can("${action}_$noun")
+}
+
+test "role grants compose and per-user denials override them" {
+    let assignment = array()
+    assignment.put("author",boolean(true))
+    assignment.put("publish_posts",boolean(false))
+    assignment.put("edit_pages",boolean(true))
+    let member = membership(default_roles(),assignment)
+    assert member.roles == ["author"]
+    assert member.grants.str_at("publish_posts").is_empty()
+    assert member.grants.str_at("edit_pages") == "1"
+    assert member.grants.str_at("edit_posts") == "1"
+    assert !member.grants.has("manage_options")
+    let author = Request { user_id: 2, caps: ["read","edit_posts"] }
+    assert author.can_post("edit",Post { author: 2, status: "draft" })
+    assert !author.can_post("edit",Post { author: 1, status: "draft" })
+    assert !author.can_post("edit",Post { author: 2, status: "publish" })
+}
