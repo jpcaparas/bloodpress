@@ -60,26 +60,29 @@ pub fn Machine.print_assets(mut vm: Machine, group: str, footer: bool) needs { P
     for key in queue.keys { vm.print_asset(group,key,footer,0)? }
 }
 
+pub fn Machine.document_title(mut vm: Machine) -> Val needs { PhpHost } fails { PhpError } {
+    let pre = vm.apply("pre_get_document_title",arr([text("")]),true)?.php_string()
+    if !pre.is_empty() { return text(pre) }
+    let sep = vm.apply("document_title_separator",arr([text("–")]),true)?.php_string()
+    let pieces = array()
+    if vm.archive.missing { pieces.put("title",text("Missing page")) }
+    else if vm.archive.single && !vm.archive.posts.is_empty() { pieces.put("title",text(vm.archive.posts[0].title)) }
+    else if !vm.archive.heading.is_empty() { pieces.put("title",text(vm.archive.heading)) }
+    else { pieces.put("title",text(vm.site.name)) }
+    if vm.front_page() { pieces.put("tagline",text(vm.site.option("blogdescription"))) }
+    else { pieces.put("site",text(vm.site.name)) }
+    let parts = vm.apply("document_title_parts",arr([pieces]),true)?
+    let items: Vec<str> = []
+    for part in parts.items { if part.truth() { items.push(part.php_string()) } }
+    pre = std.text.join(items," $sep ")
+    vm.apply("document_title",arr([text(pre)]),true)?
+}
+
 pub fn Machine.theme_head(mut vm: Machine) needs { PhpHost } fails { PhpError } {
     vm.action("wp_enqueue_scripts")?
     vm.action("enqueue_block_assets")?
     if vm.data.get("supports").has("title-tag") {
-        let pre = vm.apply("pre_get_document_title",arr([text("")]),true)?.php_string()
-        if pre.is_empty() {
-            let sep = vm.apply("document_title_separator",arr([text("–")]),true)?.php_string()
-            let pieces = array()
-            if vm.archive.missing { pieces.put("title",text("Missing page")) }
-            else if vm.archive.single { pieces.put("title",text(vm.archive.posts[0].title)) }
-            else if !vm.archive.heading.is_empty() { pieces.put("title",text(vm.archive.heading)) }
-            else { pieces.put("title",text(vm.site.name)) }
-            if vm.front_page() { pieces.put("tagline",text(vm.site.option("blogdescription"))) }
-            else { pieces.put("site",text(vm.site.name)) }
-            let parts = vm.apply("document_title_parts",arr([pieces]),true)?
-            let items: Vec<str> = []
-            for part in parts.items { if part.truth() { items.push(part.php_string()) } }
-            pre = std.text.join(items," $sep ")
-        }
-        let title = vm.apply("document_title",arr([text(pre)]),true)?
+        let title = vm.document_title()?
         vm.write("<title>${esc(title.php_string())}</title>\n")?
     }
     if vm.data.get("supports").has("automatic-feed-links") {
@@ -142,5 +145,20 @@ test "script tag filters can supply module and boolean attributes" {
         "#,"script.php")?
         assert tag.data=="<script src=\"/page.js?a=1&amp;b=2\" defer type=\"module\"></script>\n"
         assert vm.output=="<script id=\"prep\">\nprepare();\n</script>\n"
+    }
+}
+
+test "document titles use either a short-circuit or the parts and final filters" {
+    provide { std.sys.Host, NoSite } {
+        let vm=Machine.for_site(Site {name:"Tracks"},Request {},Config {})
+        let result=vm.run_source(r#"<?php
+            add_filter('document_title_parts',function($parts){return ['title'=>'Story','site'=>'Tracks'];});
+            add_filter('document_title_separator',function(){return '|';});
+            add_filter('document_title',function($title){return $title.'!';});
+            $normal=wp_get_document_title();
+            add_filter('pre_get_document_title',function(){return 'Private page';});
+            return [$normal,wp_get_document_title()];
+        "#,"document.php")?
+        assert result.json()==r#"["Story | Tracks!","Private page"]"#
     }
 }

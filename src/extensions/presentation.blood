@@ -82,6 +82,7 @@ priv fn Machine.navigation(vm: Machine, single: bool, args: Val) -> str needs { 
 pub fn Machine.presentation_api(mut vm: Machine, name: str, args: Val) -> Option<Val> needs { PhpHost } fails { PhpError } {
     let a = args.at(0)
     let result = match name {
+        "wp_get_document_title" => vm.document_title()?
         "body_class" | "get_body_class" | "post_class" | "get_post_class" => vm.html_class(name,args)?
         "the_post_navigation" | "the_posts_navigation" | "get_the_posts_navigation" | "get_the_post_navigation" => {
             let out = vm.navigation(name.ends_with("post_navigation"),a)?

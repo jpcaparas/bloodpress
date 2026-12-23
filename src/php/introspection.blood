@@ -291,7 +291,7 @@ pub fn intrinsic(name: str) -> bool {
         "esc_attr_e" | "esc_attr_x" | "esc_html" | "esc_html__" => true
         "esc_html_e" | "esc_html_x" | "esc_textarea" | "esc_url" => true
         "esc_url_raw" | "explode" | "func_get_args" | "func_num_args" => true
-        "function_exists" | "get_author_posts_url" | "get_bloginfo" | "get_body_class" => true
+        "wp_get_document_title" | "function_exists" | "get_author_posts_url" | "get_bloginfo" | "get_body_class" => true
         "get_class" | "get_comment_pages_count" | "get_comments" | "get_comments_link" => true
         "get_comments_number" | "get_comments_number_text" | "get_current_user_id" | "get_edit_post_link" => true
         "get_footer" | "get_header" | "get_home_url" | "get_language_attributes" => true
