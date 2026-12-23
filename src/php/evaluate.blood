@@ -173,7 +173,8 @@ pub fn Machine.location(mut vm: Machine, id: u64) -> Location needs { PhpHost } 
         .Unary if ins.data == "&" => vm.location(ins.kids[0])?
         .Unary if ins.data == r#"$"# => {
             let name = vm.eval(ins.kids[0])?.php_string()
-            Location { cell:vm.local(name) }
+            let slot=vm.local(name)
+            vm.cell_location(slot)
         }
         _ => fail vm.error("Expression is not assignable")
     }
@@ -199,10 +200,11 @@ priv fn Machine.assign(mut vm: Machine, ins: Instruction) -> Val needs { PhpHost
     let left = ins.kids[0]
     let right = ins.kids[1]
     let rhs = vm.program.code[right].clone()
-    if ins.data == "=" && rhs.op is .Unary && rhs.data == "&" && vm.program.code[left].op is .Variable {
+    let dynamic=vm.program.code[left].op is .Unary && vm.program.code[left].data==r#"$"#
+    if ins.data == "=" && rhs.op is .Unary && rhs.data == "&" && (vm.program.code[left].op is .Variable || dynamic) {
+        let name=if dynamic { vm.eval(vm.program.code[left].kids[0])?.php_string() } else { vm.program.code[left].data.clone() }
         let loc = vm.location(right)?
         let frame=vm.frame()
-        let name=vm.program.code[left].data.clone()
         let slot=loc.cell
         if !loc.keys.is_empty() {
             slot=vm.cell(null())

@@ -154,3 +154,24 @@ test "Variable names, type inspection, scoped extraction and parent checks" {
         assert output.json()==r#"[[1,{"cover":"note","book_cover":"ocean"},true,true,"double","Paper",false,true,true,false,true]]"#
     }
 }
+
+test "Indirect variables bind before assignment, offsets and element references" {
+    provide { std.sys.Host, NoSite } {
+        let vm=Machine.new()
+        let output=vm.run_source(r#"<?php
+            function unpack_labels($items){
+                foreach ($items as $key=>$value) { $$key=$value; }
+                $colors='list';
+                $$colors['accent']='blue';
+                $name='row';
+                $source=['label'=>'start'];
+                $$name=&$source['label'];
+                $$name='end';
+                $key2='colors';
+                return [$color,$available,$key,$$key,$list,$colors,$source,$$$key2['accent']];
+            }
+            return [unpack_labels(['color'=>'red','available'=>true])];
+        "#,"variables.php")?
+        assert output.json()==r#"[["red",true,"available",true,{"accent":"blue"},"list",{"label":"end"},"blue"]]"#
+    }
+}

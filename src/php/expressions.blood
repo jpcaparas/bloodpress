@@ -214,6 +214,13 @@ priv fn Reader.atom(mut r: Reader) -> u64 fails { PhpError } {
                 let key = r.expression()?
                 r.expect("}")?
                 key
+            } else if t.value == r#"$"# {
+                // Resolve the variable name before applying a following
+                // subscript, property access, call or assignment.
+                r.enter()?
+                let operand=r.atom()?
+                r.leave()
+                operand
             } else { r.expr(if t.value == "!" { 19 } else { 21 })? }
             r.emit(.Unary,line,t.value,[arg])
         }
@@ -256,7 +263,10 @@ pub fn Reader.expr(mut r: Reader, power: u64) -> u64 fails { PhpError } {
             // Assignment accepts a writable expression on its left even
             // inside a tighter operator, e.g. false !== $pos = strpos(...).
             if prec < power {
-                if prec!=5 || left<r.base || !(r.code[left-r.base].op is .Variable | .Subscript | .Member | .StaticMember | .Array) { break }
+                if prec!=5 || left<r.base { break }
+                let target=r.code[left-r.base]
+                if !(target.op is .Variable | .Subscript | .Member | .StaticMember | .Array) &&
+                    !(target.op is .Unary && target.data==r#"$"#) { break }
             }
             r.pos += 1
             if op == "?" {

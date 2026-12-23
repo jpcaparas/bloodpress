@@ -182,8 +182,10 @@ Multibyte strings support Unicode, ASCII, Latin-1 and Windows-1252.
 Redirection 5.10.1 installed its tables on SQLite through its REST API.
 A saved redirect returned the expected 301 and recorded a hit. Its admin
 app requires browser dependencies that are still missing.
-WP Super Cache activated and started on a fresh SQLite demo. Its
-settings screen and cached responses still need verification.
+WP Super Cache activated and started on a fresh SQLite demo. Its seven
+settings tabs opened. Guest requests reused an HTML page from the plugin’s
+cache. A signed-in request bypassed it. Compression helpers support gzip,
+zlib and raw DEFLATE. Compressed HTTP output remains unverified.
 The runtime also handles PHP value export, readable array output, references returned from functions and methods,
 anonymous classes, trait methods, object cloning,
 simple generators, PCRE matching, input filters, array callbacks, byte
