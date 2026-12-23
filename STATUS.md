@@ -174,7 +174,8 @@ Multibyte strings support Unicode, ASCII, Latin-1 and Windows-1252.
 Redirection 5.10.1 installed its tables on SQLite through its REST API.
 A saved redirect returned the expected 301 and recorded a hit. Its admin
 app requires browser dependencies that are still missing.
-The runtime also handles anonymous classes, trait methods, object cloning,
+The runtime also handles references returned from functions and methods,
+anonymous classes, trait methods, object cloning,
 simple generators, PCRE matching, input filters, array callbacks, byte
 strings, URL and form parsing, file streams and local writes under the
 content directory on writable sites. `WP_CLI` is undefined.

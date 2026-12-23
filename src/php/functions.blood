@@ -1,6 +1,7 @@
 namespace bloodpress
 
 pub struct Arguments {
+    reference_target: u64 = 0
     called: str = ""
     items: Val = array()
     references: Vec<u64> = []
@@ -98,6 +99,7 @@ pub fn Machine.call_function(mut vm: Machine, callback: PhpFunction, args: Argum
         else { callback.called.clone() }
     let frame = PhpFrame { called, callsite:vm.active, name:callback.name.clone(), owner:callback.owner.clone(), scope:callback.scope.clone(),
         args:args.items.items.clone(), slots:callback.captured.clone() }
+    if ins.returns_reference { frame.reference_target=args.reference_target }
     if receiver.kind is .Handle { frame.slots.insert("this",vm.cell(receiver.clone())) }
     vm.frames.push(frame)
     let f = vm.frame()
@@ -134,7 +136,7 @@ pub fn Machine.call_function(mut vm: Machine, callback: PhpFunction, args: Argum
         let saved = vm.frames.pop() ?? fail vm.error("No frame to suspend")
         return vm.new_generator(ins.kids[2],saved)
     }
-    let value = vm.eval(ins.kids[2])?
+    let value = if ins.op is .Arrow { vm.return_value(ins.kids[2])? } else { vm.eval(ins.kids[2])? }
     let _ = vm.frames.pop() ?? fail vm.error("Invalid PHP stack")
     if vm.flow is .Return {
         vm.flow = .Normal
@@ -195,7 +197,7 @@ pub fn Machine.dispatch_call(mut vm: Machine, cb: Val, args: Arguments) -> Val n
     vm.builtin(key,args)?
 }
 
-pub fn Machine.call_node(mut vm: Machine, ins: Instruction) -> Val needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+pub fn Machine.call_node(mut vm: Machine, ins: Instruction, reference_target: u64 = 0) -> Val needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
     let target = vm.program.code[ins.kids[0]].clone()
     let callback = null()
     if target.op is .Name {
@@ -214,6 +216,7 @@ pub fn Machine.call_node(mut vm: Machine, ins: Instruction) -> Val needs { Db, s
     }
     let callee=std.text.lower(std.text.strip_prefix(callback.data,"\\") ?? callback.data.clone())
     let args = vm.collect_args(ins.kids,callee)?
+    args.reference_target=reference_target
     if target.op is .StaticMember {
         let base=vm.program.code[target.kids[0]].clone()
         if base.op is .Name && (base.data.eq_ignore_ascii_case("self") || base.data.eq_ignore_ascii_case("parent") || base.data.eq_ignore_ascii_case("static")) {
@@ -240,5 +243,37 @@ test "inherited constructors and forwarding calls retain late static binding" {
             return [(new Author)->name,Reader::group(),Author::label(),(new Author)->group()];
         "#,"functions.php")?
         assert output.json()==r#"["edit",["Reader","general","read","Reader","Account"],["Author","general","edit","Author","Account"],["Author","general","edit","Author","Account"]]"#
+    }
+}
+
+test "Functions and methods can return references to static storage, elements and properties" {
+    provide { std.sys.Host, NoSite } {
+        let vm=Machine.new()
+        let output=vm.run_source(r#"<?php
+            function &state() {
+                static $s=['depth'=>0,'tags'=>[]];
+                return $s;
+            }
+            function &part($key) { $shared =& state(); return $shared[$key]; }
+            function add_one(&$n) { ++$n; }
+            class Book {
+                public $name='first';
+                public function &getName(){return $this->name;}
+            }
+            $a =& state();
+            $b = state();
+            $depth =& part('depth');
+            ++$depth;
+            add_one($depth);
+            $tags =& part('tags');
+            array_push($tags, 'new');
+            $a['tags'][]='later';
+            $book=new Book();
+            $name =& $book->getName();
+            $name='updated';
+            unset($depth);
+            return [state(),$a,$b,$tags,$book->name];
+        "#,"functions.php")?
+        assert output.json()==r#"[{"depth":2,"tags":["new","later"]},{"depth":2,"tags":["new","later"]},{"depth":0,"tags":[]},["new","later"],"updated"]"#
     }
 }

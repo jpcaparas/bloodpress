@@ -40,8 +40,8 @@ After the include, menu and widget changes, Akismet and Contact Form 7
 also reached an active row through the browser. The form editor and
 integrations screen opened. The contact list, dashboard and Akismet
 settings still hit missing calls. Field Groups, Post Types and Taxonomies
-now open distinct registered collections. The options preview loads.
-Tools and the interactive settings application need more work.
+now open distinct registered collections. The options preview loads. Tools displays the export and import forms.
+The interactive settings application needs more work.
 
 Desk recovery was exercised with Akismet's startup error and a local
 test plugin that failed in admin initialization, the footer or the

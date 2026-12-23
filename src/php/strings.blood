@@ -94,7 +94,7 @@ pub fn Machine.return_arg(mut vm: Machine, args: Arguments, index: u64, move val
     let cell=args.references.get_cloned(index) ?? 0
     if cell!=0 {
         let _=vm.array_positions.remove(cell)
-        vm.cells[cell]=value
+        vm.set_at(vm.cell_location(cell),value,false)
     } else if args.targets.lookup(index) is .Some(loc) { vm.set_at(loc,value,false) }
 }
 

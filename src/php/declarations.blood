@@ -24,7 +24,7 @@ pub fn Reader.function_def(mut r: Reader) -> u64 fails { PhpError } {
     let line = r.line()
     let arrow = r.take("fn")
     if !arrow { r.expect("function")? }
-    let _ = r.take("&")
+    let by_ref = r.take("&")
     let name = if r.at("(") { "" } else { r.identifier()? }
     r.expect("(")?
     let params: Vec<u64> = []
@@ -54,13 +54,13 @@ pub fn Reader.function_def(mut r: Reader) -> u64 fails { PhpError } {
     if r.take(":") { r.type_hint()? }
     let args = r.group(params)
     let captures = r.group(uses)
-    if arrow {
+    let body=if arrow {
         r.expect("=>")?
-        let expr = r.expression()?
-        return r.emit(.Arrow,line,name,[args,captures,expr])
-    }
-    let body = if r.take(";") { 0u64 } else { r.block()? }
-    r.emit(.Func,line,name,[args,captures,body])
+        r.expression()?
+    } else if r.take(";") { 0u64 } else { r.block()? }
+    let id=r.emit(if arrow { .Arrow } else { .Func },line,name,[args,captures,body])
+    r.code[id-r.base].returns_reference=by_ref
+    id
 }
 
 pub fn Reader.const_defs(mut r: Reader, property: bool) -> u64 fails { PhpError } {

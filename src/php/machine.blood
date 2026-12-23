@@ -4,6 +4,7 @@ namespace bloodpress
 pub enum Flow { Normal, Break, Continue, Return, Exit, Throw }
 
 pub struct PhpFrame {
+    reference_target: u64 = 0
     called: str = ""
     callsite: u64 = 0
     slots: Map<str,u64> = Map.new<str,u64>()
@@ -53,6 +54,7 @@ pub struct Machine {
     generators: Vec<PhpGenerator> = []
     generator_ids: Map<u64,u64> = Map.new<u64,u64>()
     cells: Vec<Val> = []
+    paths: Map<u64,Location> = Map.new<u64,Location>()
     cache: Map<str,CacheEntry> = Map.new<str,CacheEntry>()
     streams: Vec<PhpStream> = []
     stream_size: u64 = 0
@@ -188,12 +190,12 @@ pub fn Machine.slot(mut vm: Machine, frame: u64, name: str) -> u64 {
 pub fn Machine.get_global(vm: Machine, name: str) -> Val {
     if vm.frames.is_empty() { return null() }
     let id=vm.frames[0].slots.lookup(name) ?? return null()
-    vm.cells[id].clone()
+    vm.cell_value(id)
 }
 
 pub fn Machine.store_global(mut vm: Machine, name: str, move value: Val) {
     let i = vm.slot(0,name)
-    vm.cells[i] = value
+    vm.set_at(vm.cell_location(i),value,false)
 }
 
 pub fn Machine.local(mut vm: Machine, name: str) -> u64 {
@@ -204,7 +206,19 @@ pub fn Machine.local(mut vm: Machine, name: str) -> u64 {
 pub fn Machine.get_var(vm: Machine, name: str) -> Val {
     let index = if auto_global(name) { 0u64 } else { vm.frame() }
     let i = vm.frames[index].slots.lookup(name) ?? return null()
-    vm.cells[i].clone()
+    vm.cell_value(i)
+}
+
+/// An alias to an element or property retains its containing slot and
+/// key path. Whole-variable references can use the original slot directly.
+pub fn Machine.cell_location(vm: Machine, id: u64) -> Location {
+    if vm.paths.lookup(id) is .Some(loc) { return loc.clone() }
+    Location {cell:id}
+}
+
+pub fn Machine.cell_value(vm: Machine, id: u64) -> Val {
+    if !vm.paths.is_empty() && vm.paths.lookup(id) is .Some(loc) { return vm.read_at(loc) }
+    vm.cells[id].clone()
 }
 
 pub fn Machine.instance(mut vm: Machine, class: str, move props: Val) -> Val {

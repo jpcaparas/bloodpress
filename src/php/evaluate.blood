@@ -38,7 +38,7 @@ pub fn Machine.eval(mut vm: Machine, id: u64) -> Val needs { Db, std.sys.Fs, std
             let key = vm.eval(ins.kids[1])?.php_string()
             if vm.program.code[ins.kids[0]].op is .Variable && vm.program.code[ins.kids[0]].data == "GLOBALS" {
                 let slot = vm.slot(0,key)
-                vm.cells[slot].clone()
+                vm.cell_value(slot)
             } else {
                 let arr = vm.eval(ins.kids[0])?
                 if arr.kind is .Handle && vm.is_a(arr,"WP_REST_Request") { vm.deref(arr).get("params").get(key) }
@@ -125,12 +125,23 @@ pub fn Val.php_key(v: Val) -> str {
 pub fn Machine.location(mut vm: Machine, id: u64) -> Location needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
     let ins = vm.program.code[id].clone()
     match ins.op {
-        .Variable => Location { cell:vm.local(ins.data) }
+        .Variable => {
+            let slot=vm.local(ins.data)
+            vm.cell_location(slot)
+        }
+        .Call => {
+            let target=vm.cell(null())
+            let value=vm.call_node(ins,target)?
+            if vm.paths.lookup(target) is .Some(loc) { return loc.clone() }
+            vm.cells[target]=value
+            Location {cell:target}
+        }
         .Subscript => {
             let root = vm.program.code[ins.kids[0]].clone()
             if root.op is .Variable && root.data == "GLOBALS" {
                 let key = vm.eval(ins.kids[1])?.php_key()
-                return Location { cell:vm.slot(0,key) }
+                let slot=vm.slot(0,key)
+                return vm.cell_location(slot)
             }
             let loc = vm.location(ins.kids[0])?
             let target = vm.read_at(loc)
@@ -190,12 +201,15 @@ priv fn Machine.assign(mut vm: Machine, ins: Instruction) -> Val needs { Db, std
     let rhs = vm.program.code[right].clone()
     if ins.data == "=" && rhs.op is .Unary && rhs.data == "&" && vm.program.code[left].op is .Variable {
         let loc = vm.location(right)?
-        if loc.keys.is_empty() {
-            let frame = vm.frame()
-            let name = vm.program.code[left].data.clone()
-            vm.frames[frame].slots.insert(name,loc.cell)
-            return vm.read_at(loc)
+        let frame=vm.frame()
+        let name=vm.program.code[left].data.clone()
+        let slot=loc.cell
+        if !loc.keys.is_empty() {
+            slot=vm.cell(null())
+            vm.paths.insert(slot,loc.clone())
         }
+        vm.frames[frame].slots.insert(name,slot)
+        return vm.read_at(loc)
     }
     if ins.data == "=" {
         let value = vm.eval(right)?

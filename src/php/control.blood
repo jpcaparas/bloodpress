@@ -67,8 +67,19 @@ pub fn Machine.bind_statement(mut vm: Machine, ins: Instruction) -> Val needs { 
     null()
 }
 
+pub fn Machine.return_value(mut vm: Machine, id: u64) -> Val needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+    let target=vm.frames[vm.frame()].reference_target
+    if target!=0 && vm.program.code[id].op is .Variable | .Subscript | .Member | .StaticMember | .Call {
+        let loc=vm.location(id)?
+        let value=vm.read_at(loc)
+        vm.paths.insert(target,loc)
+        return value
+    }
+    vm.eval(id)?
+}
+
 pub fn Machine.interrupt(mut vm: Machine, ins: Instruction) -> Val needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
-    let value = if ins.kids.is_empty() { null() } else { vm.eval(ins.kids[0])? }
+    let value = if ins.kids.is_empty() { null() } else if ins.op is .Return { vm.return_value(ins.kids[0])? } else { vm.eval(ins.kids[0])? }
     match ins.op {
         .Break | .Continue => {
             vm.levels = std.num.max(number(value.data),1)
