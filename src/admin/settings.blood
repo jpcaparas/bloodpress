@@ -1,0 +1,76 @@
+namespace bloodpress
+
+pub fn option_html(id: str, label: str, selected: str) -> str {
+    let on = if id == selected { " selected" } else { "" }
+    "<option value=\"${esc(id)}\"$on>${esc(label)}</option>"
+}
+
+priv fn choice_control(key: str, value: str) -> str needs { Db } fails { DbError } {
+    let options = ""
+    let t = Db.prefix()
+    if key == "default_category" {
+        let rows = query("SELECT tm.term_id,tm.name FROM ${t}terms tm JOIN ${t}term_taxonomy tt ON tm.term_id=tt.term_id WHERE tt.taxonomy='category' ORDER BY tm.name",[])?
+        for row in rows { options.push(option_html(row[0],row[1],value)) }
+    } else if key.starts_with("page_") {
+        options.push(option_html("0","No page",value))
+        let pages = query("SELECT ID,post_title FROM ${t}posts WHERE post_type='page' AND post_status='publish' ORDER BY post_title",[])?
+        for row in pages { options.push(option_html(row[0],row[1],value)) }
+    } else if key == "start_of_week" {
+        let names: Vec<str> = ["Sunday","Monday","Tuesday","Wednesday","Thursday","Friday","Saturday"]
+        for i in 0..names.len() { options.push(option_html("$i",names[i],value)) }
+    } else if key == "default_post_format" {
+        options.push(option_html("0","Standard",value))
+        for format in ["aside","chat","gallery","link","image","quote","status","video","audio"] {
+            options.push(option_html(format,format,value))
+        }
+    } else if key == "show_on_front" {
+        options.push(option_html("posts","Recent posts",value))
+        options.push(option_html("page","A single page",value))
+    } else if key == "default_ping_status" || key == "default_comment_status" {
+        options.push(option_html("open","Open",value))
+        options.push(option_html("closed","Closed",value))
+    } else if key == "use_smilies" {
+        options.push(option_html("1","On",value))
+        options.push(option_html("0","Off",if value == "1" { "1" } else { "0" }))
+    }
+    if options.is_empty() { return "" }
+    "<select id=\"$key\" name=\"$key\">$options</select>"
+}
+
+pub fn admin_settings(site: Site, req: Request) -> http.Response needs { Db } fails { DbError } {
+    if !req.can("manage_options") { return html(403,"You can’t change site settings.") }
+    let base = "${esc(site.base)}/wp-admin"
+    let out = desk_start(site,req,"settings","Settings")?
+    out.push("<div class=\"row\"><h1>Settings</h1></div><nav class=\"filters\" aria-label=\"Setting groups\">")
+    let controls: Vec<str> = []
+    for (slug,label,keys) in [
+        ("general","General","title description email language timezone date_format time_format start_of_week"),
+        ("reading","Reading","show_on_front page_on_front page_for_posts posts_per_page"),
+        ("writing","Writing","default_category default_post_format use_smilies"),
+        ("discussion","Discussion","default_comment_status default_ping_status"),
+        ("privacy","Privacy","page_for_privacy_policy")
+    ] {
+        let path = "/wp-admin/options-$slug.php"
+        let active = req.path == path
+        if active { controls = keys.split(" ") }
+        let here = if active { " aria-current=\"page\"" } else { "" }
+        out.push("<a href=\"$base/options-$slug.php\"$here>$label</a>")
+    }
+    out.push("</nav>")
+    if req.get("saved") == "1" { out.push("<p class=\"notice\" role=\"status\">Settings saved.</p>") }
+    let data = read_settings()?
+    out.push("<form class=\"preferences\" method=\"post\" data-rest=\"settings\" data-return=\"${esc(site.base)}${esc(req.path)}?saved=1\">")
+    for (key,_,kind,title,help) in site_settings() {
+        if !controls.contains(key) { continue }
+        let value = data.str_at(key)
+        let control = choice_control(key,value)?
+        if control.is_empty() {
+            let input = if key == "email" { "email" } else if kind == "integer" { "number" } else { "text" }
+            let limits = if key == "posts_per_page" { " min=\"1\" required" } else if key == "email" { " required" } else { "" }
+            control = "<input type=\"$input\" id=\"$key\" name=\"$key\" value=\"${esc(value)}\"$limits>"
+        }
+        out.push("<div class=\"preference\"><label for=\"$key\">${esc(title)}<small>${esc(help)}</small></label>$control</div>")
+    }
+    out.push("<button class=\"button primary\" type=\"submit\">Save settings</button></form>")
+    desk_finish(out)
+}

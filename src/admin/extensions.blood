@@ -24,7 +24,7 @@ priv fn extension_preview(ext: Extension, site: Site, content: str) -> str needs
     let image = ext.screenshot(content,site)
     if !image.is_empty() { return "<div class=\"sample\"><img src=\"${esc(image)}\" alt=\"\" loading=\"lazy\"></div>" }
     if ext.key == "folio" {
-        return "<div class=\"sample folio-sample\" aria-hidden=\"true\"><span>${esc(site.name)}</span><strong>Journal</strong><i>${esc(site.option("blogdescription"))}</i></div>"
+        return "<div class=\"sample folio-sample\" aria-hidden=\"true\"><span><img src=\"/bp-assets/brand/bloodpress-mark-light.svg\" alt=\"\">${esc(site.name)}</span><strong>Journal</strong><i>${esc(site.option("blogdescription"))}</i></div>"
     }
     "<div class=\"sample generic-sample\" aria-hidden=\"true\">${icon("themes")}</div>"
 }
