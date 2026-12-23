@@ -54,9 +54,11 @@ pub fn unix_now() -> u64 needs { std.sys.Clock } {
 
 pub fn Site.secure(site: Site) -> bool { site.base.starts_with("https://") }
 
+pub fn Site.cookie_suffix(site: Site) -> str { std.enc.hex_str(std.crypto.md5(site.base)) }
+
 pub fn Site.cookie_name(site: Site, front: bool) -> str {
     let prefix = if front { "wordpress_logged_in_" } else if site.secure() { "wordpress_sec_" } else { "wordpress_" }
-    "$prefix${std.enc.hex_str(std.crypto.md5(site.base))}"
+    "$prefix${site.cookie_suffix()}"
 }
 
 pub fn SigningKeys.cookie_mac(keys: SigningKeys, site: Site, front: bool, name: str, hash: str, expires: u64, token: str) -> str {
