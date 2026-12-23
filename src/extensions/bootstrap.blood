@@ -60,6 +60,7 @@ pub fn Machine.for_site(site: Site, req: Request, cfg: Config) -> Machine {
     let main=vm.instance("WP_Query",query_properties())
     vm.store_global("wp_query",main.clone())
     vm.store_global("wp_the_query",main)
+    let _=vm.widget_factory()
     vm.init_image_sizes()
     if req.admin() { vm.register_item("enqueue_scripts","jquery",boolean(true)) }
     vm.register_item("scripts","wp-i18n",arr([text("/bp-assets/i18n.js"),array(),null()]))

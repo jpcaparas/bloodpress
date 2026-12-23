@@ -1,0 +1,230 @@
+namespace bloodpress
+
+/// Each registered class owns one object. Instances in sidebars share the
+/// object and use numbered records in its widget_* option.
+pub fn Machine.widget_factory(mut vm: Machine) -> Val {
+    let factory=vm.get_global("wp_widget_factory")
+    if !(factory.kind is .Handle) {
+        factory=vm.instance("WP_Widget_Factory",obj([("widgets",array())]))
+        vm.store_global("wp_widget_factory",factory.clone())
+    }
+    factory
+}
+
+pub fn Machine.factory_method(mut vm: Machine, receiver: Val, key: str, args: Val) -> Val needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+    let a=args.at(0)
+    let slot=number(receiver.data)
+    let widgets=vm.cells[slot].get("widgets").php_array()
+    let class=if a.kind is .Handle { vm.class_name(a) } else { a.php_string() }
+    match key {
+        "register" | "unregister" => {
+            if key=="register" {
+                let instance=if a.kind is .Handle { a.clone() } else { vm.make_instance(class,Arguments {})? }
+                if !vm.is_a(instance,"WP_Widget") { fail vm.error("$class does not extend WP_Widget") }
+                widgets.put(class,instance)
+            } else { widgets.drop_key(class) }
+            vm.cells[slot].put("widgets",widgets)
+            null()
+        }
+        "get_widget_object" | "get_widget_key" => {
+            for i in 0..widgets.items.len() {
+                if vm.deref(widgets.items[i]).str_at("id_base")==a.data {
+                    return if key=="get_widget_key" { text(widgets.keys[i]) } else { widgets.at(i) }
+                }
+            }
+            if key=="get_widget_key" { boolean(false) } else { null() }
+        }
+        _ => fail vm.error("Unknown WP_Widget_Factory method $key")
+    }
+}
+
+pub fn Machine.widget_method(mut vm: Machine, receiver: Val, key: str, args: Val) -> Val needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+    if !(receiver.kind is .Handle) { fail vm.error("Widget requires an object") }
+    let id=number(receiver.data)
+    let a=args.at(0)
+    let base=vm.cells[id].str_at("id_base")
+    let index=vm.cells[id].str_at("number")
+    let option=vm.cells[id].get("option_name")
+    match key {
+        "__construct" | "wp_widget" => {
+            let class=std.text.lower(vm.class_name(receiver))
+            let name=if a.truth() { std.text.lower(a.php_string()) } else { std.text.strip_prefix(class,"wp_widget_") ?? class.clone() }
+            let options=merge_arrays(arr([obj([("classname",text("widget_$name")),("customize_selective_refresh",boolean(false))]),args.at(2)]),true)
+            let controls=merge_arrays(arr([obj([("id_base",text(name))]),args.at(3)]),true)
+            vm.cells[id].put("id_base",text(name))
+            vm.cells[id].put("option_name",text("widget_$name"))
+            vm.cells[id].put("name",args.at(1))
+            vm.cells[id].put("widget_options",options)
+            vm.cells[id].put("control_options",controls)
+            vm.cells[id].put("number",boolean(false))
+            vm.cells[id].put("id",boolean(false))
+            vm.cells[id].put("updated",boolean(false))
+            null()
+        }
+        "_set" => {
+            vm.cells[id].put("number",a.clone())
+            vm.cells[id].put("id",text("$base-${a.php_string()}"))
+            null()
+        }
+        "get_field_name" => {
+            let name=a.php_string()
+            let cut=name.find("[") ?? name.len()
+            text("widget-$base[$index][${name[0..cut]}]${name[cut..name.len()]}")
+        }
+        "get_field_id" => text("widget-$base-$index-${a.php_string().replace("[","-").replace("]","")}")
+        "get_settings" => {
+            let fields=vm.options_api("get_option",arr([option,array()]))?
+            if !(fields.kind is .Array) { return array() }
+            fields.drop_key("_multiwidget")
+            fields
+        }
+        "save_settings" => {
+            let fields=a.php_array()
+            fields.put("_multiwidget",uint(1))
+            let _=vm.options_api("update_option",arr([option,fields]))?
+            null()
+        }
+        "is_preview" => boolean(vm.data.get("customize_preview").truth())
+        "update" => args.at(1)
+        "form" => text("noform")
+        _ => fail vm.error("Unknown widget method $key")
+    }
+}
+
+priv fn Machine.sidebar_map(mut vm: Machine) -> Val needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+    let map=vm.options_api("get_option",arr([text("sidebars_widgets"),array()]))?.php_array()
+    map.drop_key("array_version")
+    vm.apply("sidebars_widgets",arr([map]),true)?
+}
+
+priv fn Machine.display_widget(mut vm: Machine, target: Val, index: str, settings: Val, area: Val, direct: bool) -> bool needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+    let widget=vm.deref(target)
+    let id=widget.str_at("id_base")
+    let class=widget.get("widget_options").str_at("classname")
+    let defaults=array()
+    defaults.put("before_widget",text(r#"<section id="%1$s" class="widget %2$s">"#))
+    defaults.put("after_widget",text("</section>"))
+    defaults.put("before_title",text("<h2 class=\"widget-title\">"))
+    defaults.put("after_title",text("</h2>"))
+    let context=parse_args(area,defaults)
+    let full=if index.is_empty() { id.clone() } else { "$id-$index" }
+    let before=context.str_at("before_widget")
+    context.put("before_widget",text(php_format(before,arr([text(esc(full)),text(esc(class))])) ?? before.clone()))
+    context.put("widget_id",text(full))
+    context.put("widget_name",widget.get("name"))
+    let _=vm.widget_method(target,"_set",arr([text(index)]))?
+    let values=settings.clone()
+    if direct {
+        values=vm.apply("widget_display_callback",arr([values,target.clone(),context.clone()]),true)?
+        if values.kind is .Bool && !values.truth() { return false }
+        let _=vm.apply("the_widget",arr([text(vm.class_name(target)),values.clone(),context.clone()]),false)?
+    } else {
+        let params=vm.apply("dynamic_sidebar_params",arr([arr([context])]),true)?
+        context=params.at(0)
+        let _=vm.apply("dynamic_sidebar",arr([context.clone()]),false)?
+        values=vm.apply("widget_display_callback",arr([values,target.clone(),context.clone()]),true)?
+        if values.kind is .Bool && !values.truth() { return false }
+    }
+    let _=vm.invoke(arr([target.clone(),text("widget")]),arr([context,values]))?
+    true
+}
+
+pub fn Machine.widget_api(mut vm: Machine, name: str, args: Val) -> Option<Val> needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+    let a=args.at(0)
+    let value=match name {
+        "register_widget" | "unregister_widget" => {
+            let factory=vm.widget_factory()
+            vm.factory_method(factory,if name=="register_widget" { "register" } else { "unregister" },args)?
+        }
+        "wp_get_sidebars_widgets" => vm.sidebar_map()?
+        "wp_set_sidebars_widgets" => {
+            let values=a.php_array()
+            values.put("array_version",uint(3))
+            let _=vm.options_api("update_option",arr([text("sidebars_widgets"),values]))?
+            null()
+        }
+        "the_widget" => {
+            let factory=vm.widget_factory()
+            let target=vm.deref(factory).get("widgets").get(a.php_string())
+            if target.kind is .Handle {
+                let _=vm.display_widget(target,"",parse_args(args.at(1),array()),args.at(2),true)?
+            }
+            null()
+        }
+        "is_active_widget" => {
+            let id=args.at(1).php_string()
+            let base=args.at(2).php_string()
+            let map=vm.sidebar_map()?
+            for i in 0..map.items.len() {
+                let area=map.keys[i].clone()
+                if (args.items.len()<4 || args.at(3).truth()) && (area=="wp_inactive_widgets" || area.starts_with("orphaned_widgets")) { continue }
+                for item in map.items[i].items {
+                    if !id.is_empty() && id==item.data || !base.is_empty() && item.data.starts_with("$base-") { return .Some(text(area)) }
+                }
+            }
+            boolean(false)
+        }
+        "is_active_sidebar" | "dynamic_sidebar" => {
+            let sidebars=vm.data.get("sidebars")
+            let key=if a.php_string().is_empty() { "sidebar-1" } else if a.numeric() { "sidebar-${a.data}" } else { a.php_string() }
+            if !sidebars.has(key) {
+                for i in 0..sidebars.items.len() {
+                    if sidebars.items[i].str_at("name").eq_ignore_ascii_case(key) { key=sidebars.keys[i].clone(); break }
+                }
+            }
+            let area=sidebars.get(key)
+            let widgets=vm.sidebar_map()?.get(key)
+            let active=boolean(!widgets.items.is_empty())
+            if name=="is_active_sidebar" { return .Some(vm.apply(name,arr([active,text(key)]),true)?) }
+            let _=vm.apply("dynamic_sidebar_before",arr([text(key),active.clone()]),false)?
+            let factory=vm.widget_factory()
+            let rendered=false
+            if area.kind is .Array && !widgets.items.is_empty() {
+                let before=area.str_at("before_sidebar")
+                vm.write(php_format(before,arr([text(esc(key)),text(esc(area.str_at("class")))])) ?? before.clone())?
+                for item in widgets.items {
+                    let cut=std.text.rfind(item.data,"-") ?? continue
+                    let index=item.data[cut+1..item.data.len()].clone()
+                    if !digits(index) { continue }
+                    let target=vm.factory_method(factory,"get_widget_object",arr([text(item.data[0..cut].clone())]))?
+                    if !(target.kind is .Handle) { continue }
+                    let options=vm.widget_method(target,"get_settings",array())?
+                    if !options.has(index) { continue }
+                    if vm.display_widget(target,index,options.get(index),area,false)? { rendered=true }
+                }
+                vm.write(area.str_at("after_sidebar"))?
+            }
+            let _=vm.apply("dynamic_sidebar_after",arr([text(key),active]),false)?
+            vm.apply("dynamic_sidebar_has_widgets",arr([boolean(rendered),text(key)]),true)?
+        }
+        _ => return .None
+    }
+    .Some(value)
+}
+
+test "a registered PHP widget renders numbered settings and respects sidebar filters" {
+    provide { std.sys.Host, NoSite } {
+        let vm=Machine.new()
+        let result=vm.run_source(r#"<?php
+            class Coast_Widget extends WP_Widget {
+                function __construct() { parent::__construct("coast","Coast"); }
+                function widget($area,$fields) {
+                    echo $area['before_widget'].$fields['title'].$area['after_widget'];
+                }
+            }
+            register_widget('Coast_Widget');
+            register_sidebar(['id'=>'lower','name'=>'Lower deck','before_widget'=>'<aside id="%1$s">','after_widget'=>'</aside>']);
+            add_filter('pre_option_sidebars_widgets',function(){return ['lower'=>['coast-4']];});
+            add_filter('pre_option_widget_coast',function(){return [4=>['title'=>'Bay'],'_multiwidget'=>1];});
+            $ok=dynamic_sidebar('Lower deck');
+            $obj=$wp_widget_factory->get_widget_object('coast');
+            $name=$obj->get_field_name('map[width]');
+            $id=$obj->get_field_id('map[width]');
+            the_widget('Coast_Widget',['title'=>'Lake'],['before_widget'=>'<b>','after_widget'=>'</b>']);
+            unregister_widget($obj);
+            return [$ok,$name,$id,is_active_sidebar('lower'),$wp_widget_factory->get_widget_key('coast')];
+        "#,"coast.php")?
+        assert result.json()==r#"[true,"widget-coast[4][map][width]","widget-coast-4-map-width",true,false]"#
+        assert vm.output==r#"<aside id="coast-4">Bay</aside><b>Lake</b>"#
+    }
+}

@@ -39,10 +39,18 @@ pub fn Machine.theme_setup_api(mut vm: Machine, name: str, args: Val) -> Option<
         "register_sidebar" => {
             let id = a.str_at("id")
             if id.is_empty() { id = "sidebar-${vm.data.get("sidebars").items.len()+1}" }
-            vm.register_item("sidebars",id,a)
+            let fields=a.php_array()
+            fields.put("id",text(id))
+            if !fields.has("name") { fields.put("name",text(id)) }
+            vm.register_item("sidebars",id,fields)
+            vm.store_global("wp_registered_sidebars",vm.data.get("sidebars"))
             text(id)
         }
-        "unregister_sidebar" => boolean(vm.unregister_item("sidebars",key))
+        "unregister_sidebar" => {
+            let removed=vm.unregister_item("sidebars",key)
+            vm.store_global("wp_registered_sidebars",vm.data.get("sidebars"))
+            boolean(removed)
+        }
         "is_registered_sidebar" => boolean(vm.data.get("sidebars").has(key))
         "register_nav_menus" => {
             vm.register_item("supports","menus",boolean(true))

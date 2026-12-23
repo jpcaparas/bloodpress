@@ -125,16 +125,6 @@ pub fn Machine.presentation_api(mut vm: Machine, name: str, args: Val) -> Option
             let title = vm.apply("get_the_archive_title",arr([text(vm.archive.heading)]),true)?.php_string()
             if name.starts_with("the_") { vm.echo_text("${a.data}$title${args.at(1).data}")? } else { text(title) }
         }
-        "is_active_sidebar" | "dynamic_sidebar" => {
-            let map = maybe_decode(vm.site.option("sidebars_widgets"))
-            let widgets = map.get(a.data)
-            if name == "is_active_sidebar" { boolean(!widgets.items.is_empty()) }
-            else {
-                let _ = vm.apply("dynamic_sidebar_before",arr([a.clone(),boolean(widgets.truth())]),false)?
-                let _ = vm.apply("dynamic_sidebar_after",arr([a.clone(),boolean(widgets.truth())]),false)?
-                boolean(false)
-            }
-        }
         _ => return .None
     }
     .Some(result)

@@ -4,6 +4,7 @@ pub fn Machine.construct_native(mut vm: Machine, name: str, args: Val) -> Option
     let props = object()
     match std.text.lower(name) {
         "arrayiterator" | "arrayobject" => props=array_container_fields(args)
+        "wp_widget_factory" => props=obj([("widgets",array())])
         "wp_filesystem_direct" => props=obj([("method",text("direct")),("options",args.at(0).php_array())])
         "wp_error" => {
             props.put("code",args.at(0))
@@ -79,6 +80,8 @@ pub fn Machine.native_method(mut vm: Machine, receiver: Val, class: str, method:
         let _=std.sys.IpAddr.parse(address) ?? return boolean(false)
         return if address.contains(":") { uint(6) } else { uint(4) }
     }
+    if class.eq_ignore_ascii_case("WP_Widget_Factory") { return vm.factory_method(receiver,key,args)? }
+    if class.eq_ignore_ascii_case("WP_Widget") || vm.is_a(receiver,"WP_Widget") { return vm.widget_method(receiver,key,args)? }
     if class.eq_ignore_ascii_case("Closure") {
         if key=="bind" { return vm.bind_closure(args.at(0),args.at(1),if args.items.len()>2 { args.at(2) } else { text("static") })? }
         if key=="bindto" { return vm.bind_closure(receiver,args.at(0),if args.items.len()>1 { args.at(1) } else { text("static") })? }
