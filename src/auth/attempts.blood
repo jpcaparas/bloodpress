@@ -1,0 +1,95 @@
+namespace bloodpress
+
+/// Reserve an attempt before password verification so simultaneous failures
+/// count against the same window. Never hold the mutex across a database call.
+@derive(Copy)
+pub struct LoginTicket {
+    until: u64 = 0
+    wait: u64 = 0
+}
+
+@derive(Copy)
+priv struct LoginWindow {
+    until: u64
+    count: u64
+}
+
+pub struct SignIns {
+    priv windows: Map<str,LoginWindow> = Map.new<str,LoginWindow>()
+    priv attempts: u64 = 5
+    priv seconds: u64 = 300
+    priv sweep: u64 = 0
+}
+
+pub fn sign_in_settings() -> SignIns needs { std.sys.Env, std.sys.Stdio } fails { DbError } {
+    SignIns {attempts:limit_setting("BP_LOGIN_ATTEMPTS",5,1000)?,seconds:limit_setting("BP_LOGIN_WINDOW",300,86400)?}
+}
+
+priv fn SignIns.reserve(mut limits: SignIns, ip: str, now: u64) -> LoginTicket {
+    if now>=limits.sweep {
+        for key in limits.windows.keys() {
+            let value=limits.windows.get(key) ?? continue
+            if value.until<=now { let _=limits.windows.remove(key) }
+        }
+        limits.sweep=now+std.num.min(60u64,limits.seconds)
+    }
+    let entry=limits.windows.get(ip) ?? LoginWindow {until:0,count:0}
+    if entry.until<=now { entry=LoginWindow {until:now+limits.seconds,count:0} }
+    if entry.count>=limits.attempts { return LoginTicket {wait:entry.until-now} }
+    if limits.windows.len()>=16384 && !limits.windows.contains(ip) {
+        return LoginTicket {wait:limits.sweep-now}
+    }
+    entry.count+=1
+    limits.windows.insert(ip.clone(),entry)
+    LoginTicket {until:entry.until}
+}
+
+priv fn SignIns.release(mut limits: SignIns, ip: str, ticket: LoginTicket) {
+    let entry=limits.windows.get(ip) ?? return
+    if entry.until!=ticket.until { return }
+    if entry.count<=1 { let _=limits.windows.remove(ip) }
+    else { entry.count-=1; limits.windows.insert(ip.clone(),entry) }
+}
+
+pub shareable service LoginAttempts {
+    fn reserve(ip: str) -> LoginTicket
+    fn release(ip: str, ticket: LoginTicket)
+}
+
+pub layer LoginAttempts.Live(limits: std.sync.Shared<std.sync.Mutex<SignIns>>): LoginAttempts needs { std.sys.Clock } {
+    fn reserve(ip: str) -> LoginTicket {
+        let now=std.sys.Clock.now()/1000000000
+        std.sync.Shared.with_mutex<SignIns,LoginTicket>(limits,|mut state: SignIns| -> LoginTicket {
+            state.reserve(ip,now)
+        })
+    }
+    fn release(ip: str, ticket: LoginTicket) {
+        std.sync.Shared.with_mutex<SignIns,()>(limits,|mut state: SignIns| { state.release(ip,ticket) })
+    }
+}
+
+/// A local extension HTTP call has no second network client.
+pub layer LoginAttempts.Internal: LoginAttempts {
+    fn reserve(_ip: str) -> LoginTicket { LoginTicket {} }
+    fn release(_ip: str, _ticket: LoginTicket) {}
+}
+
+pub fn retry_login(wait: u64) -> http.Response {
+    private_page(http.Response.text(429,"Too many sign-in attempts. Wait $wait seconds and try again.").with_header("Retry-After","$wait"))
+}
+
+test "Sign-in reservations bound overlapping attempts and expire without mixing addresses" {
+    let limits=SignIns {attempts:2,seconds:10}
+    let first=limits.reserve("192.0.2.10",10)
+    let second=limits.reserve("192.0.2.10",11)
+    assert first.wait==0 && second.wait==0
+    assert limits.reserve("192.0.2.10",12).wait==8
+    assert limits.reserve("192.0.2.11",12).wait==0
+    limits.release("192.0.2.10",first)
+    assert limits.reserve("192.0.2.10",19).wait==0
+    assert limits.reserve("192.0.2.10",19).wait==1
+    assert limits.reserve("192.0.2.10",20).wait==0
+    limits.release("192.0.2.10",second)
+    assert limits.reserve("192.0.2.10",21).wait==0
+    assert limits.reserve("192.0.2.10",21).wait==9
+}

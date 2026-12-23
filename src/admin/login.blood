@@ -80,7 +80,7 @@ pub fn access_end(site: Site, move out: str) -> http.Response {
     html(200,out).with_added_header("Set-Cookie","wordpress_test_cookie=BP%20Cookie%20check; Path=${site.mount}/; HttpOnly; SameSite=Lax$secure")
 }
 
-pub fn login_page(raw: http.Request, req: Request, site: Site, keys: SigningKeys) -> http.Response needs { Db, std.sys.Clock, std.sys.Random, std.sys.Fs } fails { DbError } {
+pub fn login_page(raw: http.Request, req: Request, site: Site, keys: SigningKeys) -> http.Response needs { Db, std.sys.Clock, std.sys.Random, std.sys.Fs, LoginAttempts } fails { DbError } {
     let action = req.get("action")
     if action == "lostpassword" || action == "retrievepassword" || action == "register" {
         return account_request(raw,req,site,keys,action=="register")?
@@ -95,7 +95,10 @@ pub fn login_page(raw: http.Request, req: Request, site: Site, keys: SigningKeys
         if !req.origin.is_empty() && req.origin != site.origin() { return html(403,"Sign in from this site.") }
         let fields = http.Form.parse(std.text.from_utf8_slice(raw.body_bytes()) ?? "")
         let form = Request { params: fields }
+        let ticket=LoginAttempts.reserve(req.ip)
+        if ticket.wait>0 { return retry_login(ticket.wait) }
         if authenticate(form.get("log"),form.get("pwd"))? is .Some(account) {
+            LoginAttempts.release(req.ip,ticket)
             let to = site.login_target(req.get("redirect_to"))
             return log_in(site,keys,account,to,req.has("rememberme"),req.user_agent,req.ip)?
         }

@@ -41,7 +41,7 @@ priv fn recovery_notice(site: Site, req: Request, label: str, line: u64) -> str 
 /// Discard all partial PHP output, headers and hooks. Never replay a
 /// submitted form. The sole write here is a signed deactivation whose
 /// handler has not yet run. The regular capability and nonce checks apply.
-pub fn recovery_page(raw: http.Request, site: Site, req: Request, cfg: Config, keys: SigningKeys, problem: PhpError, starting: bool) -> http.Response needs { PhpHost, std.sys.Stdio } fails { DbError, PhpError } {
+pub fn recovery_page(raw: http.Request, site: Site, req: Request, cfg: Config, keys: SigningKeys, problem: PhpError, starting: bool) -> http.Response needs { PhpHost, std.sys.Stdio, LoginAttempts } fails { DbError, PhpError } {
     if req.path=="/wp-admin/admin-ajax.php" || (!req.admin() && req.path!="/wp-login.php") { fail problem.clone() }
     std.sys.Stdio.eprintln("${problem.file}:${problem.line}: ${problem.detail}")
     if req.path=="/wp-login.php" {

@@ -1,6 +1,6 @@
 namespace bloodpress
 
-priv fn dispatch(raw: http.Request, cfg: Config, reg: Registry, keys: SigningKeys, client: Visitor) -> http.Response needs { std.sys.Stdio, PhpHost } fails { DbError, PhpError } {
+priv fn dispatch(raw: http.Request, cfg: Config, reg: Registry, keys: SigningKeys, client: Visitor) -> http.Response needs { std.sys.Stdio, PhpHost, LoginAttempts } fails { DbError, PhpError } {
     if health_request(raw) {
         let ready=scalar("SELECT option_value FROM ${Db.prefix()}options WHERE option_name='siteurl' LIMIT 1",[])?
         return health_status(!ready.is_empty())
@@ -11,7 +11,7 @@ priv fn dispatch(raw: http.Request, cfg: Config, reg: Registry, keys: SigningKey
     site_request(raw,Site.load(cfg)?,cfg,reg,keys,client)?
 }
 
-pub fn site_request(raw: http.Request, move site: Site, cfg: Config, reg: Registry, keys: SigningKeys, client: Visitor = Visitor {}) -> http.Response needs { std.sys.Stdio, PhpHost } fails { DbError, PhpError } {
+pub fn site_request(raw: http.Request, move site: Site, cfg: Config, reg: Registry, keys: SigningKeys, client: Visitor = Visitor {}) -> http.Response needs { std.sys.Stdio, PhpHost, LoginAttempts } fails { DbError, PhpError } {
     site.apply_transport(client)
     let req = request(raw, site) ?? return http.Response.status(400)
     req.ip=client.ip.clone()
@@ -34,9 +34,15 @@ pub fn site_request(raw: http.Request, move site: Site, cfg: Config, reg: Regist
         let nonce = raw.header("X-WP-Nonce") ?? req.get("_wpnonce")
         let authorization = raw.header("Authorization") ?? ""
         if site.application_passwords && std.text.lower(authorization).starts_with("basic ") {
+            let ticket=LoginAttempts.reserve(req.ip)
+            if ticket.wait>0 {
+                let reply=rest_error(429,"rest_too_many_attempts","Please wait before signing in again.")
+                return private_page(reply.response(req,site).with_header("Retry-After","${ticket.wait}"))
+            }
             if !basic_application(mut req,site,authorization)? {
                 return private_page(rest_error(401,"incorrect_password","The provided password is an invalid application password.").response(req,site))
             }
+            LoginAttempts.release(req.ip,ticket)
         } else if !nonce.is_empty() || req.has("_wpnonce") {
             restore_session(mut req,site,keys,cookies,true,now)?
             if !keys.valid_nonce(req,"wp_rest",nonce,now) {
@@ -75,14 +81,14 @@ pub fn site_request(raw: http.Request, move site: Site, cfg: Config, reg: Regist
     }
 }
 
-priv fn complete_browser(raw: http.Request, site: Site, req: Request, keys: SigningKeys, mut vm: Machine) -> http.Response needs { std.sys.Stdio, PhpHost } fails { DbError, PhpError } {
+priv fn complete_browser(raw: http.Request, site: Site, req: Request, keys: SigningKeys, mut vm: Machine) -> http.Response needs { std.sys.Stdio, PhpHost, LoginAttempts } fails { DbError, PhpError } {
     let page=browser_request(raw,site,req,keys,mut vm)?
     let res=vm.finish_page(move page)?
     vm.report_log()
     res
 }
 
-priv fn browser_request(raw: http.Request, site: Site, req: Request, keys: SigningKeys, mut vm: Machine) -> http.Response needs { PhpHost } fails { DbError, PhpError } {
+priv fn browser_request(raw: http.Request, site: Site, req: Request, keys: SigningKeys, mut vm: Machine) -> http.Response needs { PhpHost, LoginAttempts } fails { DbError, PhpError } {
     if vm.flow is .Exit { return vm.web_response() }
     if req.path == "/wp-comments-post.php" { return private_page(post_comment_form(site,req,keys)?) }
     if req.path == "/wp-login.php" {
@@ -111,7 +117,7 @@ priv fn browser_request(raw: http.Request, site: Site, req: Request, keys: Signi
     page
 }
 
-priv fn handle_http(raw: http.Request, cfg: Config, reg: Registry, keys: SigningKeys, client: Visitor) -> http.Response needs { PluginTransport, std.sys.Stdio, std.sys.Net, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { DbError, PhpError } {
+priv fn handle_http(raw: http.Request, cfg: Config, reg: Registry, keys: SigningKeys, client: Visitor) -> http.Response needs { LoginAttempts, PluginTransport, std.sys.Stdio, std.sys.Net, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { DbError, PhpError } {
     let path = std.text.from_utf8_slice(raw.path()) ?? return http.Response.status(400)
     if path=="/healthz" && !health_request(raw) { return http.Response.wrong_method("GET, HEAD") }
     if static_asset(path,cfg.assets) is .Some(response) { return response }
@@ -119,7 +125,7 @@ priv fn handle_http(raw: http.Request, cfg: Config, reg: Registry, keys: Signing
     provide { MySQL(cfg) } { dispatch(raw, cfg, reg, keys,client)? }
 }
 
-priv layer Server(cfg: Config, reg: Registry, keys: SigningKeys, proxy: u32): http.WorkerHandler needs { PluginTransport, std.sys.Net, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Stdio } {
+priv layer Server(cfg: Config, reg: Registry, keys: SigningKeys, proxy: u32): http.WorkerHandler needs { LoginAttempts, PluginTransport, std.sys.Net, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Stdio } {
     fn handle(meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
         let client=connection(req,meta.conn_id.peer_ipv4,proxy)
         let page=handle_http(req, cfg, reg, keys,client) catch {
@@ -174,7 +180,9 @@ pub fn main() -> u8 {
                 // Open the watcher before the worker threads inherit signal masks.
                 let signals=std.sys.Signals.open([std.sys.Signal.Int,std.sys.Signal.Term])?
                 defer { std.sys.Signals.close(move signals) ?? () }
-                provide { std.tasks.Tasks = std.tasks.PoolTasks, Server(cfg,reg,keys,listener.proxy) } {
+                let attempts=std.sync.Shared.new_mutex<SignIns>(sign_in_settings()?)
+                defer std.sync.Shared.release_mutex<SignIns>(move attempts)
+                provide { std.tasks.Tasks = std.tasks.PoolTasks, LoginAttempts.Live(attempts), Server(cfg,reg,keys,listener.proxy) } {
                     let workers=worker_count(cfg,env("BP_WORKERS","auto")) ?? {
                         std.sys.Stdio.eprintln("BP_WORKERS must be auto or a positive worker count within the runtime limit.")
                         return 1
