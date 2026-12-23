@@ -12,6 +12,7 @@ pub struct Config {
     setup: bool = false
     local_app_passwords: bool = false
     mail_dir: str = ""
+    relay: Relay = Relay {}
     url: str = ""
     content: str = "wp-content"
     assets: str = "assets"
@@ -35,7 +36,7 @@ pub fn identifier(s: str) -> bool {
     true
 }
 
-pub fn config() -> Config needs { std.sys.Env, std.sys.Fs } fails { DbError } {
+pub fn config() -> Config needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { DbError } {
     let prefix = env("BP_TABLE_PREFIX", "wp_")
     let port = number(env("BP_DB_PORT", "3306"))
     if !identifier(prefix) || port == 0 || port > 65535 { fail .Configuration }
@@ -48,7 +49,8 @@ pub fn config() -> Config needs { std.sys.Env, std.sys.Fs } fails { DbError } {
         prefix
         sqlite: env("BP_SQLITE", "")
         writable: env("BP_WRITE", "") == "1"
-        mail_dir: env("BP_MAIL_DIR","")
+        relay: relay_settings()?
+        mail_dir: env("BP_MAIL_DIR","data/mail")
         local_app_passwords: env("BP_APPLICATION_PASSWORDS","") == "1"
         url: env("BP_URL", "")
         content: env("BP_CONTENT", "wp-content")

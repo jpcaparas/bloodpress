@@ -1,6 +1,11 @@
 namespace bloodpress
 
-pub layer PluginTransport.Live: PluginTransport needs { std.sys.Net, std.sys.Clock, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, std.sys.Dns } {
+pub layer PluginTransport.Live: PluginTransport needs { std.sys.Net, std.sys.Clock, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, std.sys.Dns, std.sys.Stdio } {
+    fn relay(cfg: Relay, recipient: str, message: str) -> bool {
+        let sent=relay_mail(cfg,recipient,message)
+        if !sent { std.sys.Stdio.eprintln("Mail delivery failed. Check the SMTP relay and sender settings.") }
+        sent
+    }
     fn send(origins: str, request: http.ClientRequest) -> Option<http.ClientResponse> {
         let url=std.url.parse(request.url) ?? return .None
         if !http_origin_allowed(origins,url) { return .None }

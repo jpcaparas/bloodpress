@@ -117,7 +117,7 @@ priv fn access_preferences(site: Site, req: Request, keys: SigningKeys) -> str {
         let note = esc(help)
         if key == "users_can_register" {
             note.push(" New role · ${esc(site.option("default_role"))}.")
-            if site.mail_dir.is_empty() { note.push(" Set BP_MAIL_DIR to deliver account links.") }
+            if !site.mail_enabled() { note.push(" Set up mail to deliver account links.") }
         }
         let current = if site.option(key)=="1" { "1" } else { "0" }
         out.push("<div class=\"preference\"><label for=\"$key\">$title<small>$note</small></label>")
@@ -137,7 +137,7 @@ priv fn save_access(site: Site, req: Request, keys: SigningKeys) -> http.Respons
     for (key,_,_) in flags {
         if req.get(key)!="0" && req.get(key)!="1" { return html(400,"Choose a value for every access rule.") }
         if key=="users_can_register" && req.get(key)=="1" {
-            if site.mail_dir.is_empty() { return html(400,"Configure an outbox before opening registration.") }
+            if !site.mail_enabled() { return html(400,"Configure account mail before opening registration.") }
             let role = site.option("default_role")
             let roles = unserialize(site.option("${Db.prefix()}user_roles")) ?? array()
             let caps = roles.get(role).get("capabilities")

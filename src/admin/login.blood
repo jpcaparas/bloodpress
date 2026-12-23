@@ -56,7 +56,7 @@ priv fn login_form(req: Request, site: Site, message: str, logging_out: bool) ->
         out.push("<label for=\"user_login\">Email or username</label><input name=\"log\" id=\"user_login\" autocomplete=\"username\" required value=\"${esc(req.get("log"))}\">")
         out.push("<label for=\"user_pass\">Password</label><div class=\"password-field\"><input type=\"password\" name=\"pwd\" id=\"user_pass\" autocomplete=\"current-password\" required><button type=\"button\" data-reveal hidden>Show</button></div>")
         out.push("<label class=\"check\"><input type=\"checkbox\" name=\"rememberme\" value=\"forever\">Stay signed in for two weeks</label><button class=\"button primary\" type=\"submit\" id=\"wp-submit\">Sign in ${icon("right")}</button></form>")
-        if !site.mail_dir.is_empty() {
+        if site.mail_enabled() {
             out.push("<nav class=\"sign-options\" aria-label=\"Other account actions\"><a href=\"$base/wp-login.php?action=lostpassword\">Forgot your password?</a>")
             if site.can_join() { out.push("<a href=\"$base/wp-login.php?action=register\">Create an account</a>") }
             out.push("</nav>")
@@ -80,7 +80,7 @@ pub fn access_end(site: Site, move out: str) -> http.Response {
     html(200,out).with_added_header("Set-Cookie","wordpress_test_cookie=BP%20Cookie%20check; Path=${site.mount}/; HttpOnly; SameSite=Lax$secure")
 }
 
-pub fn login_page(raw: http.Request, req: Request, site: Site, keys: SigningKeys) -> http.Response needs { Db, std.sys.Clock, std.sys.Random, std.sys.Fs, LoginAttempts } fails { DbError } {
+pub fn login_page(raw: http.Request, req: Request, site: Site, keys: SigningKeys) -> http.Response needs { Db, std.sys.Clock, std.sys.Random, std.sys.Fs, LoginAttempts, PluginTransport } fails { DbError } {
     let action = req.get("action")
     if action == "lostpassword" || action == "retrievepassword" || action == "register" {
         return account_request(raw,req,site,keys,action=="register")?

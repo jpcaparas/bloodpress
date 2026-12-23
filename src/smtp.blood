@@ -1,0 +1,91 @@
+namespace bloodpress
+
+/// Plain SMTP is an explicit hand-off to a local or trusted private relay.
+/// The relay owns public delivery, authentication and TLS.
+pub struct Relay {
+    address: str = ""
+    port: u16 = 25u16
+    sender: str = ""
+}
+
+pub fn Site.mail_enabled(site: Site) -> bool { !site.relay.address.is_empty() || !site.mail_dir.is_empty() }
+
+priv fn relay_address(value: str) -> Option<str> {
+    if value=="localhost" { return .Some("127.0.0.1") }
+    let ip=std.sys.Ipv4Addr.parse(value) ?? return .None
+    let bits=ip.bits()
+    if bits>>24==127 || bits>>24==10 || bits>>20==0xac1 || bits>>16==0xc0a8 { return .Some(ip.text()) }
+    .None
+}
+
+pub fn relay_settings() -> Relay needs { std.sys.Env, std.sys.Stdio } fails { DbError } {
+    let host=env("BP_SMTP_HOST","")
+    if host.is_empty() { return Relay {} }
+    let address=relay_address(host) ?? {
+        std.sys.Stdio.eprintln("BP_SMTP_HOST must be localhost or the IPv4 address of a trusted local or private mail relay.")
+        fail .Configuration
+    }
+    let sender=env("BP_MAIL_FROM","")
+    if !clean_email(sender) {
+        std.sys.Stdio.eprintln("Set BP_MAIL_FROM to a single sender address accepted by your relay.")
+        fail .Configuration
+    }
+    Relay {address,port:limit_setting("BP_SMTP_PORT",25,65535)?.to_u16(),sender}
+}
+
+/// Accept a complete, bounded reply, including all lines of an EHLO response.
+priv fn response_code(mut socket: http.Socket, end: u64) -> u64 needs { std.sys.Net, std.sys.Clock, std.sys.Poll } {
+    let code=0u64
+    for _ in 0..64 {
+        let line=(socket.read_line_str(1024,end) ?? return 0) ?? return 0
+        if line.len()<3 || !line.is_ascii() { return 0 }
+        let value=number(line[0..3])
+        if value<200 || value>599 || code!=0 && value!=code { return 0 }
+        code=value
+        if line.len()==3 || line[3..4]==" " { return code }
+        if line[3..4]!="-" { return 0 }
+    }
+    0
+}
+
+priv fn command_reply(mut socket: http.Socket, command: str, end: u64) -> u64 needs { std.sys.Net, std.sys.Clock, std.sys.Poll } {
+    socket.write_all(command,end) ?? return 0
+    response_code(mut socket,end)
+}
+
+priv fn send_envelope(mut socket: http.Socket, cfg: Relay, recipient: str, message: str, end: u64) -> bool needs { std.sys.Net, std.sys.Clock, std.sys.Poll } {
+    if response_code(mut socket,end)!=220 { return false }
+    let hello=command_reply(mut socket,"EHLO [127.0.0.1]\r\n",end)
+    if hello==500 || hello==502 { hello=command_reply(mut socket,"HELO [127.0.0.1]\r\n",end) }
+    if hello!=250 { return false }
+    if command_reply(mut socket,"MAIL FROM:<${cfg.sender}>\r\n",end)!=250 { return false }
+    let accept=command_reply(mut socket,"RCPT TO:<$recipient>\r\n",end)
+    if accept!=250 && accept!=251 && accept!=252 { return false }
+    if command_reply(mut socket,"DATA\r\n",end)!=354 { return false }
+    let data=message.replace("\r\n.","\r\n..")
+    data.push(".\r\n")
+    if command_reply(mut socket,data,end)!=250 { return false }
+    // The message has already been accepted. A lost QUIT cannot undo that.
+    socket.write_all("QUIT\r\n",end) ?? ()
+    true
+}
+
+pub fn relay_mail(cfg: Relay, recipient: str, message: str) -> bool needs { std.sys.Net, std.sys.Clock, std.sys.Poll } {
+    if !clean_email(cfg.sender) || !clean_email(recipient) || !message.ends_with("\r\n") { return false }
+    let address=std.sys.SocketAddr.parse_ip(cfg.address,cfg.port) ?? return false
+    let end=std.sys.Clock.now()+10000000000
+    let fd=std.sys.Net.connect(address,.Some(std.os.Timespec {sec:3,nsec:0})) ?? return false
+    let socket=http.Socket.from_fd(move fd) ?? return false
+    defer http.Socket.close(move socket)
+    send_envelope(mut socket,cfg,recipient,message,end)
+}
+
+test "Plain SMTP stays within local and private networks" {
+    assert relay_address("localhost")==.Some("127.0.0.1")
+    for name in ["127.0.0.1","10.1.2.3","172.16.0.2","172.31.255.254","192.168.100.5"] {
+        assert relay_address(name)==.Some(name.clone())
+    }
+    for name in ["172.15.0.1","172.32.0.1","192.0.2.1","169.254.1.2","0.0.0.0","smtp.example.test"] {
+        assert relay_address(name).is_none()
+    }
+}

@@ -5,9 +5,11 @@ namespace bloodpress
 pub bundle PhpHost = { Db, std.sys.Fs, std.sys.Clock, std.sys.Random, PluginTransport }
 
 pub shareable service PluginTransport {
+    fn relay(cfg: Relay, recipient: str, message: str) -> bool
     fn send(origins: str, request: http.ClientRequest) -> Option<http.ClientResponse>
 }
 
 pub layer PluginTransport.Offline: PluginTransport {
+    fn relay(_cfg: Relay, _recipient: str, _message: str) -> bool { false }
     fn send(_origins: str, _request: http.ClientRequest) -> Option<http.ClientResponse> { .None }
 }

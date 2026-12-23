@@ -1,6 +1,6 @@
 namespace bloodpress
 
-/// Local delivery for development. Keep the outbox outside the document root.
+/// Mail for the configured outbox or relay. Keep local delivery private.
 /// Messages become visible only when the complete private file is in place.
 pub struct Mail {
     recipient: str
@@ -18,17 +18,44 @@ pub fn mail_field(value: str) -> bool {
     true
 }
 
-priv fn prepare_outbox(dir: str) -> bool needs { std.sys.Fs } {
+pub fn prepare_outbox(dir: str) -> bool needs { std.sys.Fs } {
     if dir.is_empty() { return false }
     if !(std.sys.Fs.exists(dir) ?? return false) {
+        if dir=="data/mail" && !(std.sys.Fs.exists("data") ?? return false) {
+            std.sys.Fs.create_dir_mode("data",448u32) ?? return false
+        }
         std.sys.Fs.create_dir_mode(dir,448u32) ?? return false
     }
     let st = std.sys.Fs.stat(dir) ?? return false
     st.kind is .Dir && (st.mode & 63u16) == 0
 }
 
-pub fn Mail.deliver(mail: Mail, site: Site, now: i64) -> bool needs { std.sys.Fs, std.sys.Random } fails { DbError } {
-    if !clean_email(mail.recipient) || !prepare_outbox(site.mail_dir) { return false }
+priv fn smtp_encode(body: str) -> bool {
+    if !body.is_ascii() { return true }
+    let count=0u64
+    for c in body.chars() {
+        if c==10 { count=0 }
+        else if c!=13 {
+            count+=1
+            if count>998 || c==0 { return true }
+        }
+    }
+    false
+}
+
+priv fn encoded_content(mut out: str, encoded: str) {
+    let at=0u64
+    while at<encoded.len() {
+        let end=std.num.min(at+76,encoded.len())
+        out.push(encoded[at..end])
+        out.push("\r\n")
+        at=end
+    }
+}
+
+pub fn Mail.deliver(mail: Mail, site: Site, now: i64) -> bool needs { std.sys.Fs, std.sys.Random, PluginTransport } fails { DbError } {
+    let smtp=!site.relay.address.is_empty()
+    if !clean_email(mail.recipient) || !smtp && !prepare_outbox(site.mail_dir) { return false }
     if mail.subject.is_empty() || mail.subject.len() > 512 || mail.body.len() > 2000000 { return false }
     for c in mail.subject.chars() { if c < 32 || c == 127 { return false } }
     let subject = if mail.subject.is_ascii() { mail.subject.clone() }
@@ -36,7 +63,8 @@ pub fn Mail.deliver(mail: Mail, site: Site, now: i64) -> bool needs { std.sys.Fs
     let id = random_alnum(24)?
     let date = date_text(sql_date(now),"r",0)
     if !mail_field(mail.sender) { return false }
-    let out = "From: ${mail.sender}\r\nTo: ${mail.recipient}\r\nDate: $date\r\n"
+    let sender=if smtp && mail.sender=="Bloodpress <site@localhost>" { "Bloodpress <${site.relay.sender}>" } else { mail.sender.clone() }
+    let out = "From: $sender\r\nTo: ${mail.recipient}\r\nDate: $date\r\n"
     for (key,value) in mail.headers {
         if !mail_field(key) || !mail_field(value) || key.contains(":") { return false }
         out.push("$key: $value\r\n")
@@ -47,22 +75,25 @@ pub fn Mail.deliver(mail: Mail, site: Site, now: i64) -> bool needs { std.sys.Fs
         out.push("Content-Type: multipart/mixed; boundary=\"$separator\"\r\n\r\n--$separator\r\n")
     }
     let kind=if mail.html { "html" } else { "plain" }
-    out.push("Content-Type: text/$kind; charset=UTF-8\r\nContent-Transfer-Encoding: 8bit\r\n\r\n")
-    out.push(mail.body.replace("\r\n","\n").replace("\r","\n").replace("\n","\r\n"))
-    out.push("\r\n")
+    out.push("Content-Type: text/$kind; charset=UTF-8\r\n")
+    let body=mail.body.replace("\r\n","\n").replace("\r","\n").replace("\n","\r\n")
+    if smtp && smtp_encode(body) {
+        out.push("Content-Transfer-Encoding: base64\r\n\r\n")
+        encoded_content(mut out,std.enc.base64_str(body,.Standard))
+    } else {
+        let encoding=if smtp { "7bit" } else { "8bit" }
+        out.push("Content-Transfer-Encoding: $encoding\r\n\r\n")
+        out.push(body)
+        out.push("\r\n")
+    }
     for (filename,encoded) in mail.attachments {
         if !mail_field(filename) || filename.contains("\"") || filename.contains("\\") { return false }
         out.push("--$separator\r\nContent-Type: application/octet-stream\r\n")
         out.push("Content-Disposition: attachment; filename=\"$filename\"\r\nContent-Transfer-Encoding: base64\r\n\r\n")
-        let at=0u64
-        while at<encoded.len() {
-            let end=std.num.min(at+76,encoded.len())
-            out.push(encoded[at..end])
-            out.push("\r\n")
-            at=end
-        }
+        encoded_content(mut out,encoded)
     }
     if !mail.attachments.is_empty() { out.push("--$separator--\r\n") }
+    if smtp { return PluginTransport.relay(site.relay,mail.recipient,out) }
     let path = std.path.join(site.mail_dir,"$now-$id.eml")
     let file = std.sys.AtomicFile.create(path,384u32) ?? return false
     file.write_all(out) ?? { std.sys.AtomicFile.abort(move file); return false }
@@ -71,7 +102,7 @@ pub fn Mail.deliver(mail: Mail, site: Site, now: i64) -> bool needs { std.sys.Fs
 }
 
 test "local mail is private, rejects extra headers and does not send without an outbox" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, PluginTransport.Offline } {
         let tmp = std.r#test.TempDir.with_prefix("bp-mail")?
         defer std.r#test.TempDir.close_quiet(move tmp)
         let site = Site {}

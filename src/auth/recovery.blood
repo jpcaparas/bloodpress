@@ -29,7 +29,7 @@ pub fn Recovery.owner(link: Recovery, now: u64, lock: bool) -> Option<u64> needs
 
 /// Caller owns the write transaction and the account lock. A delivery
 /// failure causes the caller to roll back creation or restore the prior key.
-priv fn send_recovery(site: Site, user: User, now: i64, welcome: bool) -> bool needs { Db, std.sys.Random, std.sys.Fs } fails { DbError } {
+priv fn send_recovery(site: Site, user: User, now: i64, welcome: bool) -> bool needs { Db, std.sys.Random, std.sys.Fs, PluginTransport } fails { DbError } {
     let key = random_alnum(20)?
     let stamp = now/1000000000
     let hash = fast_hash(key)
@@ -44,8 +44,8 @@ priv fn send_recovery(site: Site, user: User, now: i64, welcome: bool) -> bool n
     mail.deliver(site,now)?
 }
 
-pub fn request_recovery(site: Site, name: str, now: i64) -> bool needs { Db, std.sys.Random, std.sys.Fs } fails { DbError } {
-    if !Db.writable() || site.mail_dir.is_empty() || name.is_empty() { return false }
+pub fn request_recovery(site: Site, name: str, now: i64) -> bool needs { Db, std.sys.Random, std.sys.Fs, PluginTransport } fails { DbError } {
+    if !Db.writable() || !site.mail_enabled() || name.is_empty() { return false }
     let found: Option<Account> = .None
     if name.contains("@") { found = account_for(name,true)? }
     if found.is_none() { found = account_for(name,false)? }
@@ -64,7 +64,7 @@ pub fn request_recovery(site: Site, name: str, now: i64) -> bool needs { Db, std
     true
 }
 
-pub fn Recovery.finish(link: Recovery, site: Site, now: i64, password: str) -> bool needs { Db, std.sys.Random, std.sys.Fs } fails { DbError } {
+pub fn Recovery.finish(link: Recovery, site: Site, now: i64, password: str) -> bool needs { Db, std.sys.Random, std.sys.Fs, PluginTransport } fails { DbError } {
     let stamp = (now/1000000000).to_u64()
     if !Db.writable() || password.trim().is_empty() || password.trim()!=password || password.len() > 4096 { return false }
     if link.owner(stamp,false)?.is_none() { return false }
@@ -83,10 +83,10 @@ pub fn Recovery.finish(link: Recovery, site: Site, now: i64, password: str) -> b
 }
 
 pub fn Site.can_join(site: Site) -> bool needs { Db } {
-    Db.writable() && !site.mail_dir.is_empty() && site.option("users_can_register")=="1"
+    Db.writable() && site.mail_enabled() && site.option("users_can_register")=="1"
 }
 
-pub fn join_site(site: Site, name: str, email: str, now: i64) -> bool needs { Db, std.sys.Random, std.sys.Fs } fails { DbError } {
+pub fn join_site(site: Site, name: str, email: str, now: i64) -> bool needs { Db, std.sys.Random, std.sys.Fs, PluginTransport } fails { DbError } {
     if !site.can_join() || !valid_login(name) || !clean_email(email) { return false }
     let role = site.option("default_role")
     let definitions = unserialize(site.option("${Db.prefix()}user_roles")) ?? return false
@@ -117,7 +117,7 @@ priv fn recovery_from_mail(site: Site, login: str) -> Recovery needs { std.sys.F
 }
 
 test "recovery is time limited, single use and revokes browser sessions" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, PluginTransport.Offline } {
         let tmp = std.r#test.TempDir.with_prefix("bp-account")?
         defer std.r#test.TempDir.close_quiet(move tmp)
         let cfg = Config {sqlite:std.path.join(tmp.path(),"users.sqlite"),prefix:"a_",writable:true,

@@ -20,9 +20,9 @@ priv fn mail_list(value: Val, sep: str) -> Vec<str> {
 }
 
 priv fn Machine.deliver_message(mut vm: Machine, fields: Val) -> bool needs { PhpHost } fails { PhpError } {
-    if !Db.writable() || vm.site.mail_dir.is_empty() { return false }
+    if !Db.writable() || !vm.site.mail_enabled() { return false }
     let message=Mail {recipient:"",subject:fields.get("subject").php_string(),body:fields.get("message").php_string()}
-    let from="site@localhost"
+    let from=if vm.site.relay.address.is_empty() { "site@localhost" } else { vm.site.relay.sender.clone() }
     let label="Bloodpress"
     let kind="text/plain"
     let addresses: Vec<str>=[]
@@ -67,7 +67,7 @@ priv fn Machine.deliver_message(mut vm: Machine, fields: Val) -> bool needs { Ph
         capacity-=data.len()
         message.attachments.push((filename.clone(),std.enc.base64_str(data.view_of(),.Standard)))
     }
-    let now=std.sys.Clock.wall().ns/1000000000
+    let now=std.sys.Clock.wall().ns
     for address in addresses {
         message.recipient=address.clone()
         if !(message.deliver(vm.site,now) ?? false) { return false }
@@ -87,7 +87,7 @@ pub fn Machine.mail_api(mut vm: Machine, name: str, args: Val) -> Option<Val> ne
     let sent=vm.deliver_message(fields)?
     if sent { let _=vm.apply("wp_mail_succeeded",arr([fields]),false)? }
     else {
-        let problem=vm.instance("WP_Error",obj([("code",text("wp_mail_failed")),("message",text("Could not save a message in the local outbox.")),("data",fields)]))
+        let problem=vm.instance("WP_Error",obj([("code",text("wp_mail_failed")),("message",text("Could not deliver the message. Check the site mail settings.")),("data",fields)]))
         let _=vm.apply("wp_mail_failed",arr([problem]),false)?
     }
     .Some(boolean(sent))

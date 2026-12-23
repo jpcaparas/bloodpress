@@ -14,12 +14,12 @@ priv fn account_fields(raw: http.Request) -> Request {
     Request {params:http.Form.parse(std.text.from_utf8_slice(raw.body_bytes()) ?? "")}
 }
 
-pub fn account_request(raw: http.Request, req: Request, site: Site, keys: SigningKeys, joining: bool) -> http.Response needs { Db, std.sys.Fs, std.sys.Random } fails { DbError } {
+pub fn account_request(raw: http.Request, req: Request, site: Site, keys: SigningKeys, joining: bool) -> http.Response needs { Db, std.sys.Fs, std.sys.Random, PluginTransport } fails { DbError } {
     let base = "${site.base}/wp-login.php"
     if joining && !site.can_join() { return redirect(302,"$base?registration=disabled") }
     let action = if joining { "register" } else { "lostpassword" }
     let title = if joining { "Create an account" } else { "Reset your password" }
-    let enabled = Db.writable() && !site.mail_dir.is_empty()
+    let enabled = Db.writable() && site.mail_enabled()
     let message = if req.has("error") { "This link is invalid or has expired. Request a fresh one." } else { "" }
     let session = cookie_value(raw.header("Cookie") ?? "","bp_account")
     let fields = account_fields(raw)
@@ -59,7 +59,7 @@ pub fn account_request(raw: http.Request, req: Request, site: Site, keys: Signin
     page
 }
 
-pub fn reset_form(raw: http.Request, req: Request, site: Site, keys: SigningKeys) -> http.Response needs { Db, std.sys.Fs, std.sys.Random } fails { DbError } {
+pub fn reset_form(raw: http.Request, req: Request, site: Site, keys: SigningKeys) -> http.Response needs { Db, std.sys.Fs, std.sys.Random, PluginTransport } fails { DbError } {
     let base = "${site.base}/wp-login.php"
     let name = "wp-resetpass-${std.enc.hex_str(std.crypto.md5(site.base))}"
     let clear = login_cookie(site,name,"")
