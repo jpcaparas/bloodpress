@@ -97,7 +97,11 @@ pub fn Machine.runtime_api(mut vm: Machine, name: str, args: Val) -> Option<Val>
             }
             settings.get(key)
         }
-        "get_included_files" | "get_required_files" => strings(vm.included.keys())
+        "get_included_files" | "get_required_files" => {
+            let files=strings(vm.included.keys())
+            for file in vm.data.get("core_files").keys { files.push(text(file)) }
+            files
+        }
         "get_defined_constants" => vm.constants.clone()
         "get_defined_vars" => {
             let vars = array()

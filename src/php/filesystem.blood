@@ -61,6 +61,19 @@ pub fn Machine.file_api(vm: Machine, name: str, args: Val) -> Option<Val> needs 
         _ => return .None
     }
     let input=args.at(0).php_string()
+    let path=std.path.normalize(input)
+    let module=vm.core_path(path)
+    if !(module is .Missing) {
+        let directory=module is .Directory
+        return .Some(match name {
+            "file_exists" | "is_readable" => boolean(true)
+            "is_file" => boolean(!directory)
+            "is_dir" => boolean(directory)
+            "realpath" => text(path)
+            "filetype" => text(if directory { "dir" } else { "file" })
+            _ => boolean(false)
+        })
+    }
     let file=vm.local_path(input) ?? return .Some(boolean(false))
     let stat=std.sys.Fs.stat(file) ?? return .Some(boolean(false))
     let out=match name {

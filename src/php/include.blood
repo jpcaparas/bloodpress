@@ -33,18 +33,10 @@ pub fn Machine.include_path(mut vm: Machine, path: str, operation: str) -> Val n
     let dir = std.path.parent(caller) ?? "."
     let full = std.path.normalize(path)
     let root = std.path.normalize(vm.content)
-    // PHP plugins explicitly include groups of core functions. Bloodpress
-    // has these built in. An include must never open another CMS's files.
-    let base=vm.constants.str_at("ABSPATH")
-    if !base.is_empty() {
-        for module in ["admin","image","media","file","class-wp-filesystem-base","class-wp-filesystem-direct","plugin","post","taxonomy","user"] {
-            if full==std.path.normalize("${base}wp-admin/includes/$module.php") {
-                let key="builtin:$full"
-                if operation.ends_with("_once") && vm.data.has(key) { return boolean(true) }
-                vm.data.put(key,boolean(true))
-                return uint(1)
-            }
-        }
+    if vm.core_path(full) is .File {
+        if operation.ends_with("_once") && vm.data.get("core_files").has(full) { return boolean(true) }
+        vm.register_item("core_files",full,boolean(true))
+        return uint(1)
     }
     if !full.starts_with("/") && !full.starts_with("$root/") {
         full = std.path.normalize(std.path.join(dir,path))
@@ -57,4 +49,62 @@ pub fn Machine.include_path(mut vm: Machine, path: str, operation: str) -> Val n
         fail vm.error("Required file is missing: $full")
     }
     vm.run_file(full,operation.ends_with("_once"))?
+}
+
+pub enum CorePath { Missing, Directory, File }
+
+/// Known core libraries are implemented by the native dispatchers. They
+/// can be required and queried by name without granting read or write
+/// access to the parent of WP_CONTENT_DIR.
+pub fn Machine.core_path(vm: Machine, path: str) -> CorePath {
+    if vm.content.is_empty() || path.contains("\u{0}") { return .Missing }
+    let base=vm.constants.str_at("ABSPATH")
+    if base.is_empty() { return .Missing }
+    let prefix=std.path.normalize(base)
+    let relative=if prefix=="." { path.clone() }
+        else { std.text.strip_prefix(path,"${no_slash(prefix)}/") ?? return .Missing }
+    match relative {
+        "wp-admin" | "wp-admin/includes" | "wp-includes" => return .Directory
+        _ => ()
+    }
+    let library=std.text.strip_suffix(relative,".php") ?? return .Missing
+    if (try std.text.strip_prefix(library,"wp-admin/includes/")) is .Ok(name) {
+        return match name {
+            "admin" | "dashboard" | "file" | "image" | "image-edit" | "media" | "misc" | "plugin" | "post" |
+            "taxonomy" | "template" | "theme" | "user" | "comment" | "options" | "privacy-tools" | "screen" |
+            "class-wp-filesystem-base" | "class-wp-filesystem-direct" | "class-wp-list-table" | "class-wp-screen" => .File
+            _ => .Missing
+        }
+    }
+    let name=std.text.strip_prefix(library,"wp-includes/") ?? return .Missing
+    match name {
+        "pluggable" | "plugin" | "user" | "post" | "post-template" | "load" | "default-constants" |
+        "option" | "meta" | "formatting" | "functions" | "l10n" | "taxonomy" | "category" | "author-template" |
+        "blocks" | "shortcodes" | "cache" | "cron" | "comment" | "script-loader" | "theme" | "template" |
+        "link-template" | "query" | "media" | "widgets" | "rest-api" | "version" | "capabilities" |
+        "class-wp-query" | "class-wp-user" | "class-wp-role" | "class-wp-roles" | "class-wp-term" |
+        "class-wp-taxonomy" | "class-wp-post-type" | "class-wp-post" | "class-wp-error" | "class-wp-widget" |
+        "class-wp-widget-factory" | "class-wp-admin-bar" | "class-wpdb" | "class-wp-comment" |
+        "rest-api/class-wp-rest-request" | "rest-api/class-wp-rest-response" => .File
+        _ => .Missing
+    }
+}
+
+test "PHP includes find core services but cannot open arbitrary files above content" {
+    provide { std.sys.Host, NoSite } {
+        let vm=Machine.for_site(Site {},Request {},Config {content:"example/wp-content"})
+        let value=vm.run_source(r#"<?php
+            $plugin = ABSPATH . '/wp-admin/includes/plugin.php';
+            $auth = ABSPATH . WPINC . '/pluggable.php';
+            $one = require_once $plugin;
+            $two = require_once $plugin;
+            require $auth;
+            return [$one,$two,file_exists($auth),is_readable($plugin),is_dir(ABSPATH.WPINC),
+                is_writable($auth),in_array($auth,get_included_files(),true),
+                file_exists(ABSPATH.'wp-includes/unknown.php')];
+        "#,"example/wp-content/tools/check.php")?
+        assert value.json()=="[1,true,true,true,true,false,true,false]"
+        assert (try vm.include_path("../../private.php","require")).is_err()
+        assert vm.core_path("example-two/wp-includes/pluggable.php") is .Missing
+    }
 }
