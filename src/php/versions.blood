@@ -1,0 +1,82 @@
+namespace bloodpress
+
+/// PHP compares numeric runs separately from release qualifiers. A missing
+/// run precedes any extra numeric run but follows a prerelease label.
+priv fn version_parts(input: str) -> Vec<str> {
+    let parts: Vec<str> = []
+    let piece = ""
+    let numeric = false
+    for c in input.chars() {
+        let digit = c>='0' && c<='9'
+        let letter = c>='A' && c<='Z' || c>='a' && c<='z'
+        if (!digit && !letter || numeric!=digit) && !piece.is_empty() {
+            parts.push(piece)
+            piece = ""
+        }
+        numeric = digit
+        if digit || letter { piece.push(std.text.from_scalar(c)) }
+    }
+    if !piece.is_empty() { parts.push(piece) }
+    parts
+}
+
+priv fn version_rank(s: str) -> i64 {
+    if s.is_empty() || digits(s) { return 5 }
+    if s.starts_with("dev") { return 1 }
+    if s.starts_with("a") { return 2 }
+    if s.starts_with("b") { return 3 }
+    if s.starts_with("RC") || s.starts_with("rc") { return 4 }
+    if s.starts_with("p") { return 6 }
+    0
+}
+
+pub fn version_order(a: str, b: str) -> i64 {
+    if a==b { return 0 }
+    if a.is_empty() { return -1 }
+    if b.is_empty() { return 1 }
+    let left = version_parts(a)
+    let right = version_parts(b)
+    for i in 0..std.num.max(left.len(),right.len()) {
+        let x = left.get_cloned(i) ?? ""
+        let y = right.get_cloned(i) ?? ""
+        if x==y { continue }
+        if x.is_empty() && digits(y) { return -1 }
+        if y.is_empty() && digits(x) { return 1 }
+        if digits(x) && digits(y) {
+            let first = std.num.parse_u64(x) ?? 18446744073709551615
+            let second = std.num.parse_u64(y) ?? 18446744073709551615
+            if first<second { return -1 }
+            if first>second { return 1 }
+        } else {
+            let first = version_rank(x)
+            let second = version_rank(y)
+            if first<second { return -1 }
+            if first>second { return 1 }
+        }
+    }
+    0
+}
+
+pub fn version_compare(args: Val) -> Val {
+    let cmp = version_order(args.at(0).php_string(),args.at(1).php_string())
+    if args.items.len()<3 || args.at(2).kind is .Null { return integer(cmp) }
+    match args.at(2).data {
+        "<" | "lt" => boolean(cmp<0)
+        "<=" | "le" => boolean(cmp<=0)
+        ">" | "gt" => boolean(cmp>0)
+        ">=" | "ge" => boolean(cmp>=0)
+        "==" | "=" | "eq" => boolean(cmp==0)
+        "!=" | "<>" | "ne" => boolean(cmp!=0)
+        _ => null()
+    }
+}
+
+test "PHP version comparison distinguishes prereleases and patch levels" {
+    let versions: Vec<str> = ["4.9","5.0-dev","5.0alpha1","5.0beta2","5.0RC1","5.0","5.0.0","5.0.1","5.0.1pl1","5.0.10","7.2","8.3"]
+    for i in 1..versions.len() {
+        assert version_order(versions[i-1],versions[i]) == -1
+        assert version_order(versions[i],versions[i-1]) == 1
+    }
+    assert version_order("7_2-rc1","7.02RC1")==0
+    assert version_compare(arr([text("1.0"),text("1.0"),text(">=")])).truth()
+}

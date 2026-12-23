@@ -125,9 +125,22 @@ pub fn Reader.use_names(mut r: Reader) -> u64 fails { PhpError } {
     loop {
         let line = r.line()
         let name = r.identifier()?
-        let alias = if r.take("as") { r.identifier()? } else { "" }
-        let code = r.emit(.Name,line,alias,[])
-        items.push(r.emit(.Import,line,name,[code]))
+        if r.take("{") {
+            if !name.ends_with("\\") { fail r.error("Expected a namespace prefix") }
+            while !r.at("}") {
+                let _ = r.take("function") || r.take("const")
+                let member = r.identifier()?
+                let alias = if r.take("as") { r.identifier()? } else { "" }
+                let code = r.emit(.Name,line,alias,[])
+                items.push(r.emit(.Import,line,"$name$member",[code]))
+                if !r.take(",") { break }
+            }
+            r.expect("}")?
+        } else {
+            let alias = if r.take("as") { r.identifier()? } else { "" }
+            let code = r.emit(.Name,line,alias,[])
+            items.push(r.emit(.Import,line,name,[code]))
+        }
         if !r.take(",") { break }
     }
     r.expect(";")?

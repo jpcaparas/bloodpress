@@ -10,6 +10,7 @@ pub fn native_class(name: str) -> bool {
 /// Keep in sync with the native PHP and site dispatchers.
 pub fn intrinsic(name: str) -> bool {
     match name {
+        "version_compare" => true
         "__" | "__return_empty_array" | "__return_empty_string" | "__return_false" => true
         "__return_null" | "__return_true" | "__return_zero" | "_e" => true
         "_ex" | "_n" | "_nx" | "_x" => true

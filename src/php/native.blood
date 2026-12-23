@@ -72,6 +72,7 @@ pub fn Machine.builtin(mut vm: Machine, name: str, args: Arguments) -> Val needs
     let a = args.items.at(0)
     let b = args.items.at(1)
     match name {
+        "version_compare" => version_compare(args.items)
         "function_exists" => {
             let fn_name = std.text.lower(std.text.strip_prefix(a.data,"\\") ?? a.data.clone())
             boolean(vm.functions.contains(fn_name) || intrinsic(fn_name))
