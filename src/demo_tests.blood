@@ -1,0 +1,27 @@
+namespace bloodpress
+
+test "SQLite demo persists changes, uses custom prefixes and will not re-seed" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("bp-demo")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let path = std.path.join(tmp.path(), "journal.sqlite")
+        let cfg = Config { sqlite: path, writable: true, prefix: "demo_", url: "http://localhost:8383" }
+        prepare_demo(cfg)?
+        provide { SQLite(cfg) } {
+            let site = Site.load(cfg)?
+            assert site.name == "Estuary"
+            assert site.home == "http://localhost:8383"
+            assert scalar("SELECT COUNT(*) FROM demo_posts", [])? == "6"
+            let post = get_post(1)? ?? fail DbError.Missing
+            assert post.link(site) == "http://localhost:8383/before-the-ferry/"
+            put_option("blogname", "Keeper's notebook")?
+        }
+        prepare_demo(cfg)?
+        let read = Config { writable: false, ..cfg }
+        provide { SQLite(read) } {
+            assert Site.load(read)?.name == "Keeper's notebook"
+            assert scalar("SELECT COUNT(*) FROM demo_posts", [])? == "6"
+            assert (try put_option("blogname", "blocked")).is_err()
+        }
+    }
+}
