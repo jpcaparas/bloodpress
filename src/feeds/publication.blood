@@ -22,6 +22,7 @@ pub struct FeedItem {
 pub struct NewsFeed {
     title: str
     url: str
+    identity: str = ""
     link: str
     description: str
     language: str
@@ -141,9 +142,12 @@ priv fn Machine.discussion_items(mut vm: Machine, mut feed: NewsFeed, site: Site
     }
 }
 
-priv fn feed_title(site: Site, a: Archive, comments: bool) -> str {
+priv fn feed_title(site: Site, a: Archive, comments: bool, format: str) -> str {
     if comments {
-        if a.single && !a.posts.is_empty() { return "Comments on: ${a.posts[0].title}" }
+        if a.single && !a.posts.is_empty() {
+            if format=="atom" { return "Comments on ${a.posts[0].title}" }
+            return "Comments on: ${a.posts[0].title}"
+        }
         return "Comments for ${site.name}"
     }
     if a.missing && a.page>1 { return "Page not found – ${site.name}" }
@@ -199,7 +203,16 @@ pub fn Machine.serve_feed(mut vm: Machine, site: Site, req: Request, target: Fee
     let url=std.url.parse(site.home) ?? fail DbError.Configuration
     let language=site.option("WPLANG").replace("_","-")
     let link=if a.single && !a.posts.is_empty() && a.posts[0].kind=="post" { a.posts[0].link(site) } else { site.home.clone() }
-    let feed=NewsFeed {title:feed_title(site,a,comments),url:"${url.origin()}$uri",link,
+    // Atom distinguishes the identity of the publication from this
+    // particular filtered request. A single discussion has its own ID.
+    let identity=site.feed_link("atom",comments)
+    if format=="atom" && comments && a.single && !a.posts.is_empty() {
+        let p=a.posts[0]
+        link=p.link(site)
+        identity=site.feed_link("atom",false,link)
+        link.push(if p.comment_count>0 { "#comments" } else { "#respond" })
+    }
+    let feed=NewsFeed {title:feed_title(site,a,comments,format),url:"${url.origin()}$uri",identity,link,
         description:site.option("blogdescription"),language:if language.is_empty() { "en-US" } else { language },
         format:format.clone(),comments,short:site.option("rss_use_excerpt")=="1" || format=="rss"}
     if active {
