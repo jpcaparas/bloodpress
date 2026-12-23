@@ -100,6 +100,7 @@ pub fn Machine.decorate_desk(mut vm: Machine, move response: http.Response) -> h
 
 pub fn Machine.admin_api(mut vm: Machine, name: str, args: Val) -> Option<Val> needs { PhpHost } fails { PhpError } {
     let result=match name {
+        "settings_errors" | "add_settings_error" | "get_settings_errors" => vm.settings_feedback(name,args)?
         "add_screen_option" => {
             let screen=vm.get_global("current_screen")
             if screen.kind is .Handle { let _=vm.screen_method(screen,"add_option",args)? }

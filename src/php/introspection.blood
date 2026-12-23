@@ -19,6 +19,7 @@ pub fn native_class(name: str) -> bool {
 /// Keep in sync with the native PHP and site dispatchers.
 pub fn intrinsic(name: str) -> bool {
     match name {
+        "settings_errors" | "add_settings_error" | "get_settings_errors" => true
         "get_user_by" | "email_exists" | "username_exists" => true
         "add_rewrite_rule" | "add_rewrite_tag" | "remove_rewrite_tag" | "add_rewrite_endpoint" => true
         "add_permastruct" | "remove_permastruct" | "flush_rewrite_rules" | "user_trailingslashit" => true

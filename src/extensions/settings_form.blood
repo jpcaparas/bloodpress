@@ -112,6 +112,10 @@ pub fn Machine.save_preferences(mut vm: Machine, site: Site, req: Request, keys:
         let _ = vm.options_api("update_option",arr([text(key),value]))?
         if !(vm.flow is .Normal) { fail vm.error("A settings callback stopped before saving") }
     }
+    let messages=vm.get_global("wp_settings_errors")
+    if !messages.items.is_empty() {
+        let _=vm.transient_api("set_transient",arr([settings_key(req),messages,uint(60)]))?
+    }
     commit_write()?
     let dest = match page {
         "general" | "writing" | "reading" | "discussion" | "privacy" => "options-$page.php?saved=1&settings-updated=true"
@@ -135,7 +139,10 @@ test "settings screen runs PHP callbacks and only writes signed options for its 
             let vm = Machine.for_site(site,req,cfg)
             vm.signing=.Some(keys.clone())
             let _ = vm.run_source(r#"<?php
-                register_setting('writing','paper',['sanitize_callback'=>'strtolower']);
+                register_setting('writing','paper',['sanitize_callback'=>function($value){
+                    add_settings_error('paper','paper-case','Switched to lowercase','info');
+                    return strtolower($value);
+                }]);
                 add_settings_section('ink','Colors',function($info) { echo $info['id']; },'writing');
                 add_settings_field('paper','Paper',function($args) { echo $args['hint']; },'writing','ink',['hint'=>'Parchment']);
             "#,"ink.php")?
@@ -149,6 +156,65 @@ test "settings screen runs PHP callbacks and only writes signed options for its 
             let after = Site.load(cfg)?
             assert after.option("paper")=="bone"
             assert after.name==site.name
+            let result=Request {path:"/wp-admin/options-writing.php",user_id:2,params:[("settings-updated","true")]}
+            let other=Machine.for_site(after,result,cfg)
+            assert other.settings_messages("",false)?.items.is_empty()
+            result.user_id=1
+            let next=Machine.for_site(after,result,cfg)
+            let notices=next.run_source(r#"<?php
+                settings_errors("paper");
+                return [count(get_settings_errors("other")),get_settings_errors("paper")[0]["code"]];
+            "#,"saved.php")?
+            assert notices.json()==r#"[0,"paper-case"]"#
+            assert next.output.contains("Switched to lowercase")
+            let later=Machine.for_site(Site.load(cfg)?,result,cfg)
+            assert later.settings_messages("",false)?.items.is_empty()
         }
     }
+}
+
+priv fn settings_key(req: Request) -> Val { text("bp_settings_errors_${req.user_id}") }
+
+priv fn Machine.settings_messages(mut vm: Machine, setting: str, sanitize: bool) -> Val needs { PhpHost } fails { PhpError } {
+    if sanitize && !setting.is_empty() {
+        let value=vm.options_api("get_option",arr([text(setting)]))?
+        let _=vm.apply("sanitize_option_$setting",arr([value.clone(),text(setting),value]),true)?
+    }
+    if vm.req.user_id>0 && vm.req.has("settings-updated") && !vm.data.has("loaded_settings_errors") {
+        vm.data.put("loaded_settings_errors",boolean(true))
+        let key=settings_key(vm.req)
+        let saved=vm.transient_api("get_transient",arr([key.clone()]))? ?? null()
+        if saved.kind is .Array {
+            let all=merge_arrays(arr([saved,vm.get_global("wp_settings_errors")]),false)
+            vm.store_global("wp_settings_errors",all)
+            let _=vm.transient_api("delete_transient",arr([key]))?
+        }
+    }
+    let result=array()
+    for info in vm.get_global("wp_settings_errors").items {
+        if setting.is_empty() || setting==info.str_at("setting") { result.push(info.clone()) }
+    }
+    result
+}
+
+pub fn Machine.settings_feedback(mut vm: Machine, name: str, args: Val) -> Val needs { PhpHost } fails { PhpError } {
+    if name=="add_settings_error" {
+        let all=vm.get_global("wp_settings_errors").php_array()
+        let kind=if args.items.len()>3 { args.at(3) } else { text("error") }
+        all.push(obj([("setting",args.at(0)),("code",args.at(1)),("message",args.at(2)),("type",kind)]).php_array())
+        vm.store_global("wp_settings_errors",all)
+        return null()
+    }
+    if name=="settings_errors" && args.at(2).truth() && vm.req.has("settings-updated") { return null() }
+    let list=vm.settings_messages(args.at(0).php_string(),args.at(1).truth())?
+    if name=="get_settings_errors" { return list }
+    for entry in list.items {
+        let kind=entry.str_at("type")
+        if kind=="updated" { kind="success" }
+        let options=obj([("id",text("setting-error-${sanitize_key(entry.str_at("code"))}")),("dismissible",boolean(true)),
+            ("additional_classes",strings(["settings-error"])),("type",text(kind))]).php_array()
+        let message=limited_post_html(entry.str_at("message"))
+        let _=vm.admin_api("wp_admin_notice",arr([text(message),options]))?
+    }
+    null()
 }
