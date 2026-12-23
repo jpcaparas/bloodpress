@@ -8,14 +8,14 @@ own check against the running site.
 
 | Plugin | Version | Activate | Next CLI request | Workflow tested or next gap |
 | --- | --- | --- | --- | --- |
-| Advanced Custom Fields | 6.8.13.1 | Fails | — | Shortcode registration is missing |
+| Advanced Custom Fields | 6.8.13.1 | Fails | — | Site health needs the scheduler |
 | Akismet | 5.7.2 | Pass | Fails | Widget registration is missing |
-| Contact Form 7 | 6.2.6 | Fails | — | Custom post type registration is missing |
-| Duplicate Post | 4.7 | Pass | Fails | Post status registration is missing |
+| Contact Form 7 | 6.2.6 | Fails | — | Form lookup needs WP_Query |
+| Duplicate Post | 4.7 | Pass | Pass | Duplication and republishing unchecked |
 | Hello Dolly | 1.7.2 | Pass | Pass | Six signed-in views of the overview and post list each showed a single styled, visible notice. Text varied. No notice on the public home page. |
-| Query Monitor | 4.2.0 | Pass | Pass | Web collectors and output unchecked |
-| Redirection | 5.10.1 | Pass | Pass | Redirect rule storage and response unchecked |
-| Regenerate Thumbnails | 3.1.6 | Pass | Pass | Thumbnail regeneration unchecked |
+| Query Monitor | 4.2.0 | Pass | Pass | Web startup fails during collector discovery |
+| Redirection | 5.10.1 | Pass | Pass | Admin menu and database adapter calls fail |
+| Regenerate Thumbnails | 3.1.6 | Pass | Pass | Skips setup while WP_REST_Controller is unavailable |
 | Yoast SEO | 29.1 | Fails | — | Migration needs relative date parsing |
 | WP Super Cache | 3.1.7 | Fails | — | Cache directory creation is missing |
 

@@ -2,7 +2,7 @@ namespace bloodpress
 
 pub fn native_class(name: str) -> bool {
     match std.text.lower(name) {
-        "closure" | "generator" | "stdclass" | "exception" | "runtimeexception" | "wp_error" | "wp_screen" | "wp_block_type" | "wp_user" | "wp_post" | "wp_term" | "wp_comment" | "wp_rest_response" | "wp_rest_server" | "wp_rest_request" | "wp_http_response" => true
+        "closure" | "generator" | "stdclass" | "exception" | "runtimeexception" | "wp_error" | "wp_post_type" | "wp_taxonomy" | "wp_screen" | "wp_block_type" | "wp_user" | "wp_post" | "wp_term" | "wp_comment" | "wp_rest_response" | "wp_rest_server" | "wp_rest_request" | "wp_http_response" => true
         _ => false
     }
 }
@@ -10,6 +10,13 @@ pub fn native_class(name: str) -> bool {
 /// Keep in sync with the native PHP and site dispatchers.
 pub fn intrinsic(name: str) -> bool {
     match name {
+        "wp_list_pluck" | "wp_list_filter" | "wp_filter_object_list" | "register_post_type" => true
+        "unregister_post_type" | "register_post_status" | "get_post_stati" | "get_post_status_object" => true
+        "get_post_types" | "get_post_type_object" | "post_type_exists" | "post_type_supports" => true
+        "add_post_type_support" | "remove_post_type_support" | "get_all_post_type_supports" | "get_post_types_by_support" => true
+        "is_post_type_viewable" | "is_post_type_hierarchical" | "register_taxonomy" | "unregister_taxonomy" => true
+        "taxonomy_exists" | "get_taxonomy" | "get_taxonomies" | "is_taxonomy_hierarchical" => true
+        "get_object_taxonomies" | "register_taxonomy_for_object_type" | "unregister_taxonomy_for_object_type" | "is_object_in_taxonomy" => true
         "add_shortcode" | "remove_shortcode" | "remove_all_shortcodes" | "shortcode_exists" => true
         "shortcode_parse_atts" | "shortcode_atts" | "get_shortcode_regex" | "do_shortcode_tag" => true
         "do_shortcode" | "apply_shortcodes" | "has_shortcode" | "strip_shortcodes" => true

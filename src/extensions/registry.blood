@@ -1,0 +1,293 @@
+namespace bloodpress
+
+pub fn Machine.registration_error(mut vm: Machine, code: str, message: str) -> Val {
+    vm.instance("WP_Error",obj([("code",text(code)),("message",text(message)),("data",null())]))
+}
+
+pub fn Machine.register_global(mut vm: Machine, name: str, key: str, move v: Val) {
+    let slot=vm.slot(0,name)
+    vm.cells[slot].put(key,v)
+}
+
+priv fn support_map(features: Val) -> Val {
+    let out=array()
+    for i in 0..features.items.len() {
+        let key=features.keys[i]
+        if is_integer(key) { out.put(features.items[i].data,boolean(true)) }
+        else { out.put(key,features.at(i)) }
+    }
+    out
+}
+
+priv fn builtin_features(kind: str) -> Val {
+    match kind {
+        "post" => strings(["title","editor","author","thumbnail","excerpt","trackbacks","custom-fields","comments","revisions","post-formats","autosave"])
+        "page" => strings(["title","editor","author","thumbnail","page-attributes","custom-fields","comments","revisions","autosave"])
+        "attachment" => strings(["title","author","comments"])
+        "revision" => strings(["author"])
+        "wp_block" | "wp_template" | "wp_template_part" | "wp_navigation" => strings(["title","editor","revisions","autosave"])
+        _ => strings(["title"])
+    }
+}
+
+priv fn type_caps(settings: Val) -> Val {
+    let cap=settings.get("capability_type")
+    let singular=if cap.kind is .Array { cap.at(0).data } else if cap.truth() { cap.data.clone() } else { "post" }
+    let plural=if cap.kind is .Array { cap.at(1).data } else { "${singular}s" }
+    let fields=object()
+    for key in ["edit","read","delete"] { fields.put("${key}_post",text("${key}_$singular")) }
+    for key in ["edit","delete","publish","edit_others","read_private","delete_private","delete_published","delete_others","edit_private","edit_published"] {
+        fields.put("${key}_posts",text("${key}_$plural"))
+    }
+    fields.put("create_posts",text("edit_$plural"))
+    fields.put("read",text("read"))
+    let override=settings.get("capabilities")
+    for key in override.keys { fields.put(key,override.get(key)) }
+    if override.has("edit_posts") && !override.has("create_posts") { fields.put("create_posts",override.get("edit_posts")) }
+    fields
+}
+
+priv fn Machine.store_type(mut vm: Machine, key: str, settings: Val, tax: bool, builtin: bool) -> Val {
+    let data=settings.php_array()
+    let public=data.get("public").truth()
+    let ui=if data.has("show_ui") { data.get("show_ui").truth() } else { public }
+    let labels=data.get("labels").php_array()
+    if !labels.has("name") { labels.put("name",if data.has("label") { data.get("label") } else { text(key) }) }
+    if !labels.has("singular_name") { labels.put("singular_name",labels.get("name")) }
+    if !labels.has("menu_name") { labels.put("menu_name",labels.get("name")) }
+    data.put("label",labels.get("name"))
+    data.put("labels",vm.instance("stdClass",labels))
+    data.put("name",text(key))
+    data.put("_builtin",boolean(builtin))
+    data.put("public",boolean(public))
+    data.put("show_ui",boolean(ui))
+    for (field,enabled) in [("show_in_menu",ui),("show_in_admin_bar",ui),("show_in_nav_menus",public),("publicly_queryable",public),
+            ("hierarchical",false),("show_in_rest",false),("has_archive",false),("exclude_from_search",!public),("can_export",true)] {
+        if !data.has(field) { data.put(field,boolean(enabled)) }
+    }
+    if !data.has("rest_base") { data.put("rest_base",boolean(false)) }
+    if !data.has("rest_namespace") { data.put("rest_namespace",text("wp/v2")) }
+    if !data.has("description") { data.put("description",text("")) }
+    if !data.has("query_var") { data.put("query_var",if public { text(key) } else { boolean(false) }) }
+    if !tax {
+        if !data.has("capability_type") { data.put("capability_type",text("post")) }
+        if !data.has("taxonomies") { data.put("taxonomies",array()) }
+        let caps=type_caps(data)
+        data.put("cap",vm.instance("stdClass",caps))
+        let features=if data.has("supports") { data.get("supports") } else { strings(["title","editor"]) }
+        let supports=support_map(features)
+        if supports.has("editor") && !supports.has("autosave") { supports.put("autosave",boolean(true)) }
+        vm.register_global("_wp_post_type_features",key,supports)
+    }
+    let value=vm.instance(if tax { "WP_Taxonomy" } else { "WP_Post_Type" },data)
+    vm.register_global(if tax { "wp_taxonomies" } else { "wp_post_types" },key,value.clone())
+    value
+}
+
+priv fn Machine.store_status(mut vm: Machine, key: str, settings: Val, builtin: bool) -> Val {
+    let data=settings.php_array()
+    data.put("name",text(key))
+    data.put("_builtin",boolean(builtin))
+    if !data.has("label") { data.put("label",text(key)) }
+    if !data.has("public") && !data.has("protected") && !data.has("private") && !data.has("internal") { data.put("internal",boolean(true)) }
+    let internal=data.get("internal").truth()
+    for (field,enabled) in [("public",false),("private",false),("internal",false),("protected",false),("date_floating",false),
+            ("publicly_queryable",data.get("public").truth()),("exclude_from_search",internal),("show_in_admin_all_list",!internal),("show_in_admin_status_list",!internal)] {
+        if !data.has(field) { data.put(field,boolean(enabled)) }
+    }
+    let value=vm.instance("stdClass",data)
+    vm.register_global("wp_post_statuses",key,value.clone())
+    value
+}
+
+/// Build the PHP-facing catalogs on first access so a site with no
+/// extension code never allocates their objects.
+pub fn Machine.ensure_catalog(mut vm: Machine) {
+    if vm.data.has("catalog_ready") { return }
+    vm.data.put("catalog_ready",boolean(true))
+    let types=core_types()
+    types.push(Resource {slug:"revision",name:"Revisions",base:""})
+    types.push(Resource {slug:"custom_css",name:"Custom CSS",base:""})
+    for r in types {
+        let public=r.slug=="post" || r.slug=="page" || r.slug=="attachment"
+        let args=obj([("label",text(r.name)),("public",boolean(public)),("hierarchical",boolean(r.hierarchical)),
+            ("rest_base",text(r.base)),("show_in_rest",boolean(!r.base.is_empty())),("supports",builtin_features(r.slug)),
+            ("capability_type",text(if r.slug=="page" { "page" } else { "post" })),("description",text(r.description)),("taxonomies",strings(r.related.clone()))])
+        let _=vm.store_type(r.slug,args,false,true)
+    }
+    let taxonomies=core_taxonomies()
+    taxonomies.push(Resource {slug:"post_format",name:"Formats",base:"",related:["post"]})
+    for r in taxonomies {
+        let public=r.slug=="category" || r.slug=="post_tag" || r.slug=="post_format"
+        let args=obj([("label",text(r.name)),("public",boolean(public)),("hierarchical",boolean(r.hierarchical)),
+            ("rest_base",text(r.base)),("show_in_rest",boolean(!r.base.is_empty())),("object_type",strings(r.related.clone()))])
+        let _=vm.store_type(r.slug,args,true,true)
+    }
+    for (key,label,visibility) in [("publish","Published","public"),("future","Scheduled","protected"),("draft","Draft","protected"),
+            ("pending","Pending","protected"),("private","Private","private"),("trash","Trash","internal"),("auto-draft","Automatic draft","internal"),("inherit","Inherited","internal")] {
+        let _=vm.store_status(key,obj([("label",text(label)),(visibility.clone(),boolean(true)),("date_floating",boolean(key=="draft" || key=="pending" || key=="auto-draft"))]),true)
+    }
+}
+
+priv fn list_match(item: Val, conditions: Val, op: str) -> bool {
+    if conditions.items.is_empty() { return true }
+    let count: u64=0
+    for field in conditions.keys {
+        if item.has(field) && php_equal(item.get(field),conditions.get(field),false) { count+=1 }
+    }
+    match std.text.upper(op) { "OR"=>count!=0, "NOT"=>count==0, _=>count==conditions.keys.len() }
+}
+
+priv fn Machine.object_list(vm: Machine, list: Val, filters: Val, op: str, field: Val, index: Val) -> Val {
+    let out=array()
+    for i in 0..list.items.len() {
+        let item=vm.deref(list.items[i])
+        if !list_match(item,filters,op) { continue }
+        let key=if index.kind is .Null { list.keys[i].clone() } else if item.has(index.data) { item.get(index.data).php_key() } else { out.next_index() }
+        out.put(key,if field.kind is .Null { list.at(i) } else { item.get(field.data) })
+    }
+    out
+}
+
+pub fn Machine.catalog_api(mut vm: Machine, name: str, args: Val) -> Option<Val> needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+    match name {
+        "wp_list_pluck" => return .Some(vm.object_list(args.at(0),array(),"",args.at(1),args.at(2)))
+        "wp_list_filter" | "wp_filter_object_list" => return .Some(vm.object_list(args.at(0),args.at(1),args.at(2).data,args.at(3),null()))
+        "register_post_type" | "unregister_post_type" | "register_post_status" | "get_post_stati" | "get_post_status_object" |
+        "get_post_types" | "get_post_type_object" | "post_type_exists" | "post_type_supports" | "add_post_type_support" |
+        "remove_post_type_support" | "get_all_post_type_supports" | "get_post_types_by_support" | "is_post_type_viewable" |
+        "is_post_type_hierarchical" | "register_taxonomy" | "unregister_taxonomy" | "taxonomy_exists" | "get_taxonomy" |
+        "get_taxonomies" | "is_taxonomy_hierarchical" | "get_object_taxonomies" | "register_taxonomy_for_object_type" |
+        "unregister_taxonomy_for_object_type" | "is_object_in_taxonomy" => ()
+        _ => return .None
+    }
+    vm.ensure_catalog()
+    let a=args.at(0)
+    let b=args.at(1)
+    let c=args.at(2)
+    let tax=name.contains("taxonom")
+    let catalog=if tax { "wp_taxonomies" } else if name.contains("post_stat") { "wp_post_statuses" } else { "wp_post_types" }
+    let list=vm.get_global(catalog)
+    let key=if a.kind is .Handle | .Object { vm.deref(a).str_at("name") } else { a.php_string() }
+    let result=match name {
+        "register_post_type" | "register_taxonomy" | "register_post_status" => {
+            let slug=sanitize_key(key)
+            let status=name=="register_post_status"
+            if slug.is_empty() || !status && slug.len()>(if tax { 32u64 } else { 20u64 }) {
+                return .Some(vm.registration_error(if tax { "taxonomy_length_invalid" } else { "post_type_length_invalid" },"Invalid registration name"))
+            }
+            let fields=parse_args(vm.deref(if tax { c.clone() } else { b.clone() }),array())
+            if status { return .Some(vm.store_status(slug,fields,false)) }
+            if tax { fields.put("object_type",b.php_array()) }
+            let group=if tax { "taxonomy" } else { "post_type" }
+            for filter in ["register_${group}_args","register_${slug}_${group}_args"] {
+                fields=vm.apply(filter,arr([fields,text(slug),b.clone()]),true)?
+            }
+            let object=vm.store_type(slug,fields,tax,false)
+            let data=if tax { arr([text(slug),b.php_array(),vm.deref(object).php_array()]) } else { arr([text(slug),object.clone()]) }
+            let _=vm.apply("registered_$group",data,false)?
+            let _=vm.apply("registered_${group}_$slug",data,false)?
+            object
+        }
+        "unregister_post_type" | "unregister_taxonomy" => {
+            if !list.has(key) || vm.deref(list.get(key)).get("_builtin").truth() {
+                return .Some(vm.registration_error("invalid_registration","This registration cannot be removed"))
+            }
+            list.drop_key(key)
+            vm.store_global(catalog,list)
+            if !tax {
+                let features=vm.get_global("_wp_post_type_features")
+                features.drop_key(key)
+                vm.store_global("_wp_post_type_features",features)
+            }
+            let _=vm.apply(if tax { "unregistered_taxonomy" } else { "unregistered_post_type" },arr([text(key)]),false)?
+            boolean(true)
+        }
+        "get_post_stati" | "get_post_types" | "get_taxonomies" => {
+            let field=if b.data=="objects" { null() } else { text("name") }
+            vm.object_list(list,a,c.data,field,null())
+        }
+        "get_post_status_object" | "get_post_type_object" => list.get(key)
+        "get_taxonomy" => if list.has(key) { list.get(key) } else { boolean(false) }
+        "taxonomy_exists" | "post_type_exists" => boolean(list.has(key))
+        "is_taxonomy_hierarchical" | "is_post_type_hierarchical" => boolean(vm.deref(list.get(key)).get("hierarchical").truth())
+        "is_post_type_viewable" => {
+            let item=vm.deref(list.get(key))
+            let visible=item.get("publicly_queryable").truth() || item.get("_builtin").truth() && item.get("public").truth()
+            vm.apply("is_post_type_viewable",arr([boolean(visible),list.get(key)]),true)?
+        }
+        "get_object_taxonomies" => {
+            let types=if a.kind is .Handle | .Object { arr([vm.deref(a).get("post_type")]) } else { a.php_array() }
+            let found=array()
+            for slug in list.keys {
+                let related=vm.deref(list.get(slug)).get("object_type")
+                for kind in types.items {
+                    if related.items.any({ v => v.data==kind.data }) {
+                        if b.data=="objects" { found.put(slug,list.get(slug)) } else { found.push(text(slug)) }
+                        break
+                    }
+                }
+            }
+            found
+        }
+        "register_taxonomy_for_object_type" | "unregister_taxonomy_for_object_type" | "is_object_in_taxonomy" => {
+            let check=name=="is_object_in_taxonomy"
+            let slug=if check { b.data.clone() } else { key.clone() }
+            let kind=if check { key.clone() } else { b.data.clone() }
+            if !list.has(slug) || !vm.get_global("wp_post_types").has(kind) { return .Some(boolean(false)) }
+            let ref=list.get(slug)
+            let types=vm.deref(ref).get("object_type")
+            let filtered=array()
+            for t in types.items { if t.data!=kind { filtered.push(t.clone()) } }
+            let exists=filtered.items.len()!=types.items.len()
+            if check { return .Some(boolean(exists)) }
+            if name=="register_taxonomy_for_object_type" { filtered.push(text(kind)) }
+            else if !exists { return .Some(boolean(false)) }
+            vm.cells[number(ref.data)].put("object_type",filtered)
+            boolean(true)
+        }
+        _ => {
+            let features=vm.get_global("_wp_post_type_features")
+            let supported=features.get(key).php_array()
+            if name=="get_all_post_type_supports" { return .Some(supported) }
+            if name=="post_type_supports" { return .Some(boolean(supported.has(b.data))) }
+            if name=="get_post_types_by_support" {
+                let wanted=array()
+                for v in a.php_array().items { wanted.put(v.data,boolean(true)) }
+                let found=array()
+                for k in features.keys { if list_match(features.get(k),wanted,b.data) { found.push(text(k)) } }
+                return .Some(found)
+            }
+            if name=="remove_post_type_support" { supported.drop_key(b.data) }
+            else {
+                for v in b.php_array().items { supported.put(v.data,if args.items.len()>2 { args.tail(2) } else { boolean(true) }) }
+            }
+            vm.register_global("_wp_post_type_features",key,supported)
+            null()
+        }
+    }
+    .Some(result)
+}
+
+test "Registered post types expose labels, capabilities, features, related taxonomies and status objects" {
+    provide { std.sys.Host, NoSite } {
+        let vm=Machine.new()
+        let result=vm.run_source(r#"<?php
+            $book=register_post_type('book',['public'=>true,'labels'=>['name'=>'Books'],'supports'=>['title','excerpt'],'capability_type'=>'page']);
+            register_taxonomy('genre','book',['hierarchical'=>true]);
+            $status=register_post_status('archived',['label'=>'Archive','private'=>true]);
+            $original=post_type_supports('book','editor');
+            add_post_type_support('book','editor');
+            $custom=get_post_types(['public'=>true,'_builtin'=>false]);
+            $list=wp_list_pluck([['code'=>5,'name'=>'Light'],['code'=>3,'name'=>'Sound']],'name','code');
+            $info=[$book->labels->name,$book->cap->edit_posts,$original,post_type_supports('book','editor'),
+               get_object_taxonomies('book'),is_object_in_taxonomy('book','genre'),$custom,$list,
+               get_post_status_object('archived')->private,get_taxonomy('genre')->hierarchical,
+               did_action('registered_post_type_book'),get_post_type_object('book')===$book];
+            unregister_post_type('book');
+            $info[]=post_type_exists('book');
+            return $info;
+        "#,"registry.php")?
+        assert result.json()==r#"["Books","edit_pages",false,true,["genre"],true,{"book":"book"},{"5":"Light","3":"Sound"},true,true,1,true,false]"#
+    }
+}

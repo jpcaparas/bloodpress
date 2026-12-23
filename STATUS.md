@@ -125,6 +125,8 @@ is still unverified.
 The Blood interpreter executes PHP directly. It handles mixed templates,
 functions, closures, classes, SPL autoloading, hooks, options, theme setup
 and the main loop. Plugins can register settings and enqueue block assets.
+Extensions can register shortcodes with attribute filters, post types,
+taxonomies and statuses. Storage and query support for these types is partial.
 The desk fires screen, enqueue, head, notice and footer actions. Unmodified
 Hello Dolly 1.7.2 displayed a changing notice with its own styling.
 The runtime also handles anonymous classes, trait methods, object cloning,
