@@ -63,10 +63,10 @@ priv fn Machine.open_stream(mut vm: Machine, input: str, mode: str, directory: b
     if initial { present=true }
     if mode.starts_with("r") && !present || mode.starts_with("x") && present { return boolean(false) }
     if mode.starts_with("x") {
-        let fd=std.sys.Fs.open(path,.CreateNew) ?? return boolean(false)
+        let fd=std.sys.Fs.open_mode_os(std.path.OsPath.from_str(path),.CreateNew,vm.creation_mode(420)) ?? return boolean(false)
         std.sys.Fs.close(move fd) ?? return boolean(false)
     } else if mode.starts_with("w") || !present {
-        if !vm.write_local(path,"",false) { return boolean(false) }
+        if !vm.write_local(input,"",false) { return boolean(false) }
     } else {
         if vm.stream_size>=67108864 { return boolean(false) }
         let bytes=if initial { std.bytes.Bytes.from_vec(text(initial_config()).binary()) } else {

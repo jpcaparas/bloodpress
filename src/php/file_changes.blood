@@ -25,12 +25,25 @@ pub fn Machine.read_local(vm: Machine, source: str) -> Option<Vec<u8>> needs { s
 pub fn Machine.write_local(vm: Machine, input: str, data: [u8], append: bool) -> bool needs { Db, std.sys.Fs } {
     let path=vm.writable_path(input) ?? return false
     if data.len()>16777216 { return false }
+    let mode=if (try std.sys.Fs.lstat(path)) is .Ok(info) {
+        if !(info.kind is .File) { return false }
+        (info.mode&511u16).to_u32()
+    } else if vm.is_config_file(input) { 384u32 } else { vm.creation_mode(420) }
     if append && (std.sys.Fs.exists(path) ?? return false) {
         let old=std.sys.Fs.read_regular_bounded_nofollow(path,16777216-data.len()) ?? return false
         old.push_bytes(data)
-        return (try std.sys.Fs.write_atomic(path,old.view_of())).is_ok()
+        return replace_local(path,mode,old.view_of())
     }
-    (try std.sys.Fs.write_atomic(path,data)).is_ok()
+    replace_local(path,mode,data)
+}
+
+priv fn replace_local(path: str, mode: u32, data: [u8]) -> bool needs { std.sys.Fs } {
+    let staged=std.sys.AtomicFile.create(path,mode) ?? return false
+    if (try std.sys.AtomicFile.write_all(staged,data)).is_err() {
+        std.sys.AtomicFile.abort(move staged)
+        return false
+    }
+    (try std.sys.AtomicFile.commit(move staged)).is_ok()
 }
 
 priv fn file_lines(bytes: [u8], flags: i64) -> Val {
@@ -90,7 +103,7 @@ pub fn Machine.file_change_api(vm: Machine, name: str, args: Val) -> Option<Val>
                 let dir=std.path.parent(path) ?? return .Some(boolean(false))
                 std.sys.Fs.make_dir_all(dir) ?? return .Some(boolean(false))
             }
-            boolean((try std.sys.Fs.create_dir_mode(path,mode)).is_ok())
+            boolean((try std.sys.Fs.create_dir_mode(path,vm.creation_mode(mode))).is_ok())
         }
         "rmdir" | "unlink" => {
             let info=std.sys.Fs.lstat(path) ?? return .Some(boolean(false))
@@ -134,6 +147,17 @@ test "Local PHP writes need a writable site and cannot replace the content root"
                   file_put_contents(WP_CONTENT_DIR.'/../outside','x'),rename(WP_CONTENT_DIR,WP_CONTENT_DIR.'/nowhere')];
             "#,"$root/content/index.php")?
             assert out.json()==r#"[true,5,4,["hi","next"],true,true,true,true,true,false,false]"#
+            let permissions=vm.run_source(r#"<?php
+                $old=umask(0077);
+                $doc=WP_CONTENT_DIR.'/doc';
+                file_put_contents($doc,"private");
+                $mode=umask($old);
+                $f=fopen($doc,"a");
+                fwrite($f," changes");
+                fclose($f);
+                return [$mode,fileperms($doc)&0777,umask()===$old,file_get_contents($doc)];
+            "#,"$root/content/mask.php")?
+            assert permissions.json()==r#"[63,384,true,"private changes"]"#
         }
         provide { NoSite } {
             assert !vm.write_local("$root/content/file","abc",false)

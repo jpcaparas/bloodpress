@@ -48,6 +48,21 @@ pub fn Machine.runtime_constants(mut vm: Machine) {
         ("memory_limit",text("-1")),("date.timezone",text("UTC"))]))
 }
 
+priv fn inherited_mask() -> u32 needs { std.sys.Fs } {
+    let raw=std.sys.Fs.read_text("/proc/self/status") ?? return 18
+    for line in raw.split("\n") {
+        if !line.starts_with("Umask:") { continue }
+        return (php_numeric(line[6..].trim()).int()&511).to_u32()
+    }
+    18
+}
+
+pub fn Machine.creation_mode(vm: Machine, mode: u32) -> u32 {
+    let mask=vm.data.get("creation_mask")
+    if mask.kind is .Null { return mode }
+    mode & ~mask.int().to_u32()
+}
+
 /// Read only the requested field, in KiB, from the current Linux process.
 priv fn process_memory(peak: bool) -> u64 needs { std.sys.Fs } {
     let raw=std.sys.Fs.read_text("/proc/self/status") ?? return 0
@@ -63,8 +78,14 @@ priv fn process_memory(peak: bool) -> u64 needs { std.sys.Fs } {
 pub fn Machine.runtime_api(mut vm: Machine, name: str, args: Val) -> Option<Val> needs { std.sys.Clock, std.sys.Fs } {
     let key = args.at(0).php_string()
     let result = match name {
-        // The host reports process RSS and its high-water mark. The
-        // interpreter shares the CMS heap and has no separate allocator.
+        "umask" => {
+            // Process-wide umask changes would affect unrelated workers.
+            let mask=vm.data.get("creation_mask")
+            if mask.kind is .Null { mask=uint(inherited_mask().to_u64()) }
+            if !(args.at(0).kind is .Null) { vm.data.put("creation_mask",integer(args.at(0).int()&511)) }
+            mask
+        }
+        // The interpreter shares the CMS heap and reports process RSS.
         "memory_get_usage" => uint(process_memory(false))
         "memory_get_peak_usage" => uint(process_memory(true))
         // Each embedded interpreter owns its environment. Host settings
