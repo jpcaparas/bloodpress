@@ -83,3 +83,33 @@ pub fn Machine.term_api(mut vm: Machine, name: str, args: Val) -> Option<Val> ne
     }
     .Some(result)
 }
+
+pub fn Machine.allowed(mut vm: Machine, args: Val) -> bool needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+    let name=args.at(0).php_string()
+    if name.is_empty() || name=="do_not_allow" { return false }
+    let permitted=vm.req.can(name)
+    if name=="read_post" || name=="edit_post" || name=="delete_post" || name=="edit_page" || name=="delete_page" {
+        let p=(get_post(number(args.at(1).data)) ?? fail vm.error("Could not load post")) ?? return false
+        permitted=vm.req.can_post(name.split("_")[0],p)
+    }
+    if !vm.has_hook("map_meta_cap",null()).truth() && !vm.has_hook("user_has_cap",null()).truth() { return permitted }
+    let targets=vm.apply("map_meta_cap",arr([strings([name.clone()]),text(name),uint(vm.req.user_id),args.tail(1)]),true)?
+    let caps=array()
+    for cap in vm.req.caps { caps.put(cap,boolean(true)) }
+    caps.put(name,boolean(permitted))
+    if vm.has_hook("user_has_cap",null()).truth() {
+        let user=vm.get_global("current_user")
+        if !(user.kind is .Handle) {
+            user=vm.user_api("wp_get_current_user",array())? ?? return false
+            vm.store_global("current_user",user.clone())
+        }
+        let context=arr([text(name),uint(vm.req.user_id)])
+        for i in 1..args.items.len() { context.push(args.at(i)) }
+        caps=vm.apply("user_has_cap",arr([caps,targets.clone(),context,user]),true)?
+    }
+    for requirement in targets.items {
+        if requirement.data=="do_not_allow" { return false }
+        if requirement.data!="exist" && !caps.get(requirement.data).truth() { return false }
+    }
+    true
+}

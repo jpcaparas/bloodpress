@@ -31,6 +31,12 @@ pub fn Machine.start_admin(mut vm: Machine) needs { Db, std.sys.Fs, std.sys.Cloc
     vm.store_global("typenow",text(vm.req.get("post_type")))
     vm.store_global("taxnow",text(vm.req.get("taxonomy")))
     vm.action("admin_menu")?
+    let page=vm.data.get("desk_pages").get(vm.req.get("page"))
+    if page.truth() {
+        hook=page.str_at("hook")
+        vm.store_global("hook_suffix",text(hook))
+        vm.store_global("title",page.get("title"))
+    }
     vm.action("admin_init")?
     let screen=vm.current_screen(hook)
     vm.store_global("current_screen",screen.clone())
@@ -67,6 +73,8 @@ pub fn Machine.decorate_desk(mut vm: Machine, move response: http.Response) -> h
         if tag=="admin_print_styles" { vm.print_assets("styles",false)? }
         if tag=="admin_print_scripts" { vm.print_assets("scripts",false)? }
     }
+    let menu=vm.desk_menu()
+    if !menu.is_empty() { document=insert_at_marker(document,"</nav><div class=\"session\">",menu,false) }
     let head=vm.drain()
     if !head.is_empty() { document=insert_at_marker(document,"</head>",head,false) }
     vm.action("admin_notices")?

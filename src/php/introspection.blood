@@ -10,6 +10,11 @@ pub fn native_class(name: str) -> bool {
 /// Keep in sync with the native PHP and site dispatchers.
 pub fn intrinsic(name: str) -> bool {
     match name {
+        "add_menu_page" | "add_submenu_page" | "add_dashboard_page" | "add_options_page" => true
+        "add_management_page" | "add_theme_page" | "add_plugins_page" | "add_users_page" => true
+        "add_media_page" | "add_posts_page" | "add_pages_page" | "add_comments_page" => true
+        "remove_menu_page" | "remove_submenu_page" | "menu_page_url" | "get_admin_page_title" => true
+        "get_plugin_page_hookname" | "get_plugin_page_hook" => true
         "opendir" | "fopen" | "fclose" | "closedir" => true
         "readdir" | "rewinddir" | "fseek" | "ftell" => true
         "rewind" | "fwrite" | "fputs" | "fread" => true

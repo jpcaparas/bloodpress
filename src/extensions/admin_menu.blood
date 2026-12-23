@@ -1,0 +1,164 @@
+namespace bloodpress
+
+priv fn menu_parent(name: str) -> str {
+    match name {
+        "add_dashboard_page" => "index.php"
+        "add_options_page" => "options-general.php"
+        "add_management_page" => "tools.php"
+        "add_theme_page" => "themes.php"
+        "add_plugins_page" => "plugins.php"
+        "add_users_page" => "users.php"
+        "add_media_page" => "upload.php"
+        "add_posts_page" => "edit.php"
+        "add_pages_page" => "edit.php?post_type=page"
+        "add_comments_page" => "edit-comments.php"
+        _ => ""
+    }
+}
+
+priv fn page_hook(slug: str, parent: str) -> str {
+    let section=match parent {
+        "" => "toplevel"
+        "index.php" => "dashboard"
+        "options-general.php" => "settings"
+        "tools.php" => "tools"
+        "themes.php" => "appearance"
+        "edit-comments.php" => "comments"
+        "upload.php" => "media"
+        "edit.php?post_type=page" => "pages"
+        "edit.php" => "posts"
+        _ => sanitize_key(std.text.strip_suffix(parent,".php") ?? parent.clone())
+    }
+    let name=std.text.strip_suffix(slug,".php") ?? slug.clone()
+    "${section}_page_$name"
+}
+
+priv fn Machine.menu_link(vm: Machine, slug: str, parent: str) -> str {
+    let file=if parent.ends_with(".php") || parent.starts_with("edit.php?post_type=") { parent.clone() } else { "admin.php" }
+    let sep=if file.contains("?") { "&" } else { "?" }
+    "${vm.site.base}/wp-admin/$file${sep}page=${encode(slug)}"
+}
+
+pub fn Machine.add_desk_page(mut vm: Machine, name: str, args: Val) -> Val needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+    let submenu=name=="add_submenu_page"
+    let parent=if submenu { args.at(0).php_string() } else { menu_parent(name) }
+    let offset=if submenu { 1u64 } else { 0u64 }
+    let title=args.at(offset).php_string()
+    let label=args.at(offset+1).php_string()
+    let cap=args.at(offset+2).php_string()
+    let raw=args.at(offset+3).php_string()
+    let slug=std.text.strip_prefix(raw,"${vm.content}/plugins/") ?? raw.clone()
+    let callback=args.at(offset+4)
+    if !extension_path(slug) || !vm.allowed(arr([text(cap)]))? { return boolean(false) }
+    let hook=page_hook(slug,parent)
+    if callback.truth() { vm.add_hook(hook,callback,10,0) }
+    let link=vm.menu_link(slug,parent)
+    let fields=obj([("title",text(title)),("label",text(label)),("cap",text(cap)),("slug",text(slug)),
+        ("hook",text(hook)),("url",text(link)),("parent",text(parent))])
+    vm.register_item("desk_pages",slug,fields)
+    let entry=arr([text(label),text(cap),text(slug),text(title),text(""),text(hook),args.at(offset+5)])
+    let id=vm.slot(0,if name=="add_menu_page" { "menu" } else { "submenu" })
+    if name=="add_menu_page" {
+        let menu=vm.cells[id].php_array()
+        menu.push(entry)
+        vm.cells[id]=menu
+    } else {
+        let group=vm.cells[id].get(parent).php_array()
+        group.push(entry)
+        vm.cells[id].put(parent,group)
+    }
+    text(hook)
+}
+
+pub fn Machine.admin_menu_api(mut vm: Machine, name: str, args: Val) -> Option<Val> needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+    let result=match name {
+        "add_menu_page" | "add_submenu_page" | "add_dashboard_page" | "add_options_page" | "add_management_page" |
+        "add_theme_page" | "add_plugins_page" | "add_users_page" | "add_media_page" | "add_posts_page" |
+        "add_pages_page" | "add_comments_page" => vm.add_desk_page(name,args)?
+        "remove_menu_page" | "remove_submenu_page" => {
+            let sub=name=="remove_submenu_page"
+            let parent=if sub { args.at(0).data } else { "" }
+            let slug=args.at(if sub { 1 } else { 0 }).data
+            let item=vm.data.get("desk_pages").get(slug)
+            if !item.truth() || item.str_at("parent")!=parent { return .Some(boolean(false)) }
+            vm.register_item("hidden_pages",slug,boolean(true))
+            let id=vm.slot(0,if sub { "submenu" } else { "menu" })
+            let group=if sub { vm.cells[id].get(parent) } else { vm.cells[id].clone() }
+            for i in 0..group.items.len() {
+                if group.items[i].at(2).data!=slug { continue }
+                let entry=group.at(i)
+                let key=group.keys[i].clone()
+                group.drop_key(key)
+                if sub { vm.cells[id].put(parent,group) } else { vm.cells[id]=group }
+                return .Some(entry)
+            }
+            boolean(false)
+        }
+        "menu_page_url" => {
+            let url=vm.data.get("desk_pages").get(args.at(0).data).str_at("url")
+            if args.items.len()<2 || args.at(1).truth() { vm.write(esc(url))? }
+            text(url)
+        }
+        "get_admin_page_title" => vm.get_global("title")
+        "get_plugin_page_hookname" => text(page_hook(args.at(0).data,args.at(1).data))
+        "get_plugin_page_hook" => {
+            let hook=page_hook(args.at(0).data,args.at(1).data)
+            if vm.has_hook(hook,null()).truth() { text(hook) } else { null() }
+        }
+        _ => return .None
+    }
+    .Some(result)
+}
+
+pub fn Machine.desk_menu(vm: Machine) -> str {
+    let pages=vm.data.get("desk_pages")
+    let current=vm.req.get("page")
+    let hidden=vm.data.get("hidden_pages")
+    let out=""
+    for page in pages.items {
+        let slug=page.str_at("slug")
+        if hidden.has(slug) || page.str_at("label").is_empty() { continue }
+        let attr=if current==slug { " aria-current=\"page\"" } else { "" }
+        out.push("<a href=\"${esc(page.str_at("url"))}\"$attr>${icon("plugins")}${esc(strip_tags(page.str_at("label")))}</a>")
+    }
+    out
+}
+
+pub fn Machine.render_desk_page(mut vm: Machine) -> http.Response needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { DbError, PhpError } {
+    let slug=vm.req.get("page")
+    let page=vm.data.get("desk_pages").get(slug)
+    if !page.truth() || !vm.allowed(arr([page.get("cap")]))? { return html(403,"This account cannot open that page.") }
+    let title=strip_tags(page.str_at("title"))
+    let screen=desk_start(vm.site,vm.req,"",title)?
+    let hook=page.str_at("hook")
+    if !vm.has_hook(hook,null()).truth() { return html(404,"This extension has no page handler.") }
+    vm.action(hook)?
+    if vm.flow is .Exit || vm.response_status!=200 { return vm.web_response() }
+    screen.push("<section class=\"extension-page\">")
+    screen.push(vm.drain())
+    screen.push("</section>")
+    desk_finish(screen)
+}
+
+test "Desk page registration checks capabilities and selects a load hook from the menu parent" {
+    provide { std.sys.Host, NoSite } {
+        let site=Site {base:"https://demo.test"}
+        let req=Request {user_id:12,path:"/wp-admin/tools.php",caps:["read","upload_files"],params:[("page","files")]}
+        let vm=Machine.for_site(site,req,Config {})
+        let _=vm.run_source(r#"<?php
+            add_action('admin_menu',function(){
+                add_options_page('Secret','Restricted','manage_options','secret','hidden_callback');
+                $hook=add_management_page('My files','Files','upload_files','files',function(){echo 'files';});
+                add_action("load-$hook",function(){echo 'ready';});
+            });
+        "#,"menu.php")?
+        vm.start_admin()?
+        assert vm.drain()=="ready"
+        assert vm.get_global("hook_suffix").data=="tools_page_files"
+        let nav=vm.desk_menu()
+        assert nav.contains("https://demo.test/wp-admin/tools.php?page=files")
+        assert !nav.contains("secret")
+        vm.action("tools_page_files")?
+        assert vm.drain()=="files"
+    }
+}
