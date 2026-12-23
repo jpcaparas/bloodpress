@@ -90,6 +90,7 @@ pub struct Machine {
     depth: u64 = 0
     remaining: u64 = 2000000
     sequence: u64 = 0
+    locales: Vec<str> = []
     messages: Vec<Messages> = []
     hooks: Vec<PhpHook> = []
     filters: Vec<str> = []

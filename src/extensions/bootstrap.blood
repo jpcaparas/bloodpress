@@ -18,6 +18,7 @@ pub fn Machine.for_site(site: Site, req: Request, cfg: Config) -> Machine {
     vm.constants.put("WP_PLUGIN_DIR",text("${vm.content}/plugins"))
     vm.constants.put("WP_PLUGIN_URL",text("${site.base}/wp-content/plugins"))
     vm.constants.put("WPMU_PLUGIN_DIR",text("${vm.content}/mu-plugins"))
+    vm.constants.put("WP_LANG_DIR",text("${vm.content}/languages"))
     vm.constants.put("WPINC",text("wp-includes"))
     let hash=site.cookie_suffix()
     vm.constants.put("COOKIEHASH",text(hash))

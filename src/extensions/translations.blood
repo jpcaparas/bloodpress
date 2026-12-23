@@ -90,3 +90,51 @@ test "gettext reads a bounded message table and applies domain translations" {
         assert result.json()==r#"["Oiseau","Bird",true,true,"Bird"]"#
     }
 }
+
+priv fn Machine.locale_codes(vm: Machine, directory: str) -> Vec<str> needs { std.sys.Fs } {
+    let input=if directory.is_empty() { "${vm.content}/languages" } else { directory.clone() }
+    let path=vm.local_path(input) ?? return []
+    let entries=std.sys.Fs.list(path) ?? return []
+    let codes: Vec<str>=[]
+    for entry in entries {
+        let code=std.text.strip_suffix(entry.name,".mo") ?? (std.text.strip_suffix(entry.name,".l10n.php") ?? continue)
+        if code.is_empty() || code.contains("-") || !identifier(code) || codes.contains(code) { continue }
+        codes.push(code)
+    }
+    codes.sort()
+    codes
+}
+
+pub fn Machine.selected_locale(vm: Machine) -> str {
+    if !vm.locales.is_empty() { return vm.locales[vm.locales.len()-1].clone() }
+    vm.bloginfo("language").replace("-","_")
+}
+
+pub fn Machine.locale_api(mut vm: Machine, name: str, args: Val) -> Option<Val> needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+    let result=match name {
+        "get_available_languages" => {
+            let directory=args.at(0).php_string()
+            let codes=vm.locale_codes(directory)
+            vm.apply(name,arr([strings(codes),text(directory)]),true)?
+        }
+        "is_locale_switched" => boolean(!vm.locales.is_empty())
+        "switch_to_locale" => {
+            let locale=args.at(0).php_string()
+            if vm.selected_locale()==locale || locale!="en_US" && !vm.locale_codes("").contains(locale) { return .Some(boolean(false)) }
+            vm.locales.push(locale.clone())
+            let _=vm.apply("change_locale",arr([text(locale)]),false)?
+            let _=vm.apply("switch_locale",arr([text(locale),boolean(false)]),false)?
+            boolean(true)
+        }
+        "restore_previous_locale" | "restore_current_locale" => {
+            let previous=vm.locales.pop() ?? return .Some(boolean(false))
+            if name=="restore_current_locale" { vm.locales=[] }
+            let locale=vm.selected_locale()
+            let _=vm.apply("change_locale",arr([text(locale)]),false)?
+            let _=vm.apply("restore_previous_locale",arr([text(locale),text(previous)]),false)?
+            text(locale)
+        }
+        _ => return .None
+    }
+    .Some(result)
+}
