@@ -9,22 +9,22 @@ own check against the running site.
 
 | Plugin | Version | Activate | Next CLI request | Workflow tested or next gap |
 | --- | --- | --- | --- | --- |
-| Advanced Custom Fields | 6.8.13.1 | Fails | — | Site health schedules its daily event. Startup stops on metadata registration. |
+| Advanced Custom Fields | 6.8.13.1 | Pass | Pass | Registered local text, number and true/false fields. Saved all three and verified get_field, get_fields and the_field in a second process. REST needs additional field callbacks. |
 | Akismet | 5.7.2 | Fails | — | Widget registration is missing |
-| Contact Form 7 | 6.2.6 | Fails | — | Form lookup needs WP_Query |
+| Contact Form 7 | 6.2.6 | Fails | — | Form lookup runs. Locale switching needs the installed language list. |
 | Duplicate Post | 4.7 | Pass | Pass | Signed Clone created a new draft with matching title, content, excerpt, two categories, tag, and custom metadata. Source unchanged. Missing nonce returned 403 without a copy. Rewrite and republish untested. |
 | Hello Dolly | 1.7.2 | Pass | Pass | Six signed-in views of the overview and post list each showed a single styled, visible notice. Text varied. No notice on the public home page. |
-| Query Monitor | 4.2.0 | Fails | — | Web startup stops at PHP error constants. Checked that a failed activation leaves the site accessible. |
+| Query Monitor | 4.2.0 | Fails | — | Web startup needs ArrayIterator. Checked that a failed activation leaves the site accessible. |
 | Redirection | 5.10.1 | Pass | Pass | Unauthenticated setup denied. Signed REST setup installed four tables and two groups. A saved rule returned 301 at the public URL with its configured destination. The hit count rose to one. The admin app still needs React. |
 | Regenerate Thumbnails | 3.1.6 | Pass | Pass | REST and All Attachments restored a deleted thumbnail byte for byte. Medium size unchanged. Anonymous regeneration denied. Featured image lookup returned the uploaded image and total. The bulk controls appeared in the desk. |
-| Yoast SEO | 29.1 | Fails | — | Migration reaches database escaping |
+| Yoast SEO | 29.1 | Fails | — | Startup needs the URL rewrite service |
 | WP Super Cache | 3.1.7 | Fails | — | Cache directory setup needs the HTTP client |
 
 All 2,683 PHP files across these versions passed the syntax check. A static
 inventory counted direct calls to built-in functions available in a local
 PHP 8.3 installation. It found 369 distinct names across 15,545 calls.
-At the date parser checkpoint, 240 names had native dispatch in Bloodpress,
-covering 15,157 call sites. This count does not test arguments, return
+At the post query checkpoint, 254 names had native dispatch in Bloodpress,
+covering 15,241 call sites. This count does not test arguments, return
 values or side effects. It excludes methods and indirect calls.
 
 ## Repeating the startup check

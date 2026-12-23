@@ -144,6 +144,11 @@ PHP inserts and updates share the post store and dispatch save hooks.
 Plugin AJAX callbacks have separate signed-in and public actions. The
 Regenerate Thumbnails 3.1.6 REST callback and bulk screen rebuilt a
 deleted PNG size. PHP image editor methods and bulk options are partial.
+Custom field registration, the request-local object cache and secondary
+`WP_Query` loops share the site's post and metadata stores. Advanced Custom
+Fields 6.8.13.1 saved and retrieved a local field group on SQLite. Its REST
+integration is incomplete. PHP now runs registered shutdown callbacks,
+error handlers and output filters at request completion.
 Redirection 5.10.1 installed its tables on SQLite through its REST API.
 A saved redirect returned the expected 301 and recorded a hit. Its admin
 app requires browser dependencies that are still missing.
