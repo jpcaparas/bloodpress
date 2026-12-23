@@ -36,6 +36,8 @@ priv fn catalogue_name(base: str) -> str {
 priv fn properties_for(site: Site, base: str, path: str) -> Val {
     if history_route(path) { return history_properties(base,path.contains("/autosaves")) }
     if path.ends_with("/lookup") || path.contains("/global-styles/themes/") { return object() }
+    if path.contains("/application-passwords") { return password_properties() }
+    if base=="media" && (path.ends_with("/edit") || path.ends_with("/post-process")) { return object() }
     if publication_resource(base) { return publication_properties(base) }
     match base {
         "templates" | "template-parts" => template_properties(base)
@@ -110,7 +112,9 @@ priv fn ApiRoute.arguments(route: ApiRoute, site: Site, group: str) -> Val {
             return args
         }
         "settings" => return if group=="GET" { array() } else { settings_schema(true) }
-        "users" if !path.contains("/application-passwords") => return user_arguments(site,item,path.ends_with("/me"),group)
+        "users" if path.contains("/application-passwords") => return password_arguments(group)
+        "users" => return user_arguments(site,item,path.ends_with("/me"),group)
+        "media" => return image_arguments(path)
         "comments" => return comment_arguments(site,item,group)
         "categories" | "tags" | "menus" | "wp_pattern_category" => return term_arguments(base,item,group,catalogue_name(base))
         "search" => return search_arguments()
@@ -139,6 +143,7 @@ pub fn ApiRoute.describe(route: ApiRoute, site: Site, full: bool) -> Val {
         let properties=properties_for(site,base,route.pattern)
         let history=history_route(route.pattern)
         let title=if base=="tags" { "tag" } else { catalogue_name(base) }
+        if route.pattern.contains("/application-passwords") { title="application-password" }
         if history && base!="templates" && base!="template-parts" { title.push("-revision") }
         if !properties.items.is_empty() {
             let schema = obj([(r"$schema",text("http://json-schema.org/draft-04/schema#")),("type",text("object")),

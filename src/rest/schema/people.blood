@@ -132,3 +132,25 @@ pub fn comment_arguments(site: Site, item: bool, group: str) -> Val {
     }
     args
 }
+
+pub fn password_properties() -> Val {
+    let f=object()
+    let all="view edit embed"
+    f.put("uuid",schema_field("string","The unique identifier for the application password.",all,true).spec("format",text("uuid")))
+    let uuid=schema_field("string","A UUID provided by the application to uniquely identify it. It is recommended to use an UUID v5 with the URL or DNS namespace.",all)
+    let choices=arr([typed_field("string").spec("format",text("uuid")),typed_field("string").spec("enum",strings([""]))])
+    f.put("app_id",uuid.spec("oneOf",choices))
+    let name=schema_field("string","The name of the application password.",all).spec("required",boolean(true))
+    f.put("name",name.spec("minLength",uint(1)).spec("pattern",text(r".*\S.*")))
+    f.put("password",schema_field("string","The generated password. Only available after adding an application.","edit",true))
+    f.put("created",schema_field("string","The GMT date the application password was created.","view edit",true).spec("format",text("date-time")))
+    f.put("last_used",schema_field("string|null","The GMT date the application password was last used.","view edit",true).spec("format",text("date-time")))
+    f.put("last_ip",schema_field("string|null","The IP address the application password was last used by.","view edit",true).spec("format",text("ip")))
+    f
+}
+
+pub fn password_arguments(group: str) -> Val {
+    if group=="DELETE" { return array() }
+    if group=="GET" { return obj([("context",context_arg())]) }
+    write_parameters(password_properties(),group=="POST")
+}

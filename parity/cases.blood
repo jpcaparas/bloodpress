@@ -171,6 +171,7 @@ pub fn cases_for(base: str) -> Vec<Case> needs { http.Client } {
         r#"{"requests":[{"path":"/wp/v2/users"},{"path":"/wp/v2/categories"},{"path":"/wp/v2/posts/9999999","method":"DELETE"},{"path":"/wp/v2/settings"},{"path":"/wp/v2/posts","method":"PUT"}]}"#,
         r#"{"requests":[{"path":"wp/v2/posts"},{"path":"/wp/v2/posts/1?status=bad"},{"method":"PATCH","path":"/wp/v2/posts/1/","body":{"date":"bad"}}]}"#,
         r#"{"requests":[{"path":"/wp/v2/posts","method":"DELETE"}]}"#,
+        r#"{"requests":[{"path":"/wp/v2/global-styles/1"}]}"#,
         r#"{"requests":[{"path":"/wp/v2/posts","body":{"categories":["x"]},"headers":{"X-Header":"hi"}}]}"#,
         r#"{"validation":"require-all-validate","requests":[{"path":"/wp/v2/posts","body":{"status":"illegal"}},{"path":"/wp/v2/posts"},{"path":"/wp/v2/posts/99999999","method":"DELETE"}]}"#,
         r#"{"requests":[{"path":"/wp/v2/posts/1?force=nothing","method":"DELETE"},{"path":"/wp/v2/posts/1","method":"PATCH","body":{"status":"bad"}},{"path":"/wp/v2/posts/1","method":"DELETE"},{"path":"/wp/v2/categories/1","method":"DELETE"}]}"#,
@@ -186,7 +187,9 @@ pub fn cases_for(base: str) -> Vec<Case> needs { http.Client } {
         "pages/2/revisions","pages/2/autosaves","navigation/1/revisions","blocks/1/revisions","menu-items/1/autosaves",
         "templates","templates/lookup","templates/demo//single","templates/demo//single/revisions",
         "templates/demo//single/autosaves","template-parts","global-styles/1","global-styles/1/revisions",
-        "global-styles/1/revisions/3","global-styles/themes/folio"] {
+        "global-styles/1/revisions/3","global-styles/themes/folio",
+        "users/1/application-passwords","users/1/application-passwords/introspect","users/1/application-passwords/abc",
+        "media/999/post-process","media/999/edit"] {
         cases.push(Case { path: "/wp-json/wp/v2/$route", method: .Options })
     }
     for route in ["posts", "pages", "posts/1", "pages/2", "pages/3", "posts/99999999", "comments"] {

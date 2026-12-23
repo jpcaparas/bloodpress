@@ -54,3 +54,57 @@ pub fn menu_item_properties() -> Val {
     p.put("meta",schema_meta())
     p
 }
+
+priv fn image_modifier(title: str, name: str, required: Vec<str>, move fields: Val) -> Val {
+    let p=object()
+    p.put("type",schema_field("string","$title type.").spec("enum",strings([name.clone()])))
+    let args=schema_field("object","$title arguments.").spec("required",strings(required))
+    p.put("args",args.spec("properties",fields))
+    obj([("title",text(title)),("properties",p)])
+}
+
+priv fn image_modifiers() -> Val {
+    let choices=array()
+    let axes=object()
+    for axis in ["horizontal","vertical"] {
+        axes.put(axis,schema_field("boolean","Whether to flip in the $axis direction."))
+    }
+    let direction=schema_field("object","Flip direction.").spec("required",strings(["horizontal","vertical"]))
+    choices.push(image_modifier("Flip","flip",["flip"],obj([("flip",direction.spec("properties",axes))])))
+    let angle=schema_field("number","Angle to rotate clockwise in degrees.")
+    choices.push(image_modifier("Rotation","rotate",["angle"],obj([("angle",angle)])))
+    let crop=object()
+    crop.put("left",schema_field("number","Horizontal position from the left to begin the crop as a percentage of the image width."))
+    crop.put("top",schema_field("number","Vertical position from the top to begin the crop as a percentage of the image height."))
+    crop.put("width",schema_field("number","Width of the crop as a percentage of the image width."))
+    crop.put("height",schema_field("number","Height of the crop as a percentage of the image height."))
+    choices.push(image_modifier("Crop","crop",["left","top","width","height"],crop))
+    let edit=schema_field("object","Image edit.").spec("oneOf",choices).spec("required",strings(["type","args"]))
+    schema_arg("array","Array of image edits.").spec("minItems",uint(1)).spec("items",edit)
+}
+
+pub fn image_arguments(path: str) -> Val {
+    let args=object()
+    if path.ends_with("/post-process") {
+        args.put("id",schema_arg("integer","Unique identifier for the attachment."))
+        let action=typed_field("string").spec("enum",strings(["create-image-subsizes"]))
+        args.put("action",action.spec("required",boolean(true)))
+        return args
+    }
+    let src=schema_arg("string","URL to the edited image file.").spec("format",text("uri"))
+    args.put("src",src.spec("required",boolean(true)))
+    args.put("modifiers",image_modifiers())
+    let old="DEPRECATED: Use `modifiers` instead."
+    let angle=schema_arg("integer","The amount to rotate the image clockwise in degrees. $old")
+    angle.put("minimum",uint(0))
+    angle.put("maximum",uint(360))
+    args.put("rotation",angle.spec("exclusiveMinimum",boolean(true)).spec("exclusiveMaximum",boolean(true)))
+    for key in ["x","y","width","height"] {
+        let action=if key=="x" || key=="y" { "position to start the crop from" } else { "to crop the image to" }
+        let arg=schema_arg("number","As a percentage of the image, the $key $action. $old")
+        args.put(key,arg.spec("minimum",uint(0)).spec("maximum",uint(100)))
+    }
+    let post=write_parameters(publication_properties("media"),false)
+    for key in ["caption","description","title","post","alt_text"] { args.put(key,post.get(key)) }
+    args
+}
