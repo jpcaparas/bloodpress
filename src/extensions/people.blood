@@ -94,7 +94,8 @@ pub fn Machine.allowed(mut vm: Machine, args: Val) -> bool needs { PhpHost } fai
         permitted=vm.req.can_post(name.split("_")[0],p)
     }
     if !vm.has_hook("map_meta_cap",null()).truth() && !vm.has_hook("user_has_cap",null()).truth() { return permitted }
-    let targets=vm.apply("map_meta_cap",arr([strings([name.clone()]),text(name),uint(vm.req.user_id),args.tail(1)]),true)?
+    let grants=if name=="update_https" { strings(["manage_options","update_core"]) } else { strings([site_capability(name)]) }
+    let targets=vm.apply("map_meta_cap",arr([grants,text(name),uint(vm.req.user_id),args.tail(1)]),true)?
     let user=vm.get_global("current_user")
     let filtered=vm.has_hook("user_has_cap",null()).truth()
     if filtered && !(user.kind is .Handle) {

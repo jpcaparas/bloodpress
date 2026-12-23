@@ -84,14 +84,37 @@ pub fn Request.identify(mut req: Request, site: Site, id: u64) needs { Db } fail
     }
 }
 
+/// Translate single-site meta capabilities before checking role grants.
+/// Record-specific checks such as edit_post also need the target record.
+pub fn site_capability(capability: str) -> str {
+    match capability {
+        "setup_network" | "view_site_health_checks" | "manage_privacy_options" |
+        "erase_others_personal_data" | "export_others_personal_data" => "manage_options"
+        "customize" => "edit_theme_options"
+        "edit_css" => "unfiltered_html"
+        "upload_plugins" => "install_plugins"
+        "upload_themes" => "install_themes"
+        "assign_categories" | "assign_post_tags" => "edit_posts"
+        "manage_post_tags" | "edit_categories" | "edit_post_tags" |
+        "delete_categories" | "delete_post_tags" => "manage_categories"
+        "resume_plugin" => "resume_plugins"
+        "resume_theme" => "resume_themes"
+        _ => capability.clone()
+    }
+}
+
 pub fn Request.can(req: Request, capability: str) -> bool {
     if req.user_id == 0 { return false }
-    match capability {
-        "exist" => true
-        "view_site_health_checks" | "manage_privacy_options" => req.caps.contains("manage_options")
-        "customize" => req.caps.contains("edit_theme_options")
-        _ => req.caps.contains(capability)
-    }
+    if capability=="exist" { return true }
+    if capability=="update_https" { return req.caps.contains("manage_options") && req.caps.contains("update_core") }
+    req.caps.contains(site_capability(capability))
+}
+
+test "Site setup is an administrative capability while network management is distinct" {
+    let admin=Request {user_id:1,caps:["manage_options"]}
+    let author=Request {user_id:2,caps:["edit_posts"]}
+    assert admin.can("setup_network") && !admin.can("manage_network") && !admin.can("update_https")
+    assert author.can("assign_categories") && !author.can("edit_categories") && !author.can("setup_network")
 }
 
 pub fn Request.can_post(req: Request, action: str, post: Post) -> bool {
