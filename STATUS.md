@@ -125,6 +125,11 @@ is still unverified.
 The Blood interpreter executes PHP directly. It handles mixed templates,
 functions, closures, classes, SPL autoloading, hooks, options, theme setup
 and the main loop. Plugins can register settings and enqueue block assets.
+The runtime also handles anonymous classes, trait methods, object cloning,
+simple generators, PCRE matching, input filters, array callbacks, byte
+strings and file reads under the content directory. `WP_CLI` is undefined.
+The [plugin checks](docs/plugin-compatibility.md) separate syntax coverage,
+activation, subsequent startup and tests of plugin features.
 Use `bin/bloodpress php-lint FILE` to parse, `bin/bloodpress php-run FILE`
 for a standalone script or `bin/bloodpress --demo eval-file FILE` to run
 a trusted script after site startup. `bin/bloodpress --demo plugin list`

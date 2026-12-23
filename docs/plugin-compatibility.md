@@ -1,0 +1,46 @@
+# Plugin checks
+
+Each row uses a fresh SQLite journal and one unmodified plugin. The CLI
+activates it, then a separate invocation loads the saved site and checks
+that `init` ran. An activation failure skips the startup check. A plugin
+can choose to do less on the CLI than on the web. A workflow needs its
+own check against the running site.
+
+| Plugin | Version | Activate | Next CLI request | Workflow tested or next gap |
+| --- | --- | --- | --- | --- |
+| Advanced Custom Fields | 6.8.13.1 | Fails | — | Shortcode registration is missing |
+| Akismet | 5.7.2 | Pass | Fails | Widget registration is missing |
+| Contact Form 7 | 6.2.6 | Fails | — | Custom post type registration is missing |
+| Duplicate Post | 4.7 | Pass | Fails | Post status registration is missing |
+| Hello Dolly | 1.7.2 | Pass | Pass | Admin notice rendering unchecked |
+| Query Monitor | 4.2.0 | Pass | Pass | Web collectors and output unchecked |
+| Redirection | 5.10.1 | Pass | Pass | Redirect rule storage and response unchecked |
+| Regenerate Thumbnails | 3.1.6 | Pass | Pass | Thumbnail regeneration unchecked |
+| Yoast SEO | 29.1 | Fails | — | Migration needs relative date parsing |
+| WP Super Cache | 3.1.7 | Fails | — | Cache directory creation is missing |
+
+All 2,683 PHP files across these versions passed the syntax check. A static
+inventory counted direct calls to built-in functions available in a local
+PHP 8.3 installation. It found 369 distinct names across 15,545 calls.
+At the first checkpoint, 187 names had native dispatch in Bloodpress,
+covering 14,355 call sites. This count does not test arguments, return
+values or side effects. It excludes methods and indirect calls.
+
+## Repeating the startup check
+
+Use a fresh demo file and a private content directory for each plugin.
+Place the plugin folder under `plugins/` inside that directory. Keep
+`BP_CONTENT` and `BP_DEMO_DB` set for the demo and all CLI commands.
+Stop the site before CLI writes. Inspect `bin/bloodpress --demo plugin list`,
+then run `bin/bloodpress --demo plugin activate SLUG` with the installed
+slug. For the second invocation, run `bin/bloodpress --demo eval-file check.php`
+with the following local file.
+
+```php
+<?php
+echo did_action('init'), "\n";
+```
+
+Expect a single `1`. Start the same demo again for the browser checks.
+Keep external API accounts, live mail and production data out of this test.
+Use `BP_SKIP_PLUGINS=1` to regain access after a startup failure.
