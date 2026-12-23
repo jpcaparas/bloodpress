@@ -37,7 +37,7 @@ pub fn Machine.include_path(mut vm: Machine, path: str, operation: str) -> Val n
     // has these built in. An include must never open another CMS's files.
     let base=vm.constants.str_at("ABSPATH")
     if !base.is_empty() {
-        for module in ["admin","image","media","file","plugin","post","taxonomy","user"] {
+        for module in ["admin","image","media","file","class-wp-filesystem-base","class-wp-filesystem-direct","plugin","post","taxonomy","user"] {
             if full==std.path.normalize("${base}wp-admin/includes/$module.php") {
                 let key="builtin:$full"
                 if operation.ends_with("_once") && vm.data.has(key) { return boolean(true) }

@@ -9,7 +9,7 @@ pub fn intrinsic_interface(name: str) -> bool {
 
 pub fn native_class(name: str) -> bool {
     match std.text.lower(name) {
-        "arrayiterator" | "arrayobject" | "wpdb" | "closure" | "generator" | "stdclass" | "exception" | "runtimeexception" | "wp_error" | "wp_role" | "wp_roles" | "wp_post_type" | "wp_taxonomy" | "wp_screen" | "wp_block_type" | "wp_query" | "wp_user" | "wp_post" | "wp_term" | "wp_comment" | "wp_image_editor" | "wp_rest_controller" | "wp_rest_response" | "wp_rest_server" | "wp_rest_request" | "wp_http_response" => true
+        "arrayiterator" | "arrayobject" | "wpdb" | "closure" | "generator" | "stdclass" | "exception" | "runtimeexception" | "wp_error" | "wp_role" | "wp_roles" | "wp_post_type" | "wp_taxonomy" | "wp_screen" | "wp_block_type" | "wp_filesystem_base" | "wp_filesystem_direct" | "wp_query" | "wp_user" | "wp_post" | "wp_term" | "wp_comment" | "wp_image_editor" | "wp_rest_controller" | "wp_rest_response" | "wp_rest_server" | "wp_rest_request" | "wp_http_response" => true
         _ => intrinsic_interface(name) || !exception_parent(name).is_empty()
     }
 }
@@ -17,6 +17,8 @@ pub fn native_class(name: str) -> bool {
 /// Keep in sync with the native PHP and site dispatchers.
 pub fn intrinsic(name: str) -> bool {
     match name {
+        "wp_filesystem" | "request_filesystem_credentials" | "get_filesystem_method" | "chmod" => true
+        "wp_trigger_error" => true
         "get_theme_root" | "get_theme_root_uri" => true
         "wp_is_post_autosave" | "wp_is_post_revision" | "wp_get_post_autosave" | "wp_get_post_revision" => true
         "wp_get_post_revisions" | "wp_revisions_enabled" | "wp_revisions_to_keep" | "wp_delete_post_revision" => true

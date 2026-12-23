@@ -1,0 +1,123 @@
+namespace bloodpress
+
+/// Direct filesystem access shares PHP's content-root boundary. A read-only
+/// database also means a read-only content tree for extension callbacks.
+pub fn Machine.file_mode(vm: Machine, input: str, permissions: i64) -> bool needs { Db, std.sys.Fs } {
+    let path=vm.writable_path(input) ?? return false
+    let fd=std.sys.Fs.open(path,.ReadNonBlockNoFollow) ?? return false
+    let success=(try std.sys.set_file_mode(fd,(permissions&511).to_u32())).is_ok()
+    let closed=(try std.sys.Fs.close(move fd)).is_ok()
+    success && closed
+}
+
+pub fn Machine.direct_files(vm: Machine, key: str, args: Val) -> Val needs { Db, std.sys.Fs } fails { PhpError } {
+    let input=args.at(0).php_string()
+    let target=args.at(1)
+    match key {
+        "wp_content_dir" => text("${no_slash(vm.content)}/")
+        "wp_plugins_dir" => text("${vm.content}/plugins/")
+        "wp_themes_dir" => text("${vm.content}/themes/")
+        "abspath" => vm.constants.get("ABSPATH")
+        "cwd" => text(vm.content)
+        "connect" => boolean(!vm.content.is_empty())
+        "exists" => vm.file_api("file_exists",args) ?? boolean(false)
+        "is_file" | "is_dir" | "is_readable" => vm.file_api(key,args) ?? boolean(false)
+        "is_writable" => boolean(Db.writable() && (vm.file_api(key,args) ?? boolean(false)).truth())
+        "size" => vm.file_api("filesize",args) ?? boolean(false)
+        "mtime" => vm.file_api("filemtime",args) ?? boolean(false)
+        "get_contents" => vm.file_api("file_get_contents",arr([args.at(0)])) ?? boolean(false)
+        "get_contents_array" => vm.file_change_api("file",arr([args.at(0)])) ?? boolean(false)
+        "put_contents" => {
+            let bytes=target.binary()
+            if !vm.write_local(input,bytes.view_of(),false) { return boolean(false) }
+            boolean(vm.file_mode(input,if args.at(2).truth() { args.at(2).int() } else { 420i64 }))
+        }
+        "chmod" => {
+            if args.at(2).truth() { return boolean(false) }
+            let dir=(vm.file_api("is_dir",args) ?? boolean(false)).truth()
+            let mode=if target.truth() { target.int() } else if dir { 493i64 } else { 420i64 }
+            boolean(vm.file_mode(input,mode))
+        }
+        "mkdir" => {
+            let mode=if target.truth() { target } else { uint(493) }
+            vm.file_change_api(key,arr([args.at(0),mode])) ?? boolean(false)
+        }
+        "rmdir" | "delete" => {
+            let path=vm.writable_path(input) ?? return boolean(false)
+            let info=std.sys.Fs.lstat(path) ?? return boolean(false)
+            if info.kind is .Dir && target.truth() { return boolean((try std.sys.Fs.remove_tree(path)).is_ok()) }
+            if key=="rmdir" && !(info.kind is .Dir) { return boolean(false) }
+            boolean((try std.sys.Fs.remove(path)).is_ok())
+        }
+        "move" | "copy" => {
+            let overwrite=if args.items.len()<3 { key=="move" } else { args.at(2).truth() }
+            if !overwrite && (vm.file_api("file_exists",arr([target.clone()])) ?? boolean(true)).truth() { return boolean(false) }
+            vm.file_change_api(if key=="move" { "rename" } else { "copy" },args) ?? boolean(false)
+        }
+        _ => fail vm.error("Unknown filesystem method $key")
+    }
+}
+
+pub fn Machine.filesystem_api(mut vm: Machine, name: str, args: Val) -> Option<Val> needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+    let value=match name {
+        "chmod" => boolean(vm.file_mode(args.at(0).php_string(),args.at(1).int()))
+        "wp_trigger_error" => {
+            if vm.constants.get("WP_DEBUG").truth() {
+                let _=vm.apply("wp_trigger_error_run",args,false)?
+                let prefix=if args.at(0).truth() { "${args.at(0).data}(): " } else { "" }
+                let level=if args.items.len()<3 { uint(1024) } else { args.at(2) }
+                let _=vm.diagnostic_api("trigger_error",arr([text("$prefix${args.at(1).data}"),level]))?
+            }
+            null()
+        }
+        "get_filesystem_method" => {
+            let default=if Db.writable() && !vm.content.is_empty() { text("direct") } else { boolean(false) }
+            vm.apply("filesystem_method",arr([default,args.at(0),args.at(1),args.at(2)]),true)?
+        }
+        "request_filesystem_credentials" => {
+            let params=arr([text("")])
+            for value in args.items { params.push(value.clone()) }
+            let creds=vm.apply(name,params,true)?
+            if !(creds.kind is .Text) || !creds.data.is_empty() { return .Some(creds) }
+            boolean(!vm.content.is_empty() && Db.writable() && (!args.at(1).truth() || args.at(1).data=="direct"))
+        }
+        "wp_filesystem" => {
+            if vm.content.is_empty() || !Db.writable() { return .Some(boolean(false)) }
+            let fs=vm.instance("WP_Filesystem_Direct",obj([("method",text("direct")),("options",array()),("verbose",boolean(false))]))
+            vm.store_global("wp_filesystem",fs)
+            vm.constants.put("FS_CHMOD_DIR",uint(493))
+            vm.constants.put("FS_CHMOD_FILE",uint(420))
+            boolean(true)
+        }
+        _ => return .None
+    }
+    .Some(value)
+}
+
+test "direct filesystem API writes only in site content and respects read-only mode" {
+    provide { std.sys.Host } {
+        let temp=std.r#test.TempDir.with_prefix("bp-direct")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let cfg=Config {sqlite:"${temp.path()}/db",prefix:"bp_",content:"${temp.path()}/media",writable:true}
+        std.sys.Fs.make_dir_all(cfg.content)?
+        provide { SQLite(cfg) } {
+            let vm=Machine.for_site(Site {},Request {},cfg)
+            let result=vm.run_source(r#"<?php
+                require_once ABSPATH.'wp-admin/includes/class-wp-filesystem-direct.php';
+                $ok=WP_Filesystem(request_filesystem_credentials(''));
+                global $wp_filesystem;
+                $f=WP_CONTENT_DIR.'/notes.txt';
+                $write=$wp_filesystem->put_contents($f,"pear\napple",0640);
+                return [$ok,$write,$wp_filesystem instanceof WP_Filesystem_Base,
+                    $wp_filesystem->get_contents($f),fileperms($f)&0777,
+                    $wp_filesystem->put_contents(WP_CONTENT_DIR.'/../other','no')];
+            "#,"direct.php")?
+            assert result.json()==r#"[true,true,true,"pear\napple",416,false]"#
+        }
+        cfg.writable=false
+        provide { SQLite(cfg) } {
+            let vm=Machine.for_site(Site {},Request {},cfg)
+            assert !vm.run_source("<?php return WP_Filesystem();","readonly.php")?.truth()
+        }
+    }
+}

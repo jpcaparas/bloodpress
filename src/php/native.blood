@@ -4,6 +4,7 @@ pub fn Machine.construct_native(mut vm: Machine, name: str, args: Val) -> Option
     let props = object()
     match std.text.lower(name) {
         "arrayiterator" | "arrayobject" => props=array_container_fields(args)
+        "wp_filesystem_direct" => props=obj([("method",text("direct")),("options",args.at(0).php_array())])
         "wp_error" => {
             props.put("code",args.at(0))
             props.put("message",args.at(1))
@@ -27,6 +28,7 @@ pub fn Machine.construct_native(mut vm: Machine, name: str, args: Val) -> Option
 
 pub fn Machine.native_method(mut vm: Machine, receiver: Val, class: str, method: str, args: Val) -> Val needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
     let key = std.text.lower(method)
+    if class.eq_ignore_ascii_case("WP_Filesystem_Direct") { return vm.direct_files(key,args)? }
     if container_class(class) { return vm.container_method(receiver,key,args)? }
     if class.eq_ignore_ascii_case("WP_Query") { return vm.query_method(receiver,key,args)? }
     if class.eq_ignore_ascii_case("wpdb") { return vm.database_method(receiver,key,args)? }

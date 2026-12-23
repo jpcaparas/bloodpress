@@ -48,6 +48,7 @@ pub fn Machine.is_a(vm: Machine, object: Val, name: str) -> bool {
     for _ in 0..64 {
         if class_name.is_empty() { return false }
         if class_name.eq_ignore_ascii_case(target) { return true }
+        if class_name.eq_ignore_ascii_case("WP_Filesystem_Direct") && target.eq_ignore_ascii_case("WP_Filesystem_Base") { return true }
         if container_class(class_name) {
             if target.eq_ignore_ascii_case("Traversable") || target.eq_ignore_ascii_case("Countable") || target.eq_ignore_ascii_case("ArrayAccess") { return true }
             if class_name.eq_ignore_ascii_case("ArrayIterator") && (target.eq_ignore_ascii_case("Iterator") || target.eq_ignore_ascii_case("SeekableIterator")) { return true }
