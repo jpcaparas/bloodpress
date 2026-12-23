@@ -1,0 +1,126 @@
+namespace bloodpress
+
+pub struct SiteSetup {
+    title: str = ""
+    login: str = ""
+    email: str = ""
+    name: str = ""
+    category: str = "Unfiled"
+    description: str = ""
+    public_site: bool = true
+}
+
+pub fn valid_login(login: str) -> bool {
+    if login.is_empty() || login.len() > 60 || login.trim() != login || slugify(login).is_empty() { return false }
+    for c in login.chars() {
+        if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' ||
+            c == '.' || c == '-' || c == '_' || c == '@' || c == ' ') { return false }
+    }
+    true
+}
+
+pub fn SiteSetup.problem(setup: SiteSetup, password: str) -> str {
+    if setup.title.trim().is_empty() || setup.title.len() > 255 { return "Give the site a title of up to 255 bytes." }
+    if !valid_login(setup.login) { return "Choose a username with letters or numbers. Spaces and . - _ @ are allowed." }
+    if !clean_email(setup.email) { return "Enter a complete email address." }
+    if password.is_empty() || password.len() > 4096 || password.trim() != password {
+        return "Enter a password without spaces at the ends."
+    }
+    ""
+}
+
+@derive(Eq, Copy)
+pub enum InstallState { Empty, Existing, Incomplete }
+
+/// A preflight check before any DDL. Never fill in missing tables in an
+/// existing installation or assume that a failed connection means empty.
+pub fn install_state() -> InstallState needs { Db } fails { DbError } {
+    let prefix = std.text.lower(Db.prefix())
+    let tables = if Db.sqlite() { query("SELECT name FROM sqlite_master WHERE type='table'",[])? }
+        else { query("SELECT TABLE_NAME FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE()",[])? }
+    let names: Set<str> = []
+    for row in tables { let _ = names.insert(std.text.lower(row[0])) }
+    let required = ["options","users","usermeta","posts","postmeta","terms","term_taxonomy","term_relationships","termmeta","comments","commentmeta","links"]
+    let found:u64 = 0
+    for name in required { if names.contains("$prefix$name") { found += 1 } }
+    if found == 0 { return .Empty }
+    if found != required.len() { return .Incomplete }
+    let t = Db.prefix()
+    if scalar("SELECT option_value FROM ${t}options WHERE option_name='siteurl' LIMIT 1",[])?.is_empty() { return .Incomplete }
+    .Existing
+}
+
+/// The demo and the browser installer share site options, roles, initial
+/// author, category and password format. Only the demo adds sample content.
+pub fn begin_site(url: str, setup: SiteSetup, encoded: str, today: str) needs { Db } fails { DbError } {
+    if !Db.writable() { fail .ReadOnly }
+    if Db.sqlite() { let _ = Db.query("BEGIN IMMEDIATE",[])? }
+    if !(install_state()? is .Empty) { fail .Configuration }
+    create_tables()?
+    // MariaDB DDL commits implicitly, so start the data transaction after it.
+    if !Db.sqlite() { let _ = Db.query("BEGIN",[])? }
+    let t = Db.prefix()
+    let options = [
+        ("siteurl",url.clone()),("home",url.clone()),("blogname",setup.title.clone()),
+        ("blogdescription",setup.description.clone()),("admin_email",setup.email.clone()),
+        ("permalink_structure","/%postname%/"),("posts_per_page","10"),("posts_per_rss","10"),
+        ("show_on_front","posts"),("blog_charset","UTF-8"),("blog_public",if setup.public_site { "1" } else { "0" }),
+        ("stylesheet","folio"),("template","folio"),("active_plugins","a:0:{}"),("sticky_posts","a:0:{}"),
+        ("timezone_string","UTC"),("gmt_offset","0"),("date_format","F j, Y"),("time_format","g:i a"),
+        ("default_category","1"),("default_comment_status","open"),("default_ping_status","open"),
+        ("default_role","subscriber"),("users_can_register","0"),("comment_registration","0"),
+        ("start_of_week","1"),("default_post_format","0"),("show_avatars","1"),("rss_use_excerpt","0"),
+        ("comment_moderation","0"),("require_name_email","1"),("comment_previously_approved","1")
+    ]
+    for (key,value) in options { put_option(key,value)? }
+    put_option("${t}user_roles",default_roles().serialized())?
+    let slug = slugify(setup.login)
+    if slug.len() > 50 { slug = slug[0..50].clone() }
+    let record = Db.query("INSERT INTO ${t}users (user_login,user_nicename,user_pass,user_email,display_name,user_registered) VALUES (?,?,?,?,?,?)",
+        [setup.login.clone(),slug,encoded.clone(),setup.email.clone(),setup.name.clone(),today.clone()])?
+    let user = record.inserted
+    set_user_meta(user,"${t}capabilities",r#"a:1:{s:13:"administrator";b:1;}"#)?
+    set_user_meta(user,"${t}user_level","10")?
+    set_user_meta(user,"nickname",setup.login)?
+    set_user_meta(user,"show_admin_bar_front","true")?
+    let term = Db.query("INSERT INTO ${t}terms (name,slug) VALUES (?,?)",[setup.category.clone(),slugify(setup.category)])?
+    let _ = Db.query("INSERT INTO ${t}term_taxonomy (term_id,taxonomy,description,count) VALUES (${term.inserted},'category','',0)",[])?
+    if term.inserted != 1 { put_option("default_category","${term.inserted}")? }
+}
+
+test "a blank site creates prefixed tables exactly once and grants the first user access" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("bp-setup")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let cfg = Config {sqlite:std.path.join(tmp.path(),"site.sqlite"),writable:true,prefix:"start_",url:"http://localhost:8138"}
+        let setup = SiteSetup {title:"Ink & bone",login:"editor_one",name:"Editor One",email:"editor@example.test",public_site:false}
+        assert setup.problem("hello world").is_empty()
+        assert !setup.problem(" ").is_empty()
+        assert !valid_login("|staff")
+        assert !valid_login("é")
+        provide { SQLite(cfg) } {
+            assert install_state()? is .Empty
+            begin_site(cfg.url,setup,hash_password("hello world")?,now_sql())?
+            let _ = Db.query("COMMIT",[])?
+            assert install_state()? is .Existing
+        }
+        provide { SQLite(cfg) } {
+            let site = Site.load(cfg)?
+            assert site.name == "Ink & bone"
+            assert site.option("blog_public") == "0"
+            assert site.option("bloodpress_demo").is_empty()
+            let account = authenticate("editor@example.test","hello world")? ?? fail DbError.Missing
+            let req = Request {}
+            req.identify(site,account.id)?
+            assert req.can("manage_options")
+            assert scalar("SELECT COUNT(*) FROM start_posts",[])? == "0"
+            assert (try begin_site(cfg.url,setup,"","")).is_err()
+        }
+        let other = Config {prefix:"next_",..cfg}
+        provide { SQLite(other) } {
+            let _ = Db.query("CREATE TABLE next_posts (ID INTEGER)",[])?
+            assert install_state()? is .Incomplete
+            assert (try begin_site(other.url,setup,"","")).is_err()
+        }
+    }
+}

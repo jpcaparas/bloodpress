@@ -34,26 +34,14 @@ priv fn seed_demo(cfg: Config, encoded: str) needs { Db, std.sys.Clock } fails {
     let t = Db.prefix()
     let now = std.sys.Clock.wall().ns
     let today = sql_date(now)
-    let _ = Db.query("BEGIN", [])?
-    create_tables()?
-    let options = [
-        ("siteurl", cfg.url.clone()), ("home", cfg.url.clone()), ("blogname", "Estuary"),
-        ("blogdescription", "Field notes from the edge of the city."),
-        ("permalink_structure", "/%postname%/"), ("posts_per_page", "8"), ("posts_per_rss", "10"),
-        ("show_on_front", "posts"), ("blog_charset", "UTF-8"), ("blog_public", "1"),
-        ("stylesheet", "folio"), ("template", "folio"), ("active_plugins", "a:0:{}"),
-        ("sticky_posts", "a:0:{}"), ("timezone_string", "UTC"), ("gmt_offset", "0"),
-        ("date_format", "F j, Y"), ("time_format", "g:i a"), ("default_category", "1"),
-        ("default_comment_status", "open"), ("default_ping_status", "open"), ("default_role", "subscriber"),
-        ("admin_email", "editor@example.test"), ("users_can_register", "0"), ("comment_registration", "0")
-    ]
-    for (key, value) in options { put_option(key, value)? }
-    put_option("${t}user_roles",default_roles().serialized())?
+    let setup = SiteSetup {
+        title:"Estuary",login:"editor",email:"editor@example.test",name:"Rowan Finch",
+        description:"Field notes from the edge of the city.",category:"Field notes"
+    }
+    begin_site(cfg.url,setup,encoded,today)?
+    put_option("posts_per_page","8")?
     put_option("bloodpress_demo","1")?
-    let _ = Db.query("INSERT INTO ${t}users (user_login,user_nicename,user_pass,user_email,display_name,user_registered) VALUES ('editor','editor',?,'editor@example.test','Rowan Finch',?)", [encoded.clone(),today.clone()])?
-    let _ = Db.query("INSERT INTO ${t}usermeta (user_id,meta_key,meta_value) VALUES (1,?,?),(1,?,'10')", ["${t}capabilities", r#"a:1:{s:13:"administrator";b:1;}"#, "${t}user_level"])?
-    let _ = Db.query("INSERT INTO ${t}terms (name,slug) VALUES ('Field notes','field-notes')", [])?
-    let _ = Db.query("INSERT INTO ${t}term_taxonomy (term_id,taxonomy,count) VALUES (1,'category',3)", [])?
+    let _ = Db.query("UPDATE ${t}term_taxonomy SET count=3 WHERE term_taxonomy_id=1",[])?
     let lead = add_sample(cfg.url, "post", "The hour before the ferry", "before-the-ferry",
         "At six the slipway belongs to the herons. They stand one pace apart, watching the tide lift a fringe of green from the stones.\n\nThere’s a moment before the first boat comes in when you can hear the ropes knocking against every mast in the harbour. Then a bell sounds on the far bank, and the day begins.", today, "publish")?
     let _ = add_sample(cfg.url, "post", "A pocket map of small things", "pocket-map",
