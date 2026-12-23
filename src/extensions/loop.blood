@@ -120,9 +120,12 @@ pub fn Machine.loop_api(mut vm: Machine, name: str, args: Val) -> Option<Val> ne
         "is_404" => boolean(vm.archive.missing)
         "is_search" => boolean(vm.searching())
         "is_archive" => boolean(!vm.archive.heading.is_empty() && !vm.searching())
-        "is_author" => boolean(vm.req.path.starts_with("/author/") || vm.req.has("author"))
-        "is_category" => boolean(vm.req.path.starts_with("/category/") || vm.req.has("cat"))
-        "is_tag" => boolean(vm.req.path.starts_with("/tag/") || vm.req.has("tag"))
+        "is_author" | "is_category" | "is_tag" => {
+            let kind = if name=="is_author" { "author" } else if name=="is_tag" { "post_tag" } else { "category" }
+            let ok = !a.truth() || a.data==vm.archive.slug || a.data==vm.archive.heading || a.data=="${vm.archive.object_id}"
+            boolean(ok && vm.archive.kind == kind && !vm.archive.missing)
+        }
+        "is_date" => boolean(vm.archive.kind == "date" && !vm.archive.missing)
         "is_paged" => boolean(vm.archive.page > 1)
         "is_preview" => boolean(vm.req.has("preview") && vm.req.user_id > 0)
         "is_feed" => boolean(vm.req.path.ends_with("/feed/") || vm.req.has("feed"))
@@ -134,10 +137,22 @@ pub fn Machine.loop_api(mut vm: Machine, name: str, args: Val) -> Option<Val> ne
         "get_query_var" => if vm.req.has(a.data) { text(vm.req.get(a.data)) } else if a.data == "paged" && vm.archive.page > 1 { uint(vm.archive.page) } else if args.items.len()>1 { b } else { text("") }
         "the_id" => vm.echo_text("${vm.post.id}")?
         "get_the_id" => if vm.post.id == 0 { boolean(false) } else { uint(vm.post.id) }
-        "get_queried_object_id" => uint(if singular { vm.archive.posts[0].id } else { 0 })
+        "get_queried_object_id" => uint(vm.archive.object_id)
         "get_post" | "get_queried_object" => {
+            if name == "get_queried_object" && !singular {
+                let archive = vm.archive.clone()
+                if archive.kind == "author" {
+                    let user = (get_user(archive.object_id) ?? fail vm.error("Author lookup failed")) ?? return .Some(null())
+                    return .Some(vm.instance("WP_User",user.php_fields()))
+                }
+                if archive.kind == "category" || archive.kind == "post_tag" {
+                    let term = (lookup_term(archive.kind,archive.object_id,"") ?? fail vm.error("Term lookup failed")) ?? return .Some(null())
+                    return .Some(vm.instance("WP_Term",term.php_fields()))
+                }
+                return .Some(null())
+            }
             let post = vm.post_arg(a)?
-            if post.id == 0 || name == "get_queried_object" && !singular { return .Some(null()) }
+            if post.id == 0 { return .Some(null()) }
             let fields = post.php_fields()
             if b.data == "ARRAY_A" { fields.php_array() }
             else if b.data == "ARRAY_N" { arr(fields.items.clone()) }

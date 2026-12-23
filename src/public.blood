@@ -1,60 +1,5 @@
 namespace bloodpress
 
-pub struct Archive {
-    posts: Vec<Post> = []
-    heading: str = ""
-    single: bool = false
-    missing: bool = false
-    redirect: str = ""
-    page: u64 = 1
-    more: bool = false
-}
-
-priv fn public_query(req: Request, site: Site) -> Archive needs { Db } fails { DbError } {
-    let out = Archive {}
-    let limit = std.num.clamp(number(site.option("posts_per_page")), 1, 100)
-    let sel = Selection { limit: limit + 1 }
-    sel.add("p.post_status='publish'")
-    let path = std.text.trim_matches(req.path, "/")
-    let id = number(req.get("p"))
-    if req.has("page_id") { id = number(req.get("page_id")) }
-    if path.is_empty() && id == 0 && !req.has("s") && site.option("show_on_front") == "page" { id = number(site.option("page_on_front")) }
-    if id > 0 {
-        sel.add("p.ID=$id AND p.post_type IN ('post','page')")
-        out.single = true
-    } else if req.has("s") || path.starts_with("search/") {
-        let q = if req.has("s") { req.get("s") } else { std.text.strip_prefix(path, "search/") ?? "" }
-        sel.search(q)
-        sel.add("p.post_type IN ('post','page') AND p.post_password=''")
-        out.heading = "Results for “$q”"
-    } else if path.is_empty() || path.starts_with("page/") {
-        sel.add("p.post_type='post'")
-        let page = if path.is_empty() { number(req.get("paged")) } else { number(std.text.strip_prefix(path, "page/") ?? "") }
-        out.page = std.num.clamp(page, 1, 1000000)
-        sel.offset = (out.page - 1) * limit
-    } else {
-        let pieces = path.split("/")
-        let last = pieces[pieces.len()-1].clone()
-        sel.filter("p.post_name=?", last)
-        sel.add("p.post_type IN ('post','page')")
-        out.single = true
-    }
-    out.posts = sel.posts()?
-    if out.single && !out.posts.is_empty() {
-        let link = out.posts[0].link(site)
-        if id > 0 && !site.pattern.is_empty() && (req.has("p") || req.has("page_id")) { out.redirect = link }
-        else if id == 0 && no_slash(link) != "${site.home}/$path" {
-            out.posts.clear()
-        } else if id == 0 && link.ends_with("/") && !req.path.ends_with("/") { out.redirect = link }
-    }
-    out.missing = out.posts.is_empty() && (out.single || out.page > 1)
-    if out.posts.len() > limit {
-        let _ = out.posts.pop() ?? fail DbError.Protocol
-        out.more = true
-    }
-    out
-}
-
 pub fn html(status: u16, move body: str) -> http.Response {
     http.Response.text(status, body).with_content_type("text/html; charset=UTF-8")
 }
@@ -130,8 +75,8 @@ pub fn front(req: Request, site: Site, mut vm: Machine) -> http.Response needs {
         out.push("</section></article>")
         if a.single { out.push(discussion(site,req,p)?) }
     }
-    if a.more { out.push("<a href=\"$home/page/${a.page+1}/\">Earlier entries →</a>") }
-    if a.page > 1 { out.push("<a href=\"$home/?paged=${a.page-1}\">← Later entries</a>") }
+    if a.more { out.push("<a href=\"${esc(a.page_link(site,a.page+1))}\">Earlier entries →</a>") }
+    if a.page > 1 { out.push("<a href=\"${esc(a.page_link(site,a.page-1))}\">← Later entries</a>") }
     out.push("</main><footer><b>$name</b><a href=\"$home/feed/\">RSS</a><a href=\"${esc(site.base)}/wp-admin/\">Bloodpress</a></footer>")
     if extensions {
         vm.action("wp_footer")?

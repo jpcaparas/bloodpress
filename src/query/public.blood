@@ -1,0 +1,137 @@
+namespace bloodpress
+
+priv fn Archive.split_page(mut a: Archive, req: Request) -> str {
+    let path = std.text.trim_matches(req.path,"/")
+    let parts = path.split("/")
+    let len = parts.len()
+    let page = number(req.get("paged"))
+    if len >= 2 && parts[len-2] == "page" && digits(parts[len-1]) {
+        page = number(parts[len-1])
+        path = std.text.join(parts.slice(0,len-2),"/")
+    }
+    if len > 1 && parts[len-1].starts_with("comment-page-") {
+        path = std.text.join(parts.slice(0,len-1),"/")
+    }
+    a.page = std.num.clamp(page,1,1000000)
+    path
+}
+
+priv fn Archive.singular(mut a: Archive, mut sel: Selection, site: Site, req: Request, path: str, id: u64) needs { Db } fails { DbError } {
+    a.single = true
+    a.kind = "single"
+    sel.add("p.post_type IN ('post','page')")
+    sel.offset = 0
+    sel.limit = 1
+    let by_name = req.has("name") || req.has("pagename")
+    let route = if by_name { req.param("name",req.get("pagename")) } else { path.clone() }
+    let slug = ""
+    if id != 0 { sel.add("p.ID=$id") }
+    else {
+        let parts = route.split("/")
+        let count = parts.len()
+        if count > 1 && digits(parts[count-1]) { count -= 1 }
+        let last = parts[count-1]
+        if last.is_empty() { a.missing = true; return }
+        slug = slugify(url_value(last))
+        if slug.is_empty() { a.missing = true; return }
+        let dates = year_parts(route)
+        if !dates.is_empty() && dates.len() < count {
+            a.by_date(mut sel,site,req,dates)
+            if a.missing || !a.redirect.is_empty() { return }
+        }
+        let exact = sel.clone()
+        exact.filter("p.post_name=?",slug)
+        a.posts = exact.posts()?
+        if a.posts.is_empty() && !site.pattern.is_empty() && !last.contains(".") {
+            let prefix = slug.replace("!","!!").replace("%","!%").replace("_","!_")
+            sel.filter("p.post_name LIKE ? ESCAPE '!'", "$prefix%")
+            a.posts = sel.posts()?
+        }
+    }
+    if id != 0 { a.posts = sel.posts()? }
+    a.missing = a.posts.is_empty()
+    if a.missing { return }
+    let p = a.posts[0].clone()
+    let link = p.link(site)
+    a.object_id = p.id
+    a.slug = p.slug.clone()
+    a.base = link.clone()
+    if site.pattern.is_empty() {
+        if id==0 && !by_name { a.missing = true; a.posts.clear() }
+        return
+    }
+    if id != 0 {
+        if req.has("p") || req.has("page_id") { a.redirect = link }
+        return
+    }
+    if req.has("pagename") && p.kind == "page" && p.slug == slug { return }
+    if no_slash(link) != "${site.home}/$path" || by_name {
+        a.redirect = link
+    } else { a.canonical(site,req,link,false) }
+}
+
+/// Map the incoming path and query variables to a shared query. A request
+/// can be a valid collection with no entries, or an absent object.
+pub fn public_query(req: Request, site: Site) -> Archive needs { Db } fails { DbError } {
+    let out = Archive {}
+    let limit = std.num.clamp(number(site.option("posts_per_page")),1,100)
+    let sel = Selection {limit:limit+1}
+    sel.add("p.post_status='publish'")
+    let path = out.split_page(req)
+    let id = number(req.get("p"))
+    if req.has("page_id") { id = number(req.get("page_id")) }
+    let date = year_parts(path)
+    let cat = category_base(site,"category")
+    let tag = category_base(site,"post_tag")
+    if path=="index.php" {
+        let mount = std.text.strip_suffix(no_slash(req.original_path),"index.php") ?? "/"
+        out.redirect = "${site.origin()}$mount"
+        return out
+    }
+    if id!=0 || req.has("name") || req.has("pagename") {
+        out.singular(mut sel,site,req,path,id)?
+        return out
+    }
+    if req.has("s") || path.starts_with("search/") {
+        let q = if req.has("s") { req.get("s") } else { url_value(std.text.strip_prefix(path,"search/") ?? "") }
+        sel.search(q)
+        sel.add("p.post_type IN ('post','page') AND p.post_password=''")
+        out.heading = "Results for “$q”"
+        out.search = q.clone()
+        out.kind = "search"
+        out.base = "${site.home}/?s=${encode(q)}"
+    } else if path.starts_with("$cat/") || req.has("category_name") || (req.has("cat") && req.get("cat")!="0") {
+        out.taxonomy(mut sel,site,req,"category",path)?
+    } else if path.starts_with("$tag/") || req.has("tag") || req.has("tag_id") {
+        out.taxonomy(mut sel,site,req,"post_tag",path)?
+    } else if path.starts_with("author/") || req.has("author_name") || (req.has("author") && req.get("author")!="0") {
+        out.by_author(mut sel,site,req,path)?
+    } else if !date.is_empty() && date.len() == path.split("/").len() || req.has("year") || req.has("monthnum") || req.has("day") || req.has("m") {
+        out.by_date(mut sel,site,req,date)
+    } else if path.is_empty() {
+        if site.option("show_on_front") == "page" && number(site.option("page_on_front")) != 0 && !req.has("post_type") {
+            out.singular(mut sel,site,req,path,number(site.option("page_on_front")))?
+            return out
+        }
+        let kind = if req.get("post_type") == "page" { "page" } else { "post" }
+        sel.filter("p.post_type=?",kind)
+        if kind == "post" {
+            let sticky = unserialize(site.option("sticky_posts")) ?? array()
+            let ids: Vec<str> = []
+            for item in sticky.items { if number(item.data) > 0 { ids.push(item.data.clone()) } }
+            if !ids.is_empty() { sel.order = "CASE WHEN p.ID IN (${sql_ids(ids)}) THEN 0 ELSE 1 END,${sel.order}" }
+        }
+    } else {
+        out.singular(mut sel,site,req,path,0)?
+        return out
+    }
+    if out.missing || !out.redirect.is_empty() { return out }
+    sel.offset = (out.page-1)*limit
+    out.posts = sel.posts()?
+    out.missing = out.posts.is_empty() && (out.kind=="date" || out.page>1)
+    if out.posts.len() > limit {
+        let _ = out.posts.pop() ?? fail DbError.Protocol
+        out.more = true
+    }
+    out
+}

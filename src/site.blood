@@ -48,6 +48,8 @@ pub fn Site.local(site: Site, path: str) -> str {
 
 pub struct Request {
     path: str = "/"
+    original_path: str = ""
+    query_string: str = ""
     params: Vec<(str, str)> = []
     method: http.Method = .Get
     origin: str = ""
@@ -77,8 +79,9 @@ pub fn Request.has(req: Request, key: str) -> bool {
 
 pub fn request(raw: http.Request, site: Site) -> Request fails { std.Malformed } {
     let path = std.text.from_utf8_slice(raw.path())?
-    let params = http.Form.parse(std.text.from_utf8_slice(raw.query())?)
-    let req = Request { path: site.local(path), params, method: raw.method(), origin: raw.header("Origin") ?? "" }
+    let query_string = std.text.from_utf8_slice(raw.query())?
+    let params = http.Form.parse(query_string)
+    let req = Request { path: site.local(path), original_path:path, query_string, params, method: raw.method(), origin: raw.header("Origin") ?? "" }
     if !raw.body_bytes().is_empty() {
         let content = std.text.lower(raw.header("Content-Type") ?? "")
         if content.contains("application/json") || content.contains("+json") {

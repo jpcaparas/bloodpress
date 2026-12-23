@@ -1,0 +1,196 @@
+namespace bloodpress
+
+pub struct Archive {
+    posts: Vec<Post> = []
+    heading: str = ""
+    description: str = ""
+    kind: str = "home"
+    slug: str = ""
+    object_id: u64 = 0
+    single: bool = false
+    missing: bool = false
+    redirect: str = ""
+    page: u64 = 1
+    base: str = ""
+    more: bool = false
+    search: str = ""
+}
+
+pub fn url_value(raw: str) -> str {
+    let value = ""
+    std.url.decode_segment(raw,mut value) ?? return raw.clone()
+    value
+}
+
+pub fn Archive.page_link(a: Archive, site: Site, page: u64) -> str {
+    let base = if a.base.is_empty() { "${site.home}/" } else { a.base.clone() }
+    if page <= 1 { return base }
+    if base.contains("?") { return "$base&paged=$page" }
+    if site.pattern.is_empty() { return "$base?paged=$page" }
+    let tail = if site.pattern.ends_with("/") { "/" } else { "" }
+    "${no_slash(base)}/page/$page$tail"
+}
+
+pub fn Archive.canonical(mut a: Archive, site: Site, req: Request, base: str, from_query: bool) {
+    a.base = base.clone()
+    if site.pattern.is_empty() || req.method is .Post { return }
+    if from_query {
+        a.redirect = a.page_link(site,a.page)
+    } else if site.pattern.ends_with("/") && !req.path.ends_with("/") {
+        let path = if req.original_path.is_empty() { req.path.clone() } else { req.original_path.clone() }
+        let target = "${site.origin()}$path/"
+        if !req.query_string.is_empty() { target.push("?${req.query_string}") }
+        a.redirect = target
+    }
+}
+
+pub fn category_base(site: Site, tax: str) -> str {
+    let name = if tax == "category" { "category" } else { "tag" }
+    let base = std.text.trim_matches(site.option("${name}_base"),"/")
+    if base.is_empty() { name.clone() } else { base }
+}
+
+pub fn lookup_term(tax: str, id: u64, slug: str) -> Option<Term> needs { Db } fails { DbError } {
+    let t = Db.prefix()
+    let sql = "SELECT tm.term_id,tm.name,tm.slug,tt.taxonomy,tt.description,tt.parent,tt.count FROM ${t}terms tm JOIN ${t}term_taxonomy tt ON tm.term_id=tt.term_id WHERE tt.taxonomy=?"
+    let rows = if id != 0 { query("$sql AND tm.term_id=$id LIMIT 1",[tax.clone()])? }
+        else { query("$sql AND tm.slug=? LIMIT 1",[tax.clone(),slug.clone()])? }
+    if rows.is_empty() { return .None }
+    .Some(Term.from_row(rows[0])?)
+}
+
+pub fn category_branch(parent: u64) -> Vec<str> needs { Db } fails { DbError } {
+    let all: Vec<str> = ["$parent"]
+    let batch: Vec<str> = ["$parent"]
+    for _ in 0..64 {
+        let ids = std.text.join(batch,",")
+        let rows = query("SELECT term_id FROM ${Db.prefix()}term_taxonomy WHERE taxonomy='category' AND parent IN ($ids)",[])?
+        batch.clear()
+        for row in rows {
+            let value = "${number(row[0])}"
+            if value == "0" || all.contains(value) { continue }
+            all.push(value.clone())
+            batch.push(value.clone())
+        }
+        if batch.is_empty() { break }
+    }
+    all
+}
+
+pub fn Selection.in_terms(mut sel: Selection, tax: str, ids: Vec<str>, exclude: bool) needs { Db } {
+    let t = Db.prefix()
+    let op = if exclude { "NOT IN" } else { "IN" }
+    sel.filter("p.ID $op (SELECT rel.object_id FROM ${t}term_relationships rel JOIN ${t}term_taxonomy tt ON tt.term_taxonomy_id=rel.term_taxonomy_id WHERE tt.taxonomy=? AND tt.term_id IN (${sql_ids(ids)}))",tax)
+}
+
+pub fn Archive.taxonomy(mut a: Archive, mut sel: Selection, site: Site, req: Request, tax: str, path: str) needs { Db } fails { DbError } {
+    let cat = tax == "category"
+    let id_key = if cat { "cat" } else { "tag_id" }
+    let slug_key = if cat { "category_name" } else { "tag" }
+    let pieces = path.split("/")
+    let name = if path.is_empty() { req.get(slug_key) } else { url_value(pieces[pieces.len()-1]) }
+    let ids = req.values(id_key)
+    if ids.len() > 1 || req.get(id_key).starts_with("-") {
+        let include: Vec<str> = []
+        let exclude: Vec<str> = []
+        for id in ids {
+            if id.starts_with("-") { exclude.push(std.text.strip_prefix(id,"-") ?? "") }
+            else { include.push(id.clone()) }
+        }
+        if !include.is_empty() { sel.in_terms(tax,include,false) }
+        if !exclude.is_empty() { sel.in_terms(tax,exclude,true) }
+        sel.add("p.post_type='post'")
+        return
+    }
+    let term = lookup_term(tax,number(req.get(id_key)),slugify(name))? ?? { a.missing = true; return }
+    a.kind = tax.clone()
+    a.slug = term.slug.clone()
+    a.object_id = term.id
+    a.heading = term.name.clone()
+    a.description = term.description.clone()
+    a.canonical(site,req,term.link(site),path.is_empty())
+    let all: Vec<str> = if cat { category_branch(term.id)? } else { [ "${term.id}" ] }
+    sel.in_terms(tax,all,false)
+    sel.add("p.post_type='post'")
+}
+
+pub fn Archive.by_author(mut a: Archive, mut sel: Selection, site: Site, req: Request, path: str) needs { Db } fails { DbError } {
+    let slug = if path.is_empty() { req.get("author_name") } else { std.text.strip_prefix(path,"author/") ?? "" }
+    let author = req.get("author")
+    let ids = req.values("author")
+    sel.add("p.post_type='post'")
+    if ids.len() > 1 || author.starts_with("-") {
+        let include: Vec<str> = []
+        let exclude: Vec<str> = []
+        for id in ids {
+            if id.starts_with("-") { exclude.push(std.text.strip_prefix(id,"-") ?? "") }
+            else { include.push(id.clone()) }
+        }
+        if !include.is_empty() { sel.add("p.post_author IN (${sql_ids(include)})") }
+        if !exclude.is_empty() { sel.add("p.post_author NOT IN (${sql_ids(exclude)})") }
+        return
+    }
+    let id = if !slug.is_empty() {
+        number(scalar("SELECT ID FROM ${Db.prefix()}users WHERE user_nicename=? LIMIT 1",[url_value(slug)])?)
+    } else { number(author) }
+    let user = get_user(id)? ?? { a.missing = true; return }
+    a.kind = "author"
+    a.slug = user.slug.clone()
+    a.heading = user.name.clone()
+    a.description = user.bio.clone()
+    a.object_id = user.id
+    a.canonical(site,req,user.link(site),path.is_empty() && number(author)>0)
+    sel.add("p.post_author=$id")
+}
+
+pub fn year_parts(path: str) -> Vec<str> {
+    let parts = path.split("/")
+    let date: Vec<str> = []
+    for i in 0..std.num.min(3u64,parts.len()) {
+        let value = parts[i]
+        if !digits(value) || (i==0 && value.len()!=4) || (i>0 && value.len()>2) { break }
+        date.push(value.clone())
+    }
+    date
+}
+
+pub fn Archive.by_date(mut a: Archive, mut sel: Selection, site: Site, req: Request, parts: Vec<str>) {
+    let compact = req.get("m")
+    let year = number(parts.get_cloned(0) ?? req.get("year"))
+    let month = number(parts.get_cloned(1) ?? req.get("monthnum"))
+    let day = number(parts.get_cloned(2) ?? req.get("day"))
+    if compact.len() >= 4 && digits(compact) {
+        year = number(compact[0..4])
+        if compact.len() >= 6 { month = number(compact[4..6]) }
+        if compact.len() >= 8 { day = number(compact[6..8]) }
+    }
+    if month>12 || day>31 {
+        if year>0 { a.redirect = "${site.home}/$year/" } else { a.missing = true }
+        return
+    }
+    let url = "${site.home}/"
+    if year > 0 { sel.filter("SUBSTR(p.post_date,1,4)=?","$year"); url.push("$year/") }
+    if month > 0 {
+        let two = two_digits(month)
+        sel.filter("SUBSTR(p.post_date,6,2)=?",two)
+        url.push("$two/")
+    }
+    if day > 0 {
+        let two = two_digits(day)
+        sel.filter("SUBSTR(p.post_date,9,2)=?",two)
+        url.push("$two/")
+    }
+    if a.single { return }
+    if !site.pattern.ends_with("/") { url = no_slash(url) }
+    sel.add("p.post_type='post'")
+    a.kind = "date"
+    let stamp = site.local_time(req.now)
+    if year == 0 { year = number(stamp[0..4]) }
+    let format = if day>0 { "F j, Y" } else if month>0 { "F Y" } else { "Y" }
+    if month == 0 { month = if day == 0 { 1 } else { number(stamp[5..7]) } }
+    if day == 0 { day = 1 }
+    let sql = "$year-${two_digits(month)}-${two_digits(day)} 00:00:00"
+    a.heading = date_text(sql,format,0)
+    if a.heading.is_empty() { a.missing = true; return }
+    a.canonical(site,req,url,parts.is_empty() && (req.has("year") || req.has("m")))
+}

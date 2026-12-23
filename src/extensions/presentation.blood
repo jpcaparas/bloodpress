@@ -65,10 +65,10 @@ priv fn Machine.navigation(vm: Machine, single: bool, args: Val) -> str needs { 
             label = label.replace("%title",esc(p.title))
             url = p.link(vm.site)
         } else if previous && vm.archive.more {
-            url = "${vm.site.home}/page/${vm.archive.page+1}/"
+            url = vm.archive.page_link(vm.site,vm.archive.page+1)
             if label.is_empty() { label = "Older posts" }
         } else if !previous && vm.archive.page > 1 {
-            url = if vm.archive.page == 2 { "${vm.site.home}/" } else { "${vm.site.home}/page/${vm.archive.page-1}/" }
+            url = vm.archive.page_link(vm.site,vm.archive.page-1)
             if label.is_empty() { label = "Newer posts" }
         } else { continue }
         let class = if previous { "nav-previous" } else { "nav-next" }
@@ -110,6 +110,15 @@ pub fn Machine.presentation_api(mut vm: Machine, name: str, args: Val) -> Option
             }
             if !a.has("echo") || a.get("echo").truth() { vm.write(markup)? }
             text(markup)
+        }
+        "get_the_archive_description" | "the_archive_description" => {
+            let value = vm.apply("get_the_archive_description",arr([text(render_content(vm.archive.description))]),true)?.php_string()
+            if name == "get_the_archive_description" { text(value) }
+            else if value.is_empty() { null() } else { vm.echo_text("${a.data}$value${args.at(1).data}")? }
+        }
+        "single_term_title" | "single_cat_title" | "single_tag_title" => {
+            let value = "${a.data}${esc(vm.archive.heading)}"
+            if args.items.len() < 2 || args.at(1).truth() { vm.echo_text(value)? } else { text(value) }
         }
         "the_archive_title" | "get_the_archive_title" => {
             let title = vm.apply("get_the_archive_title",arr([text(vm.archive.heading)]),true)?.php_string()

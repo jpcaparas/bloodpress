@@ -20,7 +20,15 @@ priv fn Archive.templates(a: Archive, front_page: bool, searching: bool) -> Vec<
             }
             names.push("singular.php")
         } else if a.heading.is_empty() { names.push("home.php") }
-        else { names.push("archive.php") }
+        else {
+            let base = if a.kind=="post_tag" { "tag" } else { a.kind.clone() }
+            if base=="category" || base=="tag" || base=="author" {
+                names.push("$base-${a.slug}.php")
+                names.push("$base-${a.object_id}.php")
+            }
+            names.push("$base.php")
+            names.push("archive.php")
+        }
     }
     names.push("index.php")
     names
@@ -130,11 +138,11 @@ pub fn Machine.template_api(mut vm: Machine, name: str, args: Val) -> Option<Val
             if name == "language_attributes" { vm.echo_text(value)? } else { text(value) }
         }
         "get_search_form" => {
-            let out = "<form role=\"search\" action=\"${esc(vm.site.home)}/\" method=\"get\"><label>Search <input type=\"search\" name=\"s\" value=\"${esc(vm.req.get("s"))}\"></label><button type=\"submit\">Go</button></form>"
+            let out = "<form role=\"search\" action=\"${esc(vm.site.home)}/\" method=\"get\"><label>Search <input type=\"search\" name=\"s\" value=\"${esc(vm.archive.search)}\"></label><button type=\"submit\">Go</button></form>"
             let value = vm.apply("get_search_form",arr([text(out),a.clone()]),true)?
             if a.has("echo") && !a.get("echo").truth() { value } else { vm.echo_text(value.php_string())? }
         }
-        "get_search_query" => text(if args.items.is_empty() || a.truth() { esc(vm.req.get("s")) } else { vm.req.get("s") })
+        "get_search_query" => text(if args.items.is_empty() || a.truth() { esc(vm.archive.search) } else { vm.archive.search.clone() })
         "wp_nav_menu" => {
             let pages = page_list(vm.site,0) ?? fail vm.error("Could not list pages")
             let value = vm.apply("wp_nav_menu",arr([text(pages),a.clone()]),true)?
