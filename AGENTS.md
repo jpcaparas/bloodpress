@@ -12,6 +12,9 @@ run `make demo`. The first run downloads the locked Blood packages, builds
 the development binary and creates a local journal in `data/demo.sqlite`.
 Open http://127.0.0.1:8080/ and stop with Ctrl+C. Later runs keep your edits.
 Set `BP_PORT` for a different port or `BP_DEMO_DB` for a separate file.
+Sign in at `/wp-admin/` as `editor` with the password printed on creation.
+Stop the server before using `bin/bloodpress demo-password` to reset it.
+Keep the same `BP_DEMO_DB` setting for that command.
 
 For an existing database, use `make deps` and `make build`, then
 `bin/bloodpress serve` with the settings in [STATUS.md](STATUS.md).
@@ -28,6 +31,12 @@ control, and run the binary from the repository root so it can find assets.
   fresh sites.
 - `src/posts.blood` owns shared post queries. `content.blood` handles block
   markup and excerpts. `public.blood` and `assets/folio.css` implement Folio.
+- `src/auth/` handles passwords, capabilities, cookie signatures and sessions.
+  `src/php/serialize.blood` is the shared codec for stored PHP values.
+- `src/rest/` holds route definitions, input validation and resource handlers.
+  Check permissions on every action. The registry alone only advertises a route.
+- `src/admin/` serves the desk using `assets/desk.css` and `assets/desk.js`.
+  The original logo, marks and tab icon live under `assets/brand/`.
 - `parity/` is an independent Blood package. Keep its HTTP client, cases and
   comparison logic out of the server package. `parity/PARITY.md` is run output.
 - `package.blood`, `workspace.blood` and `package.lock` describe dependencies.

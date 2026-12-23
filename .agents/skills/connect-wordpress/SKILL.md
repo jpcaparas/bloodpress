@@ -19,6 +19,11 @@ before launching. The override changes link generation in memory. Embedded
 URLs in stored content and GUIDs remain as saved. Do not search and replace
 inside PHP-serialized values.
 
+To test login on a disposable writable copy, set BP_WRITE to 1 and use a
+local BP_URL. Visit the desk and sign out. Sessions change user metadata.
+With a new process the default signing keys change. See STATUS.md for
+settings to retain them. Avoid sharing a signing key across unrelated sites.
+
 Compare both installations before considering a migration. Check
 `STATUS.md` for support for the site's content directory, plugins, theme,
 auth and writes. Keep the original site available for rollback.

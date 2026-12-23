@@ -7,6 +7,11 @@ local SQLite journal at http://127.0.0.1:8080/. The initial seed includes
 three posts, two pages, a comment and a draft. Restarting preserves changes.
 `BP_DEMO_DB` selects another demo file. The default is `data/demo.sqlite`.
 
+Sign in to [the desk](http://127.0.0.1:8080/wp-admin/) as `editor`.
+A fresh demo prints its random password once. To replace it, stop the demo
+and run `bin/bloodpress demo-password` with the same `BP_DEMO_DB` setting.
+Restart with `make demo`. This invalidates existing editor sessions.
+
 For an existing site configure the environment first, then run
 
 ```sh
@@ -24,13 +29,25 @@ bin/bloodpress serve
 | BP_TABLE_PREFIX | Table prefix, wp_ |
 | BP_PORT | Loopback listener, 8080 |
 | BP_URL | Override canonical site and home URLs in memory for preview |
-| BP_WRITE | Defaults to read-only for existing sites |
+| BP_WRITE | Set to 1 for a writable copy. Existing sites default to read-only, which prevents login. |
+| BP_DEMO_PASSWORD | Optional initial or reset password. Restarting preserves the stored hash. |
+| BP_SESSION_SECRET | Private random value of 32+ bytes for persistent cookie signing. Defaults to a new key per process. |
+| BP_CONTENT | Extension and upload directory, wp-content for existing sites or data/demo-content in the demo |
+
+To share WordPress signatures configure both `BP_<SCHEME>_KEY` and
+`BP_<SCHEME>_SALT` per scheme (AUTH, SECURE_AUTH, LOGGED_IN, NONCE).
+Keep secret values out of source control. Cross-installation cookie reuse
+is still unverified.
 
 ## Working
 
 - The same post queries run on SQLite and MariaDB. The latter uses native
   password authentication over local TCP. Keep it on a trusted host.
-- REST posts, pages, comments, users, terms and search support public reads, field selection, filtering,
+- Login by username or email works on writable SQLite and MariaDB copies.
+  The desk shows live counts, recent edits, post and page lists, status filters
+  and search. Logout revokes the stored session. REST cookie requests use
+  `X-WP-Nonce`. Other login methods and account recovery are pending.
+- REST posts, pages, navigation, comments, users, terms and search support public reads, field selection, filtering,
   paging, headers and common input errors. Basic embedding works. Schema
   discovery and authenticated writes are still in progress. The route registry
   advertises methods separately from which handlers are complete.
@@ -44,7 +61,7 @@ bin/bloodpress serve
 
 ## Next
 
-More REST resources and schemas, login and administration, authenticated writes,
+Authenticated content writes, the editor, more REST resources and schemas,
 then interpreted PHP plugins and themes. Public rewrites, block rendering,
 feeds, XML-RPC, imports, multisite and site operations remain incomplete.
 Use local development data. The toolchain's crypto and TLS are pre-alpha.

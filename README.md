@@ -16,6 +16,10 @@ or search the journal. The first build fetches the locked packages.
 Subsequent launches keep the content in `data/demo.sqlite`. Ctrl+C stops
 the server. Use `BP_PORT=8090 make demo` if port 8080 is busy.
 
+Open [the desk](http://127.0.0.1:8080/wp-admin/) as `editor` using the
+password shown once in the terminal. If you lose it, stop the demo, run
+`bin/bloodpress demo-password` and start the demo again.
+
 For an existing site see [configuration and current limits](STATUS.md).
 The [repository guide](AGENTS.md) covers development and the
 [parity report](parity/PARITY.md) records comparisons with another server.
