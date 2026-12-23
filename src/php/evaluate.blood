@@ -149,7 +149,7 @@ pub fn Machine.location(mut vm: Machine, id: u64) -> Location needs { Db, std.sy
         }
         .StaticMember => {
             let class = vm.resolve_class(ins.kids[0])?
-            let key = vm.program.code[ins.kids[1]].data.clone()
+            let key = if ins.data=="indirect" { vm.eval(ins.kids[1])?.php_string() } else { vm.program.code[ins.kids[1]].data.clone() }
             Location { cell:vm.static_cell("$class::$key") }
         }
         .Unary if ins.data == "&" => vm.location(ins.kids[0])?
@@ -231,6 +231,16 @@ priv fn Machine.unary(mut vm: Machine, ins: Instruction) -> Val needs { Db, std.
     }
     let value = vm.eval(ins.kids[0])?
     match ins.data {
+        "clone" => {
+            if !(value.kind is .Handle) { fail vm.error("Only objects can be cloned") }
+            let name = vm.class_name(value)
+            let props = vm.deref(value)
+            let copy = vm.instance(name,props)
+            if vm.functions.lookup(vm.method_name(name,"__clone")) is .Some(callback) {
+                let _ = vm.call_function(callback,Arguments {},copy)?
+            }
+            copy
+        }
         "-" => php_binary("-",integer(0),value) ?? fail vm.error("Invalid negation")
         "+" => php_binary("+",integer(0),value) ?? fail vm.error("Invalid unary plus")
         "!" => boolean(!value.truth())

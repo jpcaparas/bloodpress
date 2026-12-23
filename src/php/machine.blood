@@ -23,6 +23,7 @@ pub struct PhpClass {
     name: str
     kind: str = "class"
     parent: str = ""
+    interfaces: Vec<str> = []
     props: Val = object()
     constants: Val = array()
 }

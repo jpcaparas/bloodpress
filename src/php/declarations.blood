@@ -82,18 +82,29 @@ pub fn Reader.class_def(mut r: Reader) -> u64 fails { PhpError } {
     let kind = r.identifier()?
     if kind != "class" && kind != "interface" && kind != "trait" && kind != "enum" { fail r.error("Expected class declaration") }
     let name = r.identifier()?
+    r.class_body(line,kind,name)?
+}
+
+pub fn Reader.class_body(mut r: Reader, line: u64, kind: str, name: str) -> u64 fails { PhpError } {
     let members: Vec<u64> = []
+    let interfaces: Vec<u64> = []
     if r.take("extends") {
         let parent = r.identifier()?
         members.push(r.emit(.Name,line,parent,[]))
-        while r.take(",") { let _ = r.identifier()? }
+        while r.take(",") {
+            let id = r.identifier()?
+            interfaces.push(r.emit(.Name,line,id,[]))
+        }
     } else { members.push(0) }
     if r.take(":") { r.type_hint()? }
     if r.take("implements") {
-        let _ = r.identifier()?
-        while r.take(",") { let _ = r.identifier()? }
+        loop {
+            let id = r.identifier()?
+            interfaces.push(r.emit(.Name,line,id,[]))
+            if !r.take(",") { break }
+        }
     }
-    members.push(r.emit(.ClassInfo,line,kind,[]))
+    members.push(r.emit(.ClassInfo,line,kind,interfaces))
     r.expect("{")?
     while !r.take("}") {
         if r.take(";") { continue }
@@ -117,7 +128,7 @@ pub fn Reader.class_def(mut r: Reader) -> u64 fails { PhpError } {
             members.push(group)
         }
     }
-    r.emit(.ClassDef,line,name,members)
+    r.emit(.ClassDef,line,name.clone(),members)
 }
 
 pub fn Reader.use_names(mut r: Reader) -> u64 fails { PhpError } {

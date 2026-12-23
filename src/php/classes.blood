@@ -2,6 +2,11 @@ namespace bloodpress
 
 pub fn Machine.resolve_class(mut vm: Machine, id: u64) -> str needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
     let node = vm.program.code[id].clone()
+    if node.op is .ClassDef {
+        let name = vm.qualified(node.data)
+        if !vm.classes.contains(std.text.lower(name)) { vm.declare_class(node)? }
+        return name
+    }
     if !(node.op is .Name) { return vm.eval(id)?.php_string() }
     match std.text.lower(node.data) {
         "static" | "self" => vm.frames[vm.frame()].owner.clone()
@@ -21,6 +26,7 @@ pub fn Machine.is_a(vm: Machine, object: Val, name: str) -> bool {
         if class_name.is_empty() { return false }
         if class_name.eq_ignore_ascii_case(target) { return true }
         let record = vm.classes.lookup(std.text.lower(class_name)) ?? return false
+        for item in record.interfaces { if target.eq_ignore_ascii_case(item) { return true } }
         class_name = record.parent.clone()
     }
     false
@@ -49,7 +55,18 @@ pub fn Machine.declare_class(mut vm: Machine, ins: Instruction) needs { Db, std.
         if vm.classes.lookup(std.text.lower(class.parent)) is .Some(base) {
             class.props = base.props.clone()
             class.constants = base.constants.clone()
+            class.interfaces = base.interfaces.clone()
         }
+    }
+    let interfaces = vm.program.code[ins.kids[1]].kids.clone()
+    for item in interfaces {
+        let interface = vm.resolve_class(item)?
+        let _ = vm.load_class(interface)?
+        if vm.classes.lookup(std.text.lower(interface)) is .Some(definition) {
+            for parent in definition.interfaces { class.interfaces.push(parent.clone()) }
+            if !definition.parent.is_empty() { class.interfaces.push(definition.parent.clone()) }
+        }
+        class.interfaces.push(interface)
     }
     let frame = vm.frame()
     let saved = vm.frames[frame].owner.clone()
@@ -118,9 +135,10 @@ pub fn Machine.member_value(mut vm: Machine, ins: Instruction) -> Val needs { Db
     if ins.op is .StaticMember {
         let class = vm.resolve_class(ins.kids[0])?
         let prop = vm.program.code[ins.kids[1]].clone()
-        if prop.op is .Variable {
+        if prop.op is .Variable || ins.data=="indirect" {
             let _ = vm.load_class(class)?
-            let id = vm.static_cell("$class::${prop.data}")
+            let key = if ins.data=="indirect" { vm.eval(ins.kids[1])?.php_string() } else { prop.data.clone() }
+            let id = vm.static_cell("$class::$key")
             return vm.cells[id].clone()
         }
         let name = vm.eval(ins.kids[1])?.php_string()
@@ -153,4 +171,27 @@ pub fn Machine.member_value(mut vm: Machine, ins: Instruction) -> Val needs { Db
         return vm.cells[cell].get(name)
     }
     obj.get(name)
+}
+
+test "clones preserve parent methods, interfaces and dynamic static slots" {
+    provide { std.sys.Host, NoSite } {
+        let vm=Machine.new()
+        let output=vm.run_source(r#"<?php
+            interface Named {}
+            class Parcel {
+               public static $total = 1;
+               function __construct(public $label) {}
+               function __clone(){ $this->label .= "!"; self::$total++; }
+            }
+            function wrap($name) { return new class($name) extends Parcel implements Named {}; }
+            $box = wrap("tea");
+            $copy = clone $box;
+            $other = wrap("coffee");
+            $slot = "total";
+            Parcel::${$slot} += 2;
+            return [$box->label,$copy->label,$copy instanceof Named,$copy instanceof Parcel,
+                $other->label,get_class($box)===get_class($other),Parcel::${$slot}];
+        "#,"classes.php")?
+        assert output.json()==r#"["tea","tea!",true,true,"coffee",true,4]"#
+    }
 }
