@@ -16,3 +16,9 @@ check:
 	$(BLOOD) lint
 run: build
 	bin/bloodpress serve
+
+.PHONY: parity runner
+runner: | bin
+	$(BLOOD) build --dev parity.main -o bin/parity
+parity: runner
+	bin/parity

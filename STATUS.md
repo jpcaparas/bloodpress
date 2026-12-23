@@ -25,5 +25,10 @@ the supplied site, including its subdirectory and unpublished page.
 
 ## Next
 
-Differential runner, SQLite, REST, more rewrites and content filters, then
+SQLite, REST, more rewrites and content filters, then
 the extension interpreter, auth and editing. No end-to-end parity claim.
+
+Run `make parity` with the candidate on port 8080 and a separate reference
+on port 8081. BP_REFERENCE and BP_CANDIDATE override the two origins. The
+[report](parity/PARITY.md) records which parts of each response were checked.
+Exit status 1 means at least one comparison failed.

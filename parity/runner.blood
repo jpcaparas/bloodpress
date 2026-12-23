@@ -1,0 +1,193 @@
+namespace parity
+
+@derive(Copy, Eq)
+pub enum Check {
+    Json
+    Transport
+    Document
+    Exact
+}
+
+pub struct Case {
+    path: str
+    method: http.Method = .Get
+    check: Check = .Json
+    contains: str = ""
+    body: str = ""
+    origin: str = ""
+}
+
+pub struct Results {
+    passed: u64 = 0
+    failed: u64 = 0
+    rows: str = ""
+}
+
+priv fn request_case(base: str, c: Case) -> http.ClientResponse needs { http.Client } fails { http.ClientError } {
+    let req = http.ClientRequest.new(c.method, "$base${c.path}").with_timeout(http.ClientTimeout { total_ms: 12000 })
+    if !c.body.is_empty() { req = req.with_json_body(c.body) }
+    if !c.origin.is_empty() { req = req.clone().with_header("Origin", c.origin) ?? req.clone() }
+    http.Client.execute(req)?
+}
+
+/// Return the first different JSON path. Object member order and JSON string
+/// escape spelling are irrelevant. Preserve array order, presence, types,
+/// number spelling and duplicate fields.
+pub fn difference(a: std.json.Value, b: std.json.Value, path: str) -> str {
+    if a == b { return "" }
+    match a {
+        .Object { keys, values } => {
+            let .Object { keys: other, values: fields } = b else { return "$path type" }
+            let visited: Set<u64> = []
+            for i in 0..keys.len() {
+                let key = keys.get(i)
+                let j: u64 = 0
+                while j < other.len() && (key != other.get(j) || visited.contains(j)) { j += 1 }
+                if j == other.len() { return "$path.$key missing" }
+                let _ = visited.insert(j)
+                let diff = difference(values.get(i), fields.get(j), "$path.$key")
+                if !diff.is_empty() { return diff }
+            }
+            for j in 0..other.len() {
+                if !visited.contains(j) { return "$path.${other.get(j)} extra" }
+            }
+            ""
+        }
+        .List(items) => {
+            let .List(other) = b else { return "$path type" }
+            if items.len() != other.len() { return "$path length ${items.len()} vs ${other.len()}" }
+            for i in 0..items.len() {
+                let diff = difference(items.get(i), other.get(i), "$path[$i]")
+                if !diff.is_empty() { return diff }
+            }
+            ""
+        }
+        _ => "$path value"
+    }
+}
+
+priv fn title(html: str) -> str {
+    let pos = html.find("<title>") ?? return ""
+    let end = html.find_from("</title>", pos + 7) ?? return ""
+    html[pos + 7..end].clone()
+}
+
+priv fn compare(a: http.ClientResponse, b: http.ClientResponse, c: Case) -> str {
+    let differences: Vec<str> = []
+    if a.status != b.status { differences.push("HTTP ${a.status} vs ${b.status}") }
+    let headers: Vec<str> = ["Content-Type", "Location"]
+    if c.check is .Json {
+        for name in ["Allow", "X-WP-Total", "X-WP-TotalPages", "X-Robots-Tag", "X-Content-Type-Options", "Link", "Vary", "Access-Control-Expose-Headers", "Access-Control-Allow-Headers", "Access-Control-Allow-Origin", "Access-Control-Allow-Methods", "Access-Control-Allow-Credentials"] {
+            headers.push(name.clone())
+        }
+    }
+    for name in headers {
+        if a.headers.get_all(name) != b.headers.get_all(name) { differences.push(name.clone()) }
+    }
+    if c.method is .Head {
+        if !a.body.is_empty() || !b.body.is_empty() { differences.push("nonempty HEAD body") }
+    } else {
+        let left = a.text() ?? return "reference bytes are not UTF-8"
+        let right = b.text() ?? return "candidate bytes are not UTF-8"
+        match c.check {
+            .Json => {
+                let expect = try std.json.decode<std.json.Value>(left)
+                let actual = try std.json.decode<std.json.Value>(right)
+                if expect is .Ok(x) && actual is .Ok(y) {
+                    let diff = difference(x, y, "body")
+                    if !diff.is_empty() { differences.push(diff) }
+                } else {
+                    differences.push("invalid JSON")
+                }
+            }
+            .Exact => if left != right { differences.push("body") }
+            .Transport => ()
+            .Document => {
+                if title(left).is_empty() || title(left) != title(right) { differences.push("title") }
+                if !c.contains.is_empty() && (!left.contains(c.contains) || !right.contains(c.contains)) { differences.push("content marker") }
+            }
+        }
+    }
+    std.text.join(differences, ", ")
+}
+
+priv fn label(c: Case) -> str {
+    if c.method is .Head { return "HEAD" }
+    if c.method is .Options { return "OPTIONS" }
+    if c.method is .Post { return "POST" }
+    if c.method is .Put { return "PUT" }
+    if c.method is .Patch { return "PATCH" }
+    if c.method is .Delete { return "DELETE" }
+    "GET"
+}
+
+priv fn check_name(c: Case) -> str {
+    match c.check {
+        .Json => if c.method is .Head { "REST headers" } else { "REST JSON" }
+        .Document => if c.contains.is_empty() { "title" } else { "title + marker" }
+        .Transport => "transport"
+        .Exact => "exact"
+    }
+}
+
+priv fn row(mut results: Results, c: Case, diff: str) {
+    let status = if diff.is_empty() { "pass" } else { "FAIL" }
+    if diff.is_empty() { results.passed += 1 } else { results.failed += 1 }
+    let path = c.path.replace("|", "%7C").replace("${backtick()}", "%60")
+    let note = if !c.origin.is_empty() { " (with Origin)" } else if c.body == "{" { " (malformed JSON)" } else { "" }
+    let request = "${label(c)} $path$note"
+    results.rows.push("| $status | ${backtick()}$request${backtick()} | ${check_name(c)} | ${diff.replace("|", "\\|")} |\n")
+}
+
+priv fn backtick() -> str { "\u{60}" }
+
+priv fn report(r: Results) -> str {
+    let out = "# Bloodpress parity\n\n"
+    out.push("**${r.passed} passed, ${r.failed} failed** across ${r.passed + r.failed} paired requests.\n\n")
+    out.push("Both servers receive the same method, path, query, supplied headers and body. Redirects stay visible. Each row compares status, Content-Type and Location. Transport ends there. Title compares the HTML title, with a content marker when indicated. Exact compares the UTF-8 body. REST checks Allow, pagination, robots, nosniff, Link, Vary and CORS headers. JSON compares the entire decoded body, including error messages, ignoring object order. HEAD checks for empty bodies. Differences show reference first and the first divergent JSON path where applicable.\n\n")
+    out.push("## Coverage limits\n\n")
+    out.push("These rows are a sample. They do not certify complete route or schema coverage, authenticated writes, persistence, editor interactions, plugin behavior, scheduling, multisite or performance. HTML styling and chrome intentionally differ. No response is replayed by the product.\n\n")
+    out.push("| Result | Request | Scope | Differences |\n|---|---|---|---|\n")
+    out.push(r.rows)
+    out
+}
+
+priv fn run() -> u8 needs { http.Client, std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    let base = no_slash(env("BP_REFERENCE", "http://127.0.0.1:8081"))
+    let candidate = no_slash(env("BP_CANDIDATE", "http://127.0.0.1:8080"))
+    if base == candidate {
+        std.sys.Stdio.eprintln("Reference and candidate must differ")
+        return 2
+    }
+    let results = Results {}
+    let cases = cases_for(base)
+    for c in cases {
+        let a = try request_case(base, c)
+        let b = try request_case(candidate, c)
+        if a is .Ok(x) && b is .Ok(y) {
+            row(mut results, c, compare(x, y, c))
+        } else {
+            row(mut results, c, if a.is_err() { "reference request failed" } else { "candidate request failed" })
+        }
+    }
+    std.sys.write_text(env("BP_REPORT", "parity/PARITY.md"), report(results)) ?? return 2
+    std.sys.Stdio.eprintln("${results.passed} passed, ${results.failed} failed")
+    if results.failed == 0 && results.passed > 0 { 0 } else { 1 }
+}
+
+pub fn main() -> u8 {
+    let config = http.ClientFetchConfig { allow_http: true, allow_private_ips: true }
+    provide { std.sys.Host, http.DnsLookup, http.ClientFetch(config) } { run() }
+}
+
+test "compare JSON by shape without normalizing away actual differences" {
+    let a = std.json.decode<std.json.Value>(r#"{"id":1,"items":[null,"z"]}"#)?
+    let b = std.json.decode<std.json.Value>(r#"{"items":[null,"z"],"id":1}"#)?
+    let wrong = std.json.decode<std.json.Value>(r#"{"items":[false,"z"],"id":1}"#)?
+    assert difference(a, b, "body") == ""
+    assert difference(a, wrong, "body") == "body.items[0] value"
+    assert !difference(a, .Null, "body").is_empty()
+}
+
+priv fn env(key: str, fallback: str) -> str needs { std.sys.Env } { std.sys.Env.var(key) ?? fallback.clone() }
+priv fn no_slash(s: str) -> str { std.text.strip_suffix(s, "/") ?? s.clone() }

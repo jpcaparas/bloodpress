@@ -1,0 +1,53 @@
+namespace parity
+
+priv fn public_cases(mut cases: Vec<Case>, base: str, kind: str) needs { http.Client } {
+    let res = http.Client.execute(http.ClientRequest.get("$base/wp-json/wp/v2/$kind?per_page=1")) ?? return
+    let first = std.json.Cursor.new(res.bytes()).index(0) ?? return
+    let link = first.str_or("link", "") ?? return
+    let url = std.url.parse(link) ?? return
+    let heading = first.field("title") ?? return
+    let marker = heading.str_or("rendered", "") ?? return
+    cases.push(Case { path: url.path.clone(), check: .Document, contains: marker })
+}
+
+pub fn cases_for(base: str) -> Vec<Case> needs { http.Client } {
+    let cases: Vec<Case> = [Case { path: "/", check: .Document }]
+    public_cases(mut cases, base, "posts")
+    public_cases(mut cases, base, "pages")
+    for path in ["/?p=1", "/?page_id=2", "/?page_id=3", "/?p=99999999", "/?s=hello", "/?s=%27%25%5F", "/?s=%F0%9F%8C%BF", "/?s=%3Cscript%3E", "/wrong/hello-world/", "/missing-92768/", "/category/uncategorized/", "/author/admin/", "/page/999/", "/wp-admin/", "/wp-login.php", "/xmlrpc.php"] {
+        cases.push(Case { path: path.clone(), check: .Transport })
+    }
+    for path in ["/robots.txt", "/feed/", "/comments/feed/", "/wp-sitemap.xml", "/wp-sitemap-posts-post-1.xml"] {
+        cases.push(Case { path: path.clone(), check: .Exact })
+    }
+    for path in ["/wp-json/", "/?rest_route=/wp/v2/posts", "/wp-json/wp/v2", "/wp-json/missing/v1/route", "/wp-json/oembed/1.0/embed", "/wp-json/wp-abilities/v1", "/wp-json/wp-site-health/v1", "/wp-json/wp-block-editor/v1"] {
+        cases.push(Case { path: path.clone() })
+    }
+    for route in [
+        "posts", "posts/1", "posts/0", "posts/2", "posts/-1", "posts/99999999",
+        "posts?search=Hello", "posts?search=%25%5F%27", "posts?search=%C3%A9", "posts?slug=hello-world",
+        "posts?context=embed", "posts?context=edit", "posts?status=draft", "posts?status=any",
+        "posts?offset=80", "posts?include=1,2", "posts?exclude=1", "posts?categories=1", "posts?tags=1",
+        "posts?per_page=1&page=2", "posts?per_page=0", "posts?per_page=101", "posts?page=0",
+        "posts?order=sideways", "posts?orderby=bogus", "posts?before=nope", "posts?per_page=1&per_page=2",
+        "posts?_fields=id,title.rendered,content", "posts?_fields=id,link,slug", "posts?_embed=author", "posts/1?_embed",
+        "posts/1/revisions", "posts/1/autosaves", "pages", "pages/2", "pages/3", "pages?parent=0",
+        "media", "media/1", "categories", "categories/1", "tags", "tags/1", "comments", "comments/1",
+        "comments?post=1", "comments?status=hold", "search", "search?search=hello", "search?type=term",
+        "users", "users/1", "users/me", "users/1/application-passwords", "types", "types/post", "types/page",
+        "statuses", "statuses/publish", "taxonomies", "taxonomies/category", "settings", "plugins", "themes",
+        "widgets", "sidebars", "menus", "menu-items", "menu-locations", "navigation", "templates", "template-parts",
+        "blocks", "block-types", "block-renderer/core/archives", "block-patterns/patterns", "font-families",
+        "icons", "icon-collections", "view-config", "entity-actions", "entity-fields"
+    ] {
+        cases.push(Case { path: "/wp-json/wp/v2/$route" })
+    }
+    for route in ["posts", "posts/1", "pages", "comments", "users", "settings"] {
+        cases.push(Case { path: "/wp-json/wp/v2/$route", method: .Options })
+    }
+    cases.push(Case { path: "/wp-json/wp/v2/posts", method: .Head })
+    cases.push(Case { path: "/wp-json/wp/v2/posts", origin: "https://reader.example" })
+    cases.push(Case { path: "/wp-json/wp/v2/posts", method: .Post, body: "{}" })
+    cases.push(Case { path: "/wp-json/wp/v2/posts", method: .Post, body: "{" })
+    cases
+}
