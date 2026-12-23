@@ -127,6 +127,7 @@ pub fn Machine.cms_api(mut vm: Machine, name: str, args: Val) -> Val needs { Php
             vm.add_hook("${event}_$file",b,10,1)
             null()
         }
+        "wp_get_active_and_valid_plugins" | "wp_get_mu_plugins" | "get_dropins" |
         "get_plugin_updates" | "get_plugins" | "get_mu_plugins" | "get_plugin_data" => vm.plugin_catalog(name,args)?
         "is_plugin_active" => boolean(vm.site.active_plugins().contains(key))
         "trailingslashit" => text("${no_slash(key)}/")

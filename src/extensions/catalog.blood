@@ -73,6 +73,15 @@ pub fn Site.active_plugins(site: Site) -> Vec<str> {
     list
 }
 
+pub fn Site.active_plugin_files(site: Site, content: str) -> Vec<str> needs { std.sys.Fs } {
+    let files: Vec<str> = []
+    for file in site.active_plugins() {
+        let path = "$content/plugins/$file"
+        if std.sys.Fs.exists(path) ?? false { files.push(path) }
+    }
+    files
+}
+
 pub fn php_files(dir: str, nested: bool) -> Vec<str> needs { std.sys.Fs } {
     let files: Vec<str> = []
     let entries = std.sys.Fs.list(dir) ?? return files
@@ -139,6 +148,25 @@ priv fn Extension.php_headers(plugin: Extension) -> Val {
 pub fn Machine.plugin_catalog(mut vm: Machine, name: str, args: Val) -> Val needs { PhpHost } fails { PhpError } {
     let input=args.at(0).php_string()
     let out=array()
+    if name=="wp_get_active_and_valid_plugins" {
+        return strings(vm.site.active_plugin_files(vm.content))
+    }
+    if name=="wp_get_mu_plugins" {
+        let paths: Vec<str> = []
+        let dir="${vm.content}/mu-plugins"
+        for file in php_files(dir,false) { paths.push("$dir/$file") }
+        return strings(paths)
+    }
+    if name=="get_dropins" {
+        for file in ["advanced-cache.php","db.php","db-error.php","install.php","maintenance.php",
+                     "object-cache.php","php-error.php","fatal-error-handler.php","sunrise.php",
+                     "blog-deleted.php","blog-inactive.php","blog-suspended.php"] {
+            let code=read_php("${vm.content}/$file") ?? continue
+            let item=extension_info(code,file,false,true) ?? Extension {key:file.clone(),name:file.clone()}
+            out.put(file,item.php_headers())
+        }
+        return out
+    }
     if name=="get_mu_plugins" {
         let dir="${vm.content}/mu-plugins"
         for file in php_files(dir,false) {

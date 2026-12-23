@@ -19,6 +19,7 @@ pub fn native_class(name: str) -> bool {
 /// Keep in sync with the native PHP and site dispatchers.
 pub fn intrinsic(name: str) -> bool {
     match name {
+        "wp_get_active_and_valid_plugins" | "wp_get_mu_plugins" | "get_dropins" => true
         "wp_get_theme" | "wp_get_themes" | "wp_parse_auth_cookie" | "wp_get_session_token" => true
         "is_main_site" | "is_main_network" | "get_main_site_id" | "get_main_network_id" => true
         "ms_is_switched" => true

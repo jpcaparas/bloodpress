@@ -141,11 +141,8 @@ pub fn Machine.load_extensions(mut vm: Machine) needs { PhpHost } fails { PhpErr
         let _ = vm.apply("mu_plugin_loaded",arr([text("$dir/$mu")]),false)?
     }
     vm.action("muplugins_loaded")?
-    let plugins = vm.site.active_plugins()
-    for file in plugins {
+    for path in vm.site.active_plugin_files(vm.content) {
         if vm.skip_plugins { break }
-        let path = "${vm.content}/plugins/$file"
-        if !(std.sys.Fs.exists(path) ?? false) { continue }
         let _ = vm.run_file(path,true)?
         let _ = vm.apply("plugin_loaded",arr([text(path)]),false)?
     }
