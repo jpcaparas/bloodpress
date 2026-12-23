@@ -1,0 +1,58 @@
+namespace bloodpress
+
+/// Local delivery for development. Keep the outbox outside the document root.
+/// Messages become visible only when the complete private file is in place.
+pub struct Mail {
+    recipient: str
+    subject: str
+    body: str
+}
+
+priv fn prepare_outbox(dir: str) -> bool needs { std.sys.Fs } {
+    if dir.is_empty() { return false }
+    if !(std.sys.Fs.exists(dir) ?? return false) {
+        std.sys.Fs.create_dir_mode(dir,448u32) ?? return false
+    }
+    let st = std.sys.Fs.stat(dir) ?? return false
+    st.kind is .Dir && (st.mode & 63u16) == 0
+}
+
+pub fn Mail.deliver(mail: Mail, site: Site, now: i64) -> bool needs { std.sys.Fs, std.sys.Random } fails { DbError } {
+    if !clean_email(mail.recipient) || !prepare_outbox(site.mail_dir) { return false }
+    if mail.subject.is_empty() || mail.subject.len() > 512 || mail.body.len() > 2000000 { return false }
+    for c in mail.subject.chars() { if c < 32 || c == 127 { return false } }
+    let subject = if mail.subject.is_ascii() { mail.subject.clone() }
+        else { "=?UTF-8?B?${std.enc.base64_str(mail.subject,.Standard)}?=" }
+    let id = random_alnum(24)?
+    let date = date_text(sql_date(now),"r",0)
+    let out = "From: Bloodpress <site@localhost>\r\nTo: ${mail.recipient}\r\nDate: $date\r\n"
+    out.push("Message-ID: <$id@localhost>\r\nSubject: $subject\r\nMIME-Version: 1.0\r\n")
+    out.push("Content-Type: text/plain; charset=UTF-8\r\nContent-Transfer-Encoding: 8bit\r\n\r\n")
+    out.push(mail.body.replace("\r\n","\n").replace("\r","\n").replace("\n","\r\n"))
+    out.push("\r\n")
+    let path = std.path.join(site.mail_dir,"$now-$id.eml")
+    let file = std.sys.AtomicFile.create(path,384u32) ?? return false
+    file.write_all(out) ?? { std.sys.AtomicFile.abort(move file); return false }
+    std.sys.AtomicFile.commit(move file) ?? return false
+    true
+}
+
+test "local mail is private, rejects extra headers and does not send without an outbox" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("bp-mail")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let site = Site {}
+        let mail = Mail {recipient:"person@example.test",subject:"New account",body:"First\nSecond"}
+        let now = std.sys.Clock.wall().ns
+        assert !mail.deliver(site,now)?
+        site.mail_dir = std.path.join(tmp.path(),"outbox")
+        assert mail.deliver(site,now)?
+        mail.subject = "Notice\r\nCc: someone@example.test"
+        assert !mail.deliver(site,now)?
+        let list = std.sys.Fs.list(site.mail_dir)?
+        assert list.len() == 1
+        let file = std.path.join(site.mail_dir,list[0].name)
+        assert (std.sys.Fs.stat(file)?.mode & 63u16) == 0
+        assert std.sys.Fs.read_text(file)?.ends_with("\r\n\r\nFirst\r\nSecond\r\n")
+    }
+}
