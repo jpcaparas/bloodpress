@@ -127,6 +127,7 @@ pub fn Machine.cms_api(mut vm: Machine, name: str, args: Val) -> Val needs { Db,
             if vm.presentation_api(name,args)? is .Some(value) { return value }
             if vm.user_api(name,args)? is .Some(value) { return value }
             if vm.term_api(name,args)? is .Some(value) { return value }
+            if vm.comments_api(name,args)? is .Some(value) { return value }
             fail vm.error("Unknown PHP function $name")
         }
     }

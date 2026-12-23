@@ -1,0 +1,136 @@
+namespace bloodpress
+
+pub fn php_params(value: Val) -> Val {
+    if value.kind is .Array | .Object { return value.php_array() }
+    let result = array()
+    for (key,v) in http.Form.parse(value.data) { result.put(key,text(v)) }
+    result
+}
+
+pub fn Comment.php_fields(c: Comment) -> Val {
+    obj([("comment_ID",text("${c.id}")),("comment_post_ID",text("${c.post.id}")),
+        ("comment_author",text(c.name)),("comment_author_url",text(c.url)),
+        ("comment_author_email",text(c.email)),("comment_date",text(c.date)),("comment_date_gmt",text(c.gmt)),
+        ("comment_content",text(c.content)),("comment_type",text(c.kind)),
+        ("comment_approved",text(if c.status=="approved" { "1" } else { c.status.clone() })),
+        ("comment_parent",text("${c.parent}")),("user_id",text("${c.author}"))])
+}
+
+priv fn Machine.read_comments(mut vm: Machine, id: u64, args: Val) -> Val needs { Db } fails { PhpError } {
+    let limit = number(args.str_at("number"))
+    if limit == 0 || limit > 10000 { limit = 10000 }
+    let comments = post_comments(id,limit,std.text.lower(args.str_at("order")) == "desc") ?? fail vm.error("Could not load comments")
+    let result = array()
+    for c in comments {
+        if args.has("type") && !args.str_at("type").is_empty() && args.str_at("type") != c.kind { continue }
+        result.push(vm.instance("WP_Comment",c.php_fields()))
+    }
+    if args.get("count").truth() { uint(result.items.len()) } else { result }
+}
+
+priv fn Machine.comments_template(mut vm: Machine, template: str) -> Val needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+    if !vm.archive.single || !vm.post.password.is_empty() || vm.post.id == 0 { return null() }
+    let comments = vm.read_comments(vm.post.id,array())?
+    let prepared = vm.apply("comments_array",arr([comments,uint(vm.post.id)]),true)?
+    vm.store_global("comments",prepared.clone())
+    let slot = vm.slot(0,"wp_query")
+    let q = vm.cells[slot].clone()
+    if q.kind is .Handle {
+        vm.cells[number(q.data)].put("comments",prepared.clone())
+        vm.cells[number(q.data)].put("comment_count",uint(prepared.items.len()))
+    }
+    let name = if template.is_empty() { "comments.php" } else { std.text.strip_prefix(template,"/") ?? template.clone() }
+    let file = vm.locate([name])
+    if file.is_empty() {
+        let out = discussion(vm.site,vm.req,vm.post) ?? fail vm.error("Could not render comments")
+        return vm.echo_text(out)?
+    }
+    vm.load_template(file,false,array())?
+}
+
+priv fn Machine.list_comments(mut vm: Machine, options: Val, supplied: Val) -> Val needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+    let slot = vm.slot(0,"comments")
+    let list = if supplied.kind is .Array { supplied.clone() } else { vm.cells[slot].clone() }
+    let mode = options.str_at("type")
+    let cb = options.get("callback")
+    let markup = ""
+    for handle in list.items {
+        let c = vm.deref(handle)
+        let kind = c.str_at("comment_type")
+        if mode == "comment" && kind != "comment" || mode == "pings" && kind == "comment" { continue }
+        vm.store_global("comment",handle.clone())
+        if cb.truth() {
+            let old = vm.drain()
+            let _ = vm.invoke(cb,arr([handle.clone(),options.clone(),uint(1)]))?
+            markup.push(vm.drain())
+            vm.output = old
+        } else {
+            markup.push(comment_html(c.str_at("comment_ID"),c.str_at("comment_author"),c.str_at("comment_author_url"),
+                c.str_at("comment_date"),c.str_at("comment_content")))
+        }
+    }
+    if options.has("echo") && !options.get("echo").truth() { text(markup) } else { vm.echo_text(markup)? }
+}
+
+pub fn Machine.comments_api(mut vm: Machine, name: str, args: Val) -> Option<Val> needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+    let a = args.at(0)
+    let b = args.at(1)
+    let result = match name {
+        "comments_template" => vm.comments_template(a.data)?
+        "get_comments_link" | "comments_link" => {
+            let p = vm.post_arg(a)?
+            let target = if p.comment_count == 0 { "respond" } else { "comments" }
+            let url = "${p.link(vm.site)}#$target"
+            if name == "comments_link" { vm.echo_text(esc(url))? } else { text(url) }
+        }
+        "have_comments" | "get_comment_pages_count" => {
+            let slot = vm.slot(0,"comments")
+            let count = vm.cells[slot].items.len()
+            if name == "have_comments" { boolean(count > number(vm.data.str_at("comment_cursor"))) }
+            else { uint(if count > 0 { 1 } else { 0 }) }
+        }
+        "get_comments" => {
+            let options = php_params(a)
+            vm.read_comments(number(options.str_at("post_id")),options)?
+        }
+        "get_comments_number" | "comments_number" | "get_comments_number_text" => {
+            let p = if name=="get_comments_number" { vm.post_arg(a)? } else { vm.post.clone() }
+            let count = vm.apply("get_comments_number",arr([text("${p.comment_count}"),uint(p.id)]),true)?
+            if name=="get_comments_number" { return .Some(count) }
+            let n = number(count.data)
+            let label = if n == 0 && a.truth() { a.data.clone() }
+                else if n == 1 { if b.truth() { b.data.clone() } else { "1 Comment" } }
+                else if args.at(2).truth() { args.at(2).data.replace("%","$n") }
+                else { "$n Comments" }
+            if name == "comments_number" { vm.echo_text(label)? } else { text(label) }
+        }
+        "separate_comments" => {
+            let by_type = array()
+            for t in ["comment","pingback","trackback","pings"] { by_type.put(t,array()) }
+            for item in a.items {
+                let kind = vm.deref(item).str_at("comment_type")
+                if kind.is_empty() { kind = "comment" }
+                let items = by_type.get(kind).php_array()
+                items.push(item.clone())
+                by_type.put(kind,items)
+                if kind=="pingback" || kind=="trackback" {
+                    let pings = by_type.get("pings")
+                    pings.push(item.clone())
+                    by_type.put("pings",pings)
+                }
+            }
+            by_type
+        }
+        "wp_list_comments" => vm.list_comments(php_params(a),b)?
+        "comment_form" => {
+            if vm.post.comments != "open" { vm.action("comment_form_comments_closed")?; return .Some(null()) }
+            vm.action("comment_form_before")?
+            let out = comment_form(vm.site,vm.req,vm.post)
+            vm.write(out)?
+            vm.action("comment_form_after")?
+            null()
+        }
+        _ => return .None
+    }
+    .Some(result)
+}

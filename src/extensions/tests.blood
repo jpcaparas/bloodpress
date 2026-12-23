@@ -1,0 +1,54 @@
+namespace bloodpress
+
+test "a plugin activation and a theme selection survive new requests" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("bp-site")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let cfg = Config {sqlite:"${tmp.path()}/site.sqlite",writable:true,demo_password:"example for tests",
+            url:"http://journal.test",content:"${tmp.path()}/content"}
+        prepare_demo(cfg)?
+        let theme = "${cfg.content}/themes/harbour"
+        std.sys.Fs.make_dir_all(theme)?
+        std.sys.Fs.make_dir_all("${cfg.content}/plugins")?
+        std.sys.write_text("${cfg.content}/plugins/marker.php",r#"<?php
+        // Plugin Name: Marker
+        register_activation_hook(__FILE__, function () {
+            update_option('markers', ['title' => 'Note']);
+        });
+        add_filter('the_title', function ($label, $id) {
+            return get_option('markers')['title'] . " $id " . $label;
+        }, 10, 2);
+        "#)?
+        std.sys.write_text("$theme/style.css","/* Theme Name: Harbour */")?
+        std.sys.write_text("$theme/index.php",r#"<?php
+        get_header();
+        while (have_posts()) { the_post(); get_template_part("item"); }
+        "#)?
+        std.sys.write_text("$theme/header.php","<header><?php bloginfo('name'); ?></header>")?
+        std.sys.write_text("$theme/item.php","<h2><?php the_title(); ?></h2>")?
+        provide { SQLite(cfg) } {
+            let site = Site.load(cfg)?
+            let vm = Machine.for_site(site,Request {},cfg)
+            let installed = plugins(site,cfg.content)
+            assert installed.len() == 1
+            vm.plugin_status(installed[0].key,true)?
+            let choices = themes(site,cfg.content)
+            assert choices.len() == 2
+            vm.switch_theme(choices[1])?
+        }
+        provide { SQLite(cfg) } {
+            let site = Site.load(cfg)?
+            assert site.option("stylesheet") == "harbour"
+            assert site.active_plugins() == ["marker.php"]
+            let vm = web_machine(site,Request {},cfg)?
+            vm.archive = Archive {posts:Selection {where_sql:"p.post_status='publish' AND p.post_type='post'"}.posts()?}
+            vm.prepare_loop()?
+            assert vm.render_theme()?
+            assert vm.output.starts_with("<header>Estuary</header><h2>Note 1 The hour before the ferry</h2>")
+            assert vm.output.contains("<h2>Note 3 Borrowed light</h2>")
+            assert !vm.output.contains("rainy Thursday")
+            vm.plugin_status("marker.php",false)?
+            assert Site.load(cfg)?.active_plugins().is_empty()
+        }
+    }
+}

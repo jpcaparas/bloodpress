@@ -1,0 +1,54 @@
+namespace bloodpress
+
+pub fn post_comments(id: u64, limit: u64, newest: bool) -> Vec<Comment> needs { Db } fails { DbError } {
+    let comments: Vec<Comment> = []
+    let order = if newest { "DESC" } else { "ASC" }
+    let sel = Selection { limit, order:"c.comment_date_gmt $order,c.comment_ID $order" }
+    sel.add("c.comment_approved='1' AND p.post_status='publish' AND p.post_password=''")
+    if id > 0 { sel.add("c.comment_post_ID=$id") }
+    for row in comment_rows(sel)?.rows { comments.push(Comment.from_row(row)?) }
+    comments
+}
+
+pub fn comment_form(site: Site, req: Request, p: Post) -> str needs { Db } {
+    if !Db.writable() || p.comments != "open" || !p.password.is_empty() { return "" }
+    if req.user_id == 0 && site.option("comment_registration") == "1" {
+        return "<a href=\"${esc(site.base)}/wp-login.php?redirect_to=${encode(p.link(site))}\">Sign in to join the discussion</a>"
+    }
+    let out = "<section id=\"respond\" class=\"comment-respond\"><h3>Join the discussion</h3>"
+    out.push("<form class=\"comment-form\" action=\"${esc(site.base)}/wp-comments-post.php\" method=\"post\">")
+    out.push("<label>Comment<textarea name=\"comment\" required rows=\"5\" maxlength=\"65525\"></textarea></label>")
+    if req.user_id == 0 {
+        let required = if site.option("require_name_email") == "1" { " required" } else { "" }
+        out.push("<label>Name<input name=\"author\" autocomplete=\"name\" maxlength=\"245\"$required></label>")
+        out.push("<label>Email<input type=\"email\" name=\"email\" autocomplete=\"email\" maxlength=\"100\"$required></label>")
+        out.push("<label>Website<input type=\"url\" name=\"url\" autocomplete=\"url\" maxlength=\"200\"></label>")
+    } else { out.push("<input type=\"hidden\" name=\"_wpnonce\" value=\"${esc(req.rest_nonce)}\">") }
+    out.push("<input type=\"hidden\" name=\"comment_post_ID\" value=\"${p.id}\"><input type=\"hidden\" name=\"comment_parent\" value=\"0\"><button type=\"submit\">Send comment</button></form></section>")
+    out
+}
+
+pub fn comment_html(id: str, author: str, url: str, date: str, content: str) -> str {
+    let name = if author.is_empty() { "Anonymous" } else { esc(author) }
+    let link = clean_link(url)
+    if !link.is_empty() { name = "<a href=\"${esc(link)}\" rel=\"ugc nofollow external\">$name</a>" }
+    let stamp = esc(date.replace(" ","T"))
+    "<li id=\"comment-${esc(id)}\" class=\"comment\"><article><header><strong>$name</strong> <time datetime=\"$stamp\">${esc(date)}</time></header>${render_content(content)}</article></li>"
+}
+
+pub fn discussion(site: Site, req: Request, post: Post) -> str needs { Db } fails { DbError } {
+    if !post.password.is_empty() { return "" }
+    let out = ""
+    if post.comment_count > 0 {
+        let comments = post_comments(post.id,500,false)?
+        if !comments.is_empty() {
+            out.push("<section class=\"discussion\" id=\"comments\"><h2>Discussion</h2><ol>")
+            for c in comments {
+                out.push(comment_html("${c.id}",c.name,c.url,c.date,c.content))
+            }
+            out.push("</ol></section>")
+        }
+    }
+    out.push(comment_form(site,req,post))
+    out
+}
