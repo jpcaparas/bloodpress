@@ -1,0 +1,77 @@
+namespace bloodpress
+
+priv fn Machine.avatar_options(mut vm: Machine, input: Val, options: Val) -> Val needs { PhpHost } fails { PhpError } {
+    let defaults=obj([("size",uint(96)),("default",text(vm.site.option("avatar_default"))),
+        ("rating",text(vm.site.option("avatar_rating"))),("force_default",boolean(false)),("scheme",null()),
+        ("processed_args",null()),("extra_attr",text(""))])
+    let data=parse_args(options,defaults)
+    let size=std.num.clamp(number(data.str_at("size")),1,4096)
+    data.put("size",uint(size))
+    for dimension in ["width","height"] {
+        if !data.get(dimension).truth() { data.put(dimension,uint(size)) }
+    }
+    let rating=std.text.lower(data.str_at("rating"))
+    let style=data.str_at("default")
+    if rating.is_empty() { rating="g" }
+    if style.is_empty() || style=="mystery" || style=="mysteryman" { style="mm" }
+    data.put("rating",text(rating))
+    data.put("default",text(style))
+    data.put("found_avatar",boolean(false))
+    data=vm.apply("pre_get_avatar_data",arr([data,input.clone()]),true)?
+    if !data.has("url") {
+        let person=vm.deref(input)
+        let email=if person.kind is .Text { person.data.clone() } else { person.str_at("user_email") }
+        if person.has("comment_author_email") { email=person.str_at("comment_author_email") }
+        let id=if person.has("post_author") { number(person.str_at("post_author")) }
+            else if person.has("user_id") { number(person.str_at("user_id")) } else { number(person.data) }
+        if id>0 {
+            let author=get_user(id) ?? fail vm.error("Could not read avatar details")
+            if author is .Some(user) { email=user.email.clone() } else { email="" }
+        }
+        let key=""
+        if email.contains("@") { key=std.enc.hex_32(std.crypto.sha256(std.text.lower(email.trim()))) }
+        if (email.len()==32 || email.len()==64) && (try std.enc.hex_decode_vec(email)) is .Ok(_) { key=std.text.lower(email) }
+        let force=if data.get("force_default").truth() { "&f=y" } else { "" }
+        let url="https://secure.gravatar.com/avatar/$key?s=$size&d=${encode(style)}$force&r=${encode(rating)}"
+        data.put("found_avatar",boolean(!key.is_empty()))
+        data.put("url",text(url))
+    }
+    vm.apply("get_avatar_data",arr([data,input.clone()]),true)?
+}
+
+pub fn Machine.avatar_api(mut vm: Machine, name: str, args: Val) -> Val needs { PhpHost } fails { PhpError } {
+    let input=args.at(0)
+    if name!="get_avatar" {
+        let data=vm.avatar_options(input,args.at(1))?
+        if name=="get_avatar_data" { return data }
+        return vm.apply("get_avatar_url",arr([data.get("url"),input,data]),true)?
+    }
+    let options=args.at(4).php_array()
+    if vm.site.option("show_avatars")=="0" && !options.get("force_display").truth() { return boolean(false) }
+    if args.at(1).truth() { options.put("size",args.at(1)) }
+    if args.at(2).truth() { options.put("default",args.at(2)) }
+    let data=vm.avatar_options(input,options)?
+    let src=esc(clean_link(data.str_at("url")))
+    let size=data.str_at("size")
+    let extra=std.text.join(data.string_list("class")," ")
+    let alt=args.at(3).php_string()
+    let html="<img class=\"avatar avatar-$size ${esc(extra)}\" alt=\"${esc(alt)}\" src=\"$src\" width=\"${number(data.str_at("width"))}\" height=\"${number(data.str_at("height"))}\" decoding=\"async\">"
+    vm.apply("get_avatar",arr([text(html),input,uint(number(size)),data.get("default"),text(alt),data]),true)?
+}
+
+test "avatar, status and taxonomy helpers respect object arguments and public visibility" {
+    provide { std.sys.Host, NoSite } {
+        let vm=Machine.new()
+        let values=vm.run_source(r#"<?php
+            $opt=get_avatar_data('reader@example.test',['size'=>48,'force_default'=>true]);
+            $draft=get_post_status_object('draft');
+            register_post_type('story',['public'=>true,'has_archive'=>true]);
+            return [$opt['found_avatar'],$opt['width'],substr($opt['url'],-17),
+                is_post_status_viewable($draft),is_post_status_viewable('publish'),
+                is_taxonomy_viewable('category'),is_taxonomy_viewable('missing'),
+                is_post_publicly_viewable((object)['post_type'=>'story','post_status'=>'publish']),
+                remove_accents('École & Øresund','da_DK')];
+        "#,"view.php")?
+        assert values.json()==r#"[true,48,"s=48&d=mm&f=y&r=g",false,true,true,false,true,"Ecole & Oeresund"]"#
+    }
+}

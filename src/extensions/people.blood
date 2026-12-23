@@ -26,6 +26,11 @@ pub fn Machine.user_api(mut vm: Machine, name: str, args: Val) -> Option<Val> ne
             }
             if name.starts_with("the_") { vm.echo_text(label)? } else { text(label) }
         }
+        "get_avatar_url" | "get_avatar_data" | "get_avatar" => vm.avatar_api(name,args)?
+        "is_super_admin" => {
+            let id=if a.kind is .Null | .Bool { uint(vm.req.user_id) } else { a.clone() }
+            vm.role_api("user_can",arr([id,text("delete_users")]))? ?? boolean(false)
+        }
         "wp_get_session_token" => text(vm.req.token)
         "wp_parse_auth_cookie" => {
             // Parsing a value never establishes a user. Authentication and

@@ -133,6 +133,7 @@ pub fn intrinsic(name: str) -> bool {
         "header" | "header_remove" | "headers_sent" | "headers_list" => true
         "http_response_code" | "setcookie" | "setrawcookie" => true
         "term_description" | "tag_description" | "category_description" => true
+        "get_avatar_url" | "get_avatar_data" | "get_avatar" | "is_super_admin" | "remove_accents" => true
         "get_term" | "get_term_by" | "term_exists" | "get_term_link" | "get_term_field" => true
         "get_category" | "get_category_link" | "get_category_by_slug" | "get_cat_id" | "get_tag" | "get_tag_link" => true
         "get_ancestors" | "get_post_ancestors" => true
@@ -181,6 +182,7 @@ pub fn intrinsic(name: str) -> bool {
         "unregister_post_type" | "register_post_status" | "get_post_stati" | "get_post_status_object" => true
         "get_post_types" | "get_post_type_object" | "post_type_exists" | "post_type_supports" => true
         "add_post_type_support" | "remove_post_type_support" | "get_all_post_type_supports" | "get_post_types_by_support" => true
+        "is_post_status_viewable" | "is_taxonomy_viewable" | "is_post_publicly_viewable" | "get_post_type_archive_link" => true
         "is_post_type_viewable" | "is_post_type_hierarchical" | "register_taxonomy" | "unregister_taxonomy" => true
         "taxonomy_exists" | "get_taxonomy" | "get_taxonomies" | "is_taxonomy_hierarchical" => true
         "get_object_taxonomies" | "register_taxonomy_for_object_type" | "unregister_taxonomy_for_object_type" | "is_object_in_taxonomy" => true

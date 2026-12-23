@@ -1,0 +1,68 @@
+namespace bloodpress
+
+/// Approximate Latin spelling with basic letters, retaining the original
+/// case, punctuation and other scripts. Slug escaping is a separate step.
+pub fn without_accents(input: str, locale: str) -> str {
+    if input.is_ascii() { return input.clone() }
+    let language=std.text.lower(locale.replace("-","_").split("_")[0])
+    let out=""
+    let latin=false
+    for c in input.chars() {
+        if c>=768 && c<=879 && latin { continue }
+        let raw=std.text.from_scalar(c)
+        if c<128 {
+            latin=c>='a' && c<='z' || c>='A' && c<='Z'
+            out.push(raw)
+            continue
+        }
+        let lower=std.text.lower(raw)
+        let piece=match lower {
+            "à" | "á" | "â" | "ã" | "ä" | "å" | "ā" | "ă" | "ą" | "ǎ" | "ạ" | "ả" | "ấ" | "ầ" | "ẩ" | "ẫ" | "ậ" | "ắ" | "ằ" | "ẳ" | "ẵ" | "ặ" => "a"
+            "æ" => "ae"
+            "ç" | "ć" | "č" | "ĉ" | "ċ" => "c"
+            "ð" | "ď" | "đ" => "d"
+            "è" | "é" | "ê" | "ë" | "ē" | "ĕ" | "ė" | "ę" | "ě" | "ẹ" | "ẻ" | "ẽ" | "ế" | "ề" | "ể" | "ễ" | "ệ" => "e"
+            "ĝ" | "ğ" | "ġ" | "ģ" => "g"
+            "ĥ" | "ħ" => "h"
+            "ì" | "í" | "î" | "ï" | "ĩ" | "ī" | "ĭ" | "į" | "ı" | "ǐ" | "ỉ" | "ị" => "i"
+            "ĳ" => "ij"
+            "ĵ" => "j"
+            "ķ" | "ĸ" => "k"
+            "ł" | "ľ" | "ĺ" | "ļ" | "ŀ" => "l"
+            "ñ" | "ń" | "ņ" | "ň" | "ŋ" => "n"
+            "ò" | "ó" | "ô" | "õ" | "ö" | "ø" | "ō" | "ŏ" | "ő" | "ơ" | "ǒ" | "ọ" | "ỏ" | "ố" | "ồ" | "ổ" | "ỗ" | "ộ" | "ớ" | "ờ" | "ở" | "ỡ" | "ợ" => "o"
+            "œ" => "oe"
+            "ř" | "ŕ" | "ŗ" => "r"
+            "ś" | "š" | "ş" | "ß" | "ŝ" | "ſ" | "ș" => "s"
+            "ť" | "ţ" | "ŧ" | "ț" => "t"
+            "þ" => "th"
+            "ù" | "ú" | "û" | "ü" | "ũ" | "ū" | "ŭ" | "ů" | "ű" | "ų" | "ư" | "ǔ" | "ǖ" | "ǘ" | "ǚ" | "ǜ" | "ụ" | "ủ" | "ứ" | "ừ" | "ử" | "ữ" | "ự" => "u"
+            "ŵ" => "w"
+            "ý" | "ÿ" | "ŷ" | "ỳ" | "ỵ" | "ỷ" | "ỹ" => "y"
+            "ž" | "ź" | "ż" => "z"
+            "€" => "E"
+            "£" => ""
+            _ => { if raw=="İ" { "I" } else { raw.clone() } }
+        }
+        if language=="de" {
+            piece=match raw {
+                "ä" => "ae", "Ä" => "Ae", "ö" => "oe", "Ö" => "Oe", "ü" => "ue", "Ü" => "Ue", "ß" => "ss", _ => piece.clone()
+            }
+        } else if language=="da" {
+            piece=match raw {
+                "å" => "aa", "Å" => "Aa", "æ" => "ae", "Æ" => "Ae", "ø" => "oe", "Ø" => "Oe", _ => piece.clone()
+            }
+        }
+        latin=piece.is_ascii() && !piece.is_empty()
+        if latin && lower!=raw && (piece.len()==1 || language!="da" && language!="de") { piece=std.text.upper(piece) }
+        out.push(piece)
+    }
+    if language=="ca" { out.replace("l·l","ll").replace("L·L","LL") } else { out }
+}
+
+test "Latin accent handling preserves case and other scripts" {
+    assert without_accents("Crème brûlée · café · mañana · 東京","en_US")=="Creme brulee · cafe · manana · 東京"
+    assert without_accents("Äpfel und Grüße","de_DE")=="Aepfel und Gruesse"
+    assert without_accents("Århus Ø","da_DK")=="Aarhus Oe"
+    assert without_accents("Việt Nam cafe\u{301}","vi")=="Viet Nam cafe"
+}

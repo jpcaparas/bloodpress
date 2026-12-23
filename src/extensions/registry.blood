@@ -156,6 +156,7 @@ pub fn Machine.catalog_api(mut vm: Machine, name: str, args: Val) -> Option<Val>
         "register_post_type" | "unregister_post_type" | "register_post_status" | "get_post_stati" | "get_post_status_object" |
         "get_post_types" | "get_post_type_object" | "post_type_exists" | "post_type_supports" | "add_post_type_support" |
         "remove_post_type_support" | "get_all_post_type_supports" | "get_post_types_by_support" | "is_post_type_viewable" |
+        "is_post_status_viewable" | "is_taxonomy_viewable" | "is_post_publicly_viewable" | "get_post_type_archive_link" |
         "is_post_type_hierarchical" | "register_taxonomy" | "unregister_taxonomy" | "taxonomy_exists" | "get_taxonomy" |
         "get_taxonomies" | "is_taxonomy_hierarchical" | "get_object_taxonomies" | "register_taxonomy_for_object_type" |
         "unregister_taxonomy_for_object_type" | "is_object_in_taxonomy" => ()
@@ -211,10 +212,38 @@ pub fn Machine.catalog_api(mut vm: Machine, name: str, args: Val) -> Option<Val>
         "get_taxonomy" => if list.has(key) { list.get(key) } else { boolean(false) }
         "taxonomy_exists" | "post_type_exists" => boolean(list.has(key))
         "is_taxonomy_hierarchical" | "is_post_type_hierarchical" => boolean(vm.deref(list.get(key)).get("hierarchical").truth())
-        "is_post_type_viewable" => {
-            let item=vm.deref(list.get(key))
+        "is_post_type_viewable" | "is_post_status_viewable" | "is_taxonomy_viewable" => {
+            let record=if a.kind is .Handle | .Object { a.clone() } else { list.get(key) }
+            if !record.truth() { return .Some(boolean(false)) }
+            let item=vm.deref(record)
             let visible=item.get("publicly_queryable").truth() || item.get("_builtin").truth() && item.get("public").truth()
-            vm.apply("is_post_type_viewable",arr([boolean(visible),list.get(key)]),true)?
+            vm.apply(name,arr([boolean(visible),record]),true)?
+        }
+        "is_post_publicly_viewable" => {
+            let post=if a.kind is .Handle | .Object { vm.deref(a) } else { vm.post_arg(a)?.php_fields() }
+            let kind=vm.catalog_api("is_post_type_viewable",arr([post.get("post_type")]))? ?? boolean(false)
+            let status=vm.catalog_api("is_post_status_viewable",arr([post.get("post_status")]))? ?? boolean(false)
+            boolean(kind.truth() && status.truth())
+        }
+        "get_post_type_archive_link" => {
+            let def=vm.deref(list.get(key))
+            let archive=def.get("has_archive")
+            let rewrite=def.get("rewrite")
+            let url=""
+            if key=="post" {
+                let front=number(vm.site.option("page_for_posts"))
+                let page=get_post(front) ?? fail vm.error("Could not load the posts page")
+                url=if vm.site.option("show_on_front")=="page" && page is .Some(p) { p.link(vm.site) } else { "${vm.site.home}/" }
+            } else if !archive.truth() { return .Some(boolean(false)) }
+            else if vm.site.pattern.is_empty() || rewrite.kind is .Bool && !rewrite.truth() {
+                url="${vm.site.home}/?post_type=${encode(key)}"
+            } else {
+                let slug=if archive.kind is .Text { archive.data.clone() }
+                    else if rewrite.get("slug").truth() { rewrite.str_at("slug") } else { key.clone() }
+                url="${vm.site.home}/${std.text.trim_matches(slug,"/")}"
+                if vm.site.pattern.ends_with("/") { url.push("/") }
+            }
+            vm.apply("post_type_archive_link",arr([text(url),text(key)]),true)?
         }
         "get_object_taxonomies" => {
             let types=if a.kind is .Handle | .Object { arr([vm.deref(a).get("post_type")]) } else { a.php_array() }

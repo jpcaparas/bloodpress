@@ -4,30 +4,13 @@ namespace bloodpress
 /// their lower-case percent-encoded UTF-8 bytes in post_name.
 priv fn fold_slug(c: u32) -> str {
     match std.text.from_scalar(c) {
-        "à" | "á" | "â" | "ã" | "ä" | "å" | "ā" | "ă" | "ą" => "a"
-        "æ" => "ae"
-        "ç" | "ć" | "č" | "ĉ" | "ċ" => "c"
-        "ð" | "ď" | "đ" => "d"
-        "è" | "é" | "ê" | "ë" | "ē" | "ĕ" | "ė" | "ę" | "ě" => "e"
-        "ì" | "í" | "î" | "ï" | "ī" | "į" | "ı" => "i"
-        "ł" | "ľ" | "ĺ" => "l"
-        "ñ" | "ń" | "ň" => "n"
-        "ò" | "ó" | "ô" | "õ" | "ö" | "ø" | "ō" | "ő" => "o"
-        "œ" => "oe"
-        "ř" | "ŕ" => "r"
-        "ś" | "š" | "ş" | "ß" => "s"
-        "ť" | "ţ" => "t"
-        "þ" => "th"
-        "ù" | "ú" | "û" | "ü" | "ũ" | "ū" | "ů" | "ű" | "ų" => "u"
-        "ý" | "ÿ" => "y"
-        "ž" | "ź" | "ż" => "z"
         "‘" | "’" | "“" | "”" | "«" | "»" | "\u{200b}" | "\u{feff}" => ""
         _ => std.text.lower(encode(std.text.from_scalar(c)))
     }
 }
 
 pub fn slugify(title: str) -> str {
-    let source = std.text.lower(strip_tags(title))
+    let source = without_accents(std.text.lower(strip_tags(title)),"")
     let out = ""
     let space = false
     for c in source.chars() {
