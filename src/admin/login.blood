@@ -44,6 +44,7 @@ priv fn login_form(req: Request, site: Site, message: str, logging_out: bool) ->
     } else if !Db.writable() {
         out.push("<p>This site is open for reading only. Sign-in needs a writable copy to save your session.</p>")
     } else {
+        if req.get("installed") == "1" { out.push("<p class=\"notice\" role=\"status\">Your site is ready. Use the administrator account you just created.</p>") }
         if req.has("loggedout") { out.push("<p class=\"notice\" role=\"status\">You’re signed out.</p>") }
         out.push("<form method=\"post\" action=\"$base/wp-login.php\"><input type=\"hidden\" name=\"redirect_to\" value=\"$next\">")
         out.push("<label for=\"user_login\">Email or username</label><input name=\"log\" id=\"user_login\" autocomplete=\"username\" required value=\"${esc(req.get("log"))}\">")

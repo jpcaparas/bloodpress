@@ -9,6 +9,7 @@ pub struct Config {
     prefix: str = "wp_"
     sqlite: str = ""
     writable: bool = false
+    setup: bool = false
     url: str = ""
     content: str = "wp-content"
     demo_password: str = ""

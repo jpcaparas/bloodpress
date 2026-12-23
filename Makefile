@@ -24,6 +24,11 @@ runner: | bin
 parity: runner
 	bin/parity
 
+.PHONY: site
+site: deps
+	$(MAKE) dev
+	BP_WRITE=1 BP_SQLITE="$${BP_SQLITE:-data/site.sqlite}" bin/bloodpress install
+
 .PHONY: demo
 demo: deps
 	$(MAKE) dev

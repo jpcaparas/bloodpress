@@ -1,11 +1,15 @@
 namespace bloodpress
 
 priv fn dispatch(raw: http.Request, cfg: Config, reg: Registry, keys: SigningKeys) -> http.Response needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { DbError, PhpError } {
+    if cfg.setup {
+        if setup_request(raw,cfg,keys)? is .Some(screen) { return private_page(screen) }
+    }
     let site = Site.load(cfg)?
     let req = request(raw, site) ?? return http.Response.status(400)
     if req.path.starts_with("/wp-content/") { return content_asset(req.path,cfg.content) }
     req.now = std.sys.Clock.wall().ns
     let now = (req.now / 1000000000).to_u64()
+    if req.path == "/wp-admin/install.php" { return private_page(installed_screen(site)) }
     if req.path == "/xmlrpc.php" { return xml_rpc(raw,site,req)? }
     let cookies = raw.header("Cookie") ?? ""
     if req.route() is .Some(route) {
@@ -73,9 +77,19 @@ pub fn main() -> u8 {
             let cfg = config()?
             if command == "demo-password" {
                 reset_demo_password(demo_config(8080))?
-            } else if command == "serve" || command == "demo" {
+            } else if command == "serve" || command == "demo" || command == "install" {
                 let port = number(args.get_cloned(1) ?? env("BP_PORT", "8080"))
                 if port == 0 || port > 65535 { fail DbError.Configuration }
+                if command == "install" {
+                    if !cfg.writable {
+                        std.sys.Stdio.eprintln("Select a new site database and set BP_WRITE=1 for installation.")
+                        return 1
+                    }
+                    cfg.setup = true
+                    if cfg.url.is_empty() { cfg.url = "http://127.0.0.1:$port" }
+                    cfg.url = no_slash(cfg.url)
+                    std.sys.Stdio.eprintln("Site setup at ${cfg.url}/wp-admin/install.php")
+                }
                 if command == "demo" {
                     cfg = demo_config(port)
                     prepare_demo(cfg)?

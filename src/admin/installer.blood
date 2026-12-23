@@ -1,0 +1,65 @@
+namespace bloodpress
+
+priv fn setup_screen(site: Site, form: SiteSetup, token: str, problem: str, status: u16) -> http.Response {
+    let out = desk_head(site,"Create a site","")
+    out.push("<body class=\"sign-in setup\"><main class=\"access\"><div class=\"brand\"><img src=\"/bp-assets/brand/bloodpress-logo-light.svg\" alt=\"Bloodpress\"></div>")
+    out.push("<section class=\"access-form\"><p class=\"kicker\">First edition</p><h1>Create a site</h1>")
+    if !problem.is_empty() { out.push("<p role=\"alert\" class=\"alert\">${esc(problem)}</p>") }
+    if !token.is_empty() {
+        out.push("<form method=\"post\" action=\"${esc(site.base)}/wp-admin/install.php\"><input name=\"setup_token\" type=\"hidden\" value=\"$token\">")
+        out.push("<label for=\"title\">Site title</label><input name=\"weblog_title\" id=\"title\" maxlength=\"255\" required value=\"${esc(form.title)}\">")
+        out.push("<label for=\"login\">Administrator username</label><input name=\"user_name\" id=\"login\" autocomplete=\"username\" maxlength=\"60\" required value=\"${esc(form.login)}\">")
+        out.push("<label for=\"email\">Email address</label><input name=\"admin_email\" id=\"email\" type=\"email\" autocomplete=\"email\" maxlength=\"100\" required value=\"${esc(form.email)}\">")
+        out.push("<label for=\"user_pass\">Password</label><div class=\"password-field\"><input name=\"admin_password\" type=\"password\" id=\"user_pass\" autocomplete=\"new-password\" maxlength=\"4096\" required><button type=\"button\" data-reveal hidden>Show</button></div>")
+        let checked = if form.public_site { " checked" } else { "" }
+        out.push("<label class=\"check\"><input type=\"checkbox\" name=\"blog_public\" value=\"1\"$checked> Allow search engines to index this site</label>")
+        out.push("<button type=\"submit\" class=\"button primary\">Create site ${icon("right")}</button></form>")
+    }
+    out.push("</section><p class=\"site-address\">${esc(site.base)}/</p></main>")
+    out.push("<aside class=\"print\" aria-hidden=\"true\"><div class=\"impression\"><img src=\"/bp-assets/brand/bloodpress-mark-dark.svg\" alt=\"\"></div></aside></body></html>")
+    html(status,out)
+}
+
+pub fn setup_request(raw: http.Request, cfg: Config, keys: SigningKeys) -> Option<http.Response> needs { Db, std.sys.Clock, std.sys.Random } fails { DbError } {
+    let state = install_state()?
+    if state is .Existing { return .None }
+    let site = Site {base:cfg.url.clone(),home:cfg.url.clone(),name:"Setup"}
+    let form = SiteSetup {public_site:false}
+    if state is .Incomplete {
+        return .Some(setup_screen(site,form,"","Some site tables already exist. Check the database and table prefix before continuing.",409))
+    }
+    let req = request(raw,site) ?? return .Some(http.Response.status(400))
+    let target = "${site.base}/wp-admin/install.php"
+    let path = std.text.from_utf8_slice(raw.path()) ?? return .Some(http.Response.status(400))
+    let url = std.url.parse(target) ?? fail DbError.Configuration
+    if path != url.path { return .Some(redirect(302,target)) }
+    if !(req.method is .Get | .Head | .Post) { return .Some(http.Response.status(405).with_header("Allow","GET, HEAD, POST")) }
+    let token = std.enc.hex_str(std.crypto.hmac_sha256(keys.nonce,"install|${cfg.prefix}|$target"))
+    if !(req.method is .Post) { return .Some(setup_screen(site,form,token,"",200)) }
+    let fields = Request { params:http.Form.parse(std.text.from_utf8_slice(raw.body_bytes()) ?? "") }
+    if (!req.origin.is_empty() && req.origin != site.origin()) || !std.crypto.ct_eq(fields.get("setup_token"),token) {
+        return .Some(setup_screen(site,form,"","Open the setup page again to start a new installation.",403))
+    }
+    form.title = strip_tags(fields.get("weblog_title")).trim()
+    form.login = fields.get("user_name").trim()
+    form.email = fields.get("admin_email").trim()
+    form.name = form.login.clone()
+    form.public_site = fields.get("blog_public") == "1"
+    let password = fields.get("admin_password")
+    let problem = form.problem(password)
+    if !problem.is_empty() { return .Some(setup_screen(site,form,token,problem,400)) }
+    let encoded = hash_password(password)?
+    begin_site(site.base,form,encoded,now_sql())?
+    let _ = Db.query("COMMIT",[])?
+    .Some(redirect(303,"${site.base}/wp-login.php?installed=1"))
+}
+
+pub fn installed_screen(site: Site) -> http.Response {
+    let out = desk_head(site,"Site setup","")
+    out.push("<body class=\"sign-in\"><main class=\"access\"><div class=\"brand\"><img src=\"/bp-assets/brand/bloodpress-logo-light.svg\" alt=\"Bloodpress\"></div>")
+    out.push("<section class=\"access-form\"><p class=\"kicker\">Site setup</p><h1>${esc(site.name)} is ready</h1>")
+    out.push("<a class=\"button primary\" href=\"${esc(site.base)}/wp-admin/\">Open the desk ${icon("right")}</a></section>")
+    out.push("<a class=\"back\" href=\"${esc(site.home)}/\">${icon("left")} Visit the site</a></main>")
+    out.push("<aside class=\"print\" aria-hidden=\"true\"><div class=\"impression\"><img src=\"/bp-assets/brand/bloodpress-mark-dark.svg\" alt=\"\"></div></aside></body></html>")
+    http.Response.text(200,out).with_content_type("text/html; charset=utf-8")
+}
