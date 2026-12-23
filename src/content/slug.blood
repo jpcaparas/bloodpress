@@ -48,7 +48,12 @@ pub fn slugify(title: str) -> str {
 }
 
 pub fn slug_with_suffix(slug: str, suffix: str) -> str {
-    let limit = 200 - suffix.len()
+    bounded_slug(slug,suffix,200)
+}
+
+pub fn bounded_slug(slug: str, suffix: str, width: u64) -> str {
+    if width < suffix.len() { return "" }
+    let limit = width - suffix.len()
     if slug.len() <= limit { return "$slug$suffix" }
     let out = ""
     for c in slug.chars() {

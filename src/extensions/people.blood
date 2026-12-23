@@ -65,7 +65,7 @@ pub fn Machine.term_api(mut vm: Machine, name: str, args: Val) -> Option<Val> ne
             for row in page.rows {
                 let term = Term.from_row(row) ?? fail vm.error("Malformed term")
                 if objects { list.push(vm.instance("WP_Term",term.php_fields())) }
-                else { links.push("<a href=\"${esc(term.link(vm.site))}\" rel=\"tag\">${esc(term.name)}</a>") }
+                else { links.push("<a href=\"${esc(term.link(vm.site) ?? fail vm.error("Term link failed"))}\" rel=\"tag\">${esc(term.name)}</a>") }
             }
             if objects {
                 if list.items.is_empty() && name != "get_the_category" { return .Some(boolean(false)) }

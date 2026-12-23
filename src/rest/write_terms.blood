@@ -1,0 +1,97 @@
+namespace bloodpress
+
+pub fn Request.can_terms(req: Request, tax: str) -> bool {
+    if tax == "wp_pattern_category" { return req.can("edit_posts") }
+    req.can("manage_categories")
+}
+
+pub fn Request.term_allow(req: Request, tax: str, item: bool) -> str {
+    if !req.can_terms(tax) { return "GET" }
+    if item { "GET, POST, PUT, PATCH, DELETE" } else { "GET, POST" }
+}
+
+priv fn term_changes(req: Request, site: Site, move term: Term, args: Val) -> Rest needs { Db } fails { DbError } {
+    let tax = term.taxonomy
+    let creating = term.id == 0
+    if req.method is .Delete {
+        if !args.flag("force") { return rest_error(501,"rest_trash_not_supported","Terms do not support trashing. Set 'force=true' to delete.") }
+        let fallback = number(site.option("default_category"))
+        if tax == "category" && term.id == fallback {
+            return rest_error(500,"rest_cannot_delete","The term cannot be deleted.")
+        }
+        let before = term.document(site,req.as_editor())?
+        remove_term(term,fallback)?
+        return rest_ok(obj([("deleted",boolean(true)),("previous",before)])).allowed("")
+    }
+    if args.has("name") { term.name = strip_tags(args.str_at("name")).trim() }
+    if term.name.is_empty() { return rest_error(400,"empty_term_name","A name is required for this term.") }
+    if term.name.len() > 191 { return rest_error(400,"term_name_too_long","This term name is too long.") }
+    if args.has("description") { term.description = limited_html(args.str_at("description")).trim() }
+    if tax == "category" && args.has("parent") {
+        term.parent = number(args.str_at("parent"))
+        if !term_parent_ok(tax,term.id,term.parent)? {
+            return rest_error(400,"rest_term_invalid","Parent term does not exist.")
+        }
+    }
+    if args.has("slug") { term.slug = slugify(args.str_at("slug")) }
+    if term.slug.is_empty() { term.slug = slugify(term.name) }
+    if term.slug.is_empty() { return rest_error(400,"invalid_term_slug","The term needs a usable slug.") }
+    let duplicate = term_duplicate(term)?
+    if duplicate != 0 {
+        let error = rest_error(400,"term_exists","A term with the name provided already exists with this parent.")
+        let data = error.data.get("data")
+        data.put("term_id",uint(duplicate))
+        error.data.put("data",data)
+        return error
+    }
+    let id = store_term(term)?
+    let saved = lookup_term(tax,id,"")? ?? fail DbError.Missing
+    let result = rest_ok(saved.document(site,req.as_editor())?)
+    if creating {
+        result.status = 201
+        result.headers.push(("Location","${site.api()}/wp/v2/${tax_route(tax)}/$id"))
+    }
+    result
+}
+
+pub fn mutate_term(req: Request, site: Site, tax: str, id: Option<u64>) -> Rest needs { Db } fails { DbError } {
+    let key = id ?? 0
+    let allow = req.term_allow(tax,id.is_some())
+    let args = req.payload()
+    if id.is_none() && !args.has("name") { return missing_args(["name"]).allowed(allow) }
+    let issues = Issues {}
+    if req.method is .Delete { issues.bool_input(args,"force") }
+    else {
+        for field in ["description","name","slug"] { issues.str_input(args,field) }
+        if tax == "category" { issues.int_input(args,"parent") }
+    }
+    if issues.any() { return issues.response().allowed(allow) }
+    let term = Term {id:0,taxonomy:tax.clone(),slug:"",name:"",description:"",count:0,parent:0}
+    if id.is_some() {
+        let missing = rest_error(404,"rest_term_invalid","Term does not exist.")
+        if key == 0 { return missing }
+        term = lookup_term(tax,key,"")? ?? return missing
+    }
+    if !req.can_terms(tax) {
+        let (code,operation) = if id.is_none() { ("create","create terms in this taxonomy") }
+            else if req.method is .Delete { ("delete","delete this term") } else { ("update","edit this term") }
+        return rest_error(req.auth_status(),"rest_cannot_$code","Sorry, you are not allowed to $operation.").allowed(allow)
+    }
+    if !Db.writable() { return rest_error(403,"rest_forbidden","This site is open for reading only.") }
+    begin_write()?
+    errdefer rollback_write()
+    if !Db.sqlite() {
+        let _ = query("SELECT option_id FROM ${Db.prefix()}options WHERE option_name='default_category' FOR UPDATE",[])?
+    }
+    if id.is_some() {
+        term = lookup_term(tax,key,"")? ?? {
+            rollback_write()
+            return rest_error(404,"rest_term_invalid","Term does not exist.")
+        }
+    }
+    let result = term_changes(req,site,term,args)?
+    if result.status >= 400 { rollback_write(); return result.allowed(allow) }
+    commit_write()?
+    if req.method is .Delete { return result }
+    result.allowed(allow)
+}

@@ -1,0 +1,92 @@
+namespace bloodpress
+
+pub fn term_parent_ok(tax: str, id: u64, parent: u64) -> bool needs { Db } fails { DbError } {
+    let next = parent
+    for _ in 0..64 {
+        if next == 0 { return true }
+        if next == id { return false }
+        let p = lookup_term(tax,next,"")? ?? return false
+        next = p.parent
+    }
+    false
+}
+
+pub fn term_taxonomy_id(tax: str, id: u64) -> u64 needs { Db } fails { DbError } {
+    number(scalar("SELECT term_taxonomy_id FROM ${Db.prefix()}term_taxonomy WHERE term_id=$id AND taxonomy=?",[tax.clone()])?)
+}
+
+pub fn term_duplicate(term: Term) -> u64 needs { Db } fails { DbError } {
+    let t = Db.prefix()
+    let sql = "SELECT a.term_id FROM ${t}terms a JOIN ${t}term_taxonomy b ON b.term_id=a.term_id WHERE b.taxonomy=? AND b.parent=${term.parent} AND a.term_id!=${term.id} AND LOWER(a.name)=LOWER(?) LIMIT 1"
+    number(scalar(sql,[term.taxonomy.clone(),term.name.clone()])?)
+}
+
+pub fn available_term_slug(term: Term) -> str needs { Db } fails { DbError } {
+    let base = bounded_slug(term.slug,"",191)
+    let candidate = base.clone()
+    let counter:u64 = 2
+    loop {
+        let other = lookup_term(term.taxonomy,0,candidate)? ?? return candidate
+        if other.id == term.id { return candidate }
+        let suffix = "-$counter"
+        if counter == 2 && term.parent > 0 {
+            if lookup_term(term.taxonomy,term.parent,"")? is .Some(p) { suffix = "-${p.slug}" }
+        }
+        if suffix.len() > 190 { suffix = "-$counter" }
+        candidate = bounded_slug(base,suffix,191)
+        counter += 1
+        if counter > 100000 { fail .TooLarge }
+    }
+}
+
+priv fn invalidate_tree(tax: str) needs { Db } fails { DbError } {
+    let _ = Db.query("DELETE FROM ${Db.prefix()}options WHERE option_name=?",["${tax}_children"])?
+}
+
+/// Used in a write transaction. A slug belongs to a taxonomy. Relationship
+/// rows reference the taxonomy row identifier, which can differ from term_id.
+pub fn store_term(term: Term) -> u64 needs { Db } fails { DbError } {
+    let t = Db.prefix()
+    let id = term.id
+    let slug = available_term_slug(term)?
+    if id == 0 {
+        let new = Db.query("INSERT INTO ${t}terms (name,slug,term_group) VALUES (?,?,0)",[term.name.clone(),slug])?
+        id = new.inserted
+        let _ = Db.query("INSERT INTO ${t}term_taxonomy (term_id,taxonomy,description,parent,count) VALUES ($id,?,?,${term.parent},0)",[term.taxonomy.clone(),term.description.clone()])?
+    } else {
+        let _ = Db.query("UPDATE ${t}terms SET name=?,slug=? WHERE term_id=$id",[term.name.clone(),slug])?
+        let _ = Db.query("UPDATE ${t}term_taxonomy SET description=?,parent=${term.parent} WHERE term_id=$id AND taxonomy=?",[term.description.clone(),term.taxonomy.clone()])?
+    }
+    invalidate_tree(term.taxonomy)?
+    id
+}
+
+pub fn remove_term(term: Term, fallback: u64) needs { Db } fails { DbError } {
+    let t = Db.prefix()
+    let tax = term.taxonomy
+    let id = term.id
+    let tt = term_taxonomy_id(tax,id)?
+    if tt == 0 { fail .Missing }
+    let rows = query("SELECT object_id FROM ${t}term_relationships WHERE term_taxonomy_id=$tt",[])?
+    let _ = Db.query("DELETE FROM ${t}term_relationships WHERE term_taxonomy_id=$tt",[])?
+    let _ = Db.query("UPDATE ${t}term_taxonomy SET parent=${term.parent} WHERE parent=$id AND taxonomy=?",[tax.clone()])?
+    let _ = Db.query("DELETE FROM ${t}term_taxonomy WHERE term_taxonomy_id=$tt",[])?
+    if scalar("SELECT term_id FROM ${t}term_taxonomy WHERE term_id=$id LIMIT 1",[])?.is_empty() {
+        let _ = Db.query("DELETE FROM ${t}termmeta WHERE term_id=$id",[])?
+        let _ = Db.query("DELETE FROM ${t}terms WHERE term_id=$id",[])?
+    }
+    if tax == "category" && fallback != 0 && fallback != id {
+        let other = term_taxonomy_id(tax,fallback)?
+        if other > 0 {
+            for row in rows {
+                let post = number(row[0])
+                let has = scalar("SELECT r.object_id FROM ${t}term_relationships r JOIN ${t}term_taxonomy tt ON tt.term_taxonomy_id=r.term_taxonomy_id WHERE r.object_id=$post AND tt.taxonomy='category' LIMIT 1",[])?
+                if has.is_empty() {
+                    let _ = Db.query("INSERT INTO ${t}term_relationships (object_id,term_taxonomy_id,term_order) VALUES ($post,$other,0)",[])?
+                }
+            }
+            recount_term(other)?
+        }
+    }
+    invalidate_tree(tax)?
+}

@@ -24,7 +24,7 @@ pub fn tax_route(tax: str) -> str {
     }
 }
 
-pub fn Term.link(term: Term, site: Site) -> str {
+pub fn Term.link(term: Term, site: Site) -> str needs { Db } fails { DbError } {
     let category = term.taxonomy == "category"
     if site.pattern.is_empty() {
         if category { return "${site.home}/?cat=${term.id}" }
@@ -34,13 +34,25 @@ pub fn Term.link(term: Term, site: Site) -> str {
     let custom = std.text.trim_matches(site.option("${base}_base"),"/")
     let stem = if custom.is_empty() { base.clone() } else { custom }
     let tail = if site.pattern.ends_with("/") { "/" } else { "" }
-    "${site.home}/$stem/${term.slug}$tail"
+    let path = term.slug.clone()
+    if category {
+        let id = term.parent
+        let seen: Vec<u64> = [term.id]
+        while id != 0 && !seen.contains(id) && seen.len() < 64 {
+            seen.push(id)
+            let parent = lookup_term("category",id,"")? ?? break
+            path = "${parent.slug}/$path"
+            id = parent.parent
+        }
+    }
+    "${site.home}/$stem/$path$tail"
 }
 
-pub fn Term.document(term: Term, site: Site, embed: bool) -> Val {
+pub fn Term.document(term: Term, site: Site, req: Request) -> Val needs { Db } fails { DbError } {
+    let embed = req.is_embed()
     let api = "${site.api()}/wp/v2"
     let route = tax_route(term.taxonomy)
-    let data = obj([("id",uint(term.id)), ("link",text(term.link(site))), ("name",text(term.name)),
+    let data = obj([("id",uint(term.id)), ("link",text(term.link(site)?)), ("name",text(term.name)),
         ("slug",text(term.slug)), ("taxonomy",text(term.taxonomy))])
     if !embed {
         data.put("count",uint(term.count))
@@ -49,6 +61,9 @@ pub fn Term.document(term: Term, site: Site, embed: bool) -> Val {
         data.put("meta",array())
     }
     let links = resource_links("$api/$route",term.id)
+    if req.can_terms(term.taxonomy) {
+        links.put("self",self_link("$api/$route/${term.id}",["GET","POST","PUT","PATCH","DELETE"]))
+    }
     links.put("about",arr([rest_link("$api/taxonomies/${term.taxonomy}")]))
     if term.parent != 0 { links.put("up",arr([embedded_link("$api/$route/${term.parent}")])) }
     links.put("wp:post_type",arr([rest_link("$api/posts?$route=${term.id}")]))
@@ -71,7 +86,7 @@ pub fn find_terms(req: Request, tax: str, id: Option<u64>) -> Rows needs { Db } 
     if tax.is_empty() { sel.add("tt.taxonomy IN ('category','post_tag')") }
     else { sel.filter("tt.taxonomy=?", tax) }
     if id.is_none() {
-        if req.has("post") {
+        if number(req.get("post")) > 0 {
             let post = number(req.get("post"))
             sel.add("tt.term_taxonomy_id IN (SELECT term_taxonomy_id FROM ${t}term_relationships WHERE object_id=$post)")
         }
@@ -90,17 +105,47 @@ pub fn find_terms(req: Request, tax: str, id: Option<u64>) -> Rows needs { Db } 
 }
 
 pub fn rest_terms(req: Request, site: Site, tax: str, id: Option<u64>) -> Rest needs { Db } fails { DbError } {
+    if req.bad_body { return bad_json() }
+    if !req.is_read() { return mutate_term(req,site,tax,id)? }
     let issues = common_issues(req,id.is_none())
-    if issues.any() { return issues.response() }
-    if req.get("context") == "edit" { return forbidden_context(if id.is_some() { "this term" } else { "terms in this taxonomy" }) }
+    if id.is_none() {
+        let args = req.payload()
+        issues.one_of(req,"orderby",["id","include","name","slug","include_slugs","term_group","description","count"])
+        issues.bool_input(args,"hide_empty")
+        issues.int_input(args,"post")
+        if tax == "category" { issues.int_input(args,"parent") }
+    }
+    let post = req.get("post")
+    let by_post = id.is_none() && truthy(post)
+    let can_edit = req.can_terms(tax)
+    let allow = req.term_allow(tax,id.is_some())
+    if issues.any() {
+        if by_post && !is_integer(post) || req.editing() && !can_edit { return issues.response().allowed("") }
+        return issues.response().allowed(allow)
+    }
+    if id is .Some(key) {
+        let missing = rest_error(404,"rest_term_invalid","Term does not exist.")
+        if key == 0 { return missing }
+        let term = lookup_term(tax,key,"")? ?? return missing
+        if req.editing() && !can_edit {
+            return rest_error(req.auth_status(),"rest_forbidden_context","Sorry, you are not allowed to edit this term.")
+        }
+        return rest_ok(term.document(site,req)?).allowed(allow)
+    }
+    if req.editing() && !can_edit {
+        return rest_error(req.auth_status(),"rest_forbidden_context","Sorry, you are not allowed to edit terms in this taxonomy.")
+    }
+    if by_post {
+        let item = get_post(number(post))? ?? return rest_error(400,"rest_post_invalid_id","Invalid post ID.")
+        let kind = if tax == "wp_pattern_category" { "wp_block" } else { "post" }
+        if item.kind != kind || !req.can_post("read",item) || (!item.password.is_empty() && !req.can_post("edit",item)) {
+            return rest_error(req.auth_status(),"rest_forbidden_context","Sorry, you are not allowed to view terms for this post.")
+        }
+    }
     let page = find_terms(req,tax,id)?
     let data = array()
     for row in page.rows {
-        data.push(Term.from_row(row)?.document(site,req.is_embed()))
+        data.push(Term.from_row(row)?.document(site,req)?)
     }
-    if id.is_some() {
-        if data.items.is_empty() { return rest_error(404,"rest_term_invalid","Term does not exist.") }
-        return rest_ok(data.at(0))
-    }
-    collection(data,page.total,req,site,"/wp/v2/${tax_route(tax)}")
+    collection(data,page.total,req,site,"/wp/v2/${tax_route(tax)}").allowed(allow)
 }

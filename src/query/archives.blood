@@ -108,7 +108,7 @@ pub fn Archive.taxonomy(mut a: Archive, mut sel: Selection, site: Site, req: Req
     a.object_id = term.id
     a.heading = term.name.clone()
     a.description = term.description.clone()
-    a.canonical(site,req,term.link(site),path.is_empty())
+    a.canonical(site,req,term.link(site)?,path.is_empty())
     let all: Vec<str> = if cat { category_branch(term.id)? } else { [ "${term.id}" ] }
     sel.in_terms(tax,all,false)
     sel.add("p.post_type='post'")

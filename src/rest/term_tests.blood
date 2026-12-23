@@ -1,0 +1,45 @@
+namespace bloodpress
+
+test "taxonomy changes preserve hierarchy, relationships and counts when taxonomy IDs differ" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("bp-taxonomy")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let cfg = Config {sqlite:std.path.join(tmp.path(),"journal.sqlite"),prefix:"desk_",writable:true,url:"http://localhost:8125",demo_password:"test passphrase"}
+        prepare_demo(cfg)?
+        provide { SQLite(cfg) } {
+            let _ = Db.query("INSERT INTO desk_term_taxonomy (term_id,taxonomy,count) VALUES (1,'post_format',0)",[])?
+            let site = Site.load(cfg)?
+            let r = Request {method:.Post,now:std.sys.Clock.wall().ns,json:obj([("name",text("News"))])}
+            assert rest_terms(r,site,"category",.None)?.status == 401
+            r.identify(site,1)?
+            let new = rest_terms(r,site,"category",.None)?
+            assert new.status == 201
+            let id = number(new.data.str_at("id"))
+            assert id != term_taxonomy_id("category",id)?
+            assert rest_terms(r,site,"category",.None)?.data.str_at("code") == "term_exists"
+            r.json = obj([("name",text("Harbour")),("parent",uint(id))])
+            let child = rest_terms(r,site,"category",.None)?
+            assert child.data.str_at("link") == "http://localhost:8125/category/news/harbour/"
+            let sub = number(child.data.str_at("id"))
+            r.json = obj([("parent",uint(sub))])
+            assert rest_terms(r,site,"category",.Some(id))?.status == 400
+            r.json = obj([("name",text("News"))])
+            let tag = rest_terms(r,site,"post_tag",.None)?
+            assert tag.status == 201 && tag.data.str_at("slug") == "news"
+            assign_terms(1,"category",arr([uint(id)]))?
+            assign_terms(2,"category",arr([uint(id),uint(sub)]))?
+            assert (lookup_term("category",id,"")? ?? fail DbError.Missing).count == 2
+            r.method = .Delete
+            r.json = object()
+            assert rest_terms(r,site,"category",.Some(id))?.status == 501
+            r.json = obj([("force",boolean(true))])
+            assert rest_terms(r,site,"category",.Some(1))?.status >= 400
+            assert rest_terms(r,site,"category",.Some(id))?.data.flag("deleted")
+            assert lookup_term("category",id,"")?.is_none()
+            assert (lookup_term("category",sub,"")? ?? fail DbError.Missing).parent == 0
+            assert (lookup_term("category",1,"")? ?? fail DbError.Missing).count == 2
+            assert post_taxonomies(1)? == [1u64]
+            assert post_taxonomies(2)? == [term_taxonomy_id("category",sub)?]
+        }
+    }
+}

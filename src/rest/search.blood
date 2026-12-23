@@ -40,7 +40,7 @@ pub fn rest_search(req: Request, site: Site) -> Rest needs { Db } fails { DbErro
         total = page.total
         for row in page.rows {
             let term = Term.from_row(row)?
-            data.push(search_item(site,term.id,term.name,term.link(site),term.taxonomy,true))
+            data.push(search_item(site,term.id,term.name,term.link(site)?,term.taxonomy,true))
         }
     } else if kind == "post" {
         let sel = req.post_selection("",Db.prefix())
