@@ -59,6 +59,8 @@ pub fn Machine.cms_api(mut vm: Machine, name: str, args: Val) -> Val needs { Db,
         "get_bloginfo" => text(vm.bloginfo(key))
         "wp_get_wp_version" => text(vm.bloginfo("version"))
         "get_locale" | "determine_locale" => text(vm.selected_locale())
+        "get_theme_root" => vm.apply("theme_root",arr([text("${vm.content}/themes"),a]),true)?
+        "get_theme_root_uri" => vm.apply("theme_root_uri",arr([text("${vm.site.base}/wp-content/themes"),text("${vm.content}/themes"),a]),true)?
         "get_stylesheet" => text(vm.theme)
         "get_template" => text(vm.template)
         "get_stylesheet_directory" => text("${vm.content}/themes/${vm.theme}")
