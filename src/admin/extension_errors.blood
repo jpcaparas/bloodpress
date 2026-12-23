@@ -77,7 +77,7 @@ pub fn recovery_page(raw: http.Request, site: Site, req: Request, cfg: Config, k
 }
 
 test "Recovery names the plugin that owns an included file without matching a sibling prefix" {
-    let list=[Extension {key:"notes.php",name:"Journal",active:true},
+    let list: Vec<Extension>=[Extension {key:"notes.php",name:"Journal",active:true},
         Extension {key:"post/main.php",name:"Post",active:true},
         Extension {key:"posts/open.php",name:"Notebook",active:true}]
     assert plugin_owner("notes.php",list)=="Journal"
