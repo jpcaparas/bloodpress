@@ -29,6 +29,9 @@ pub fn Machine.post_transition(mut vm: Machine, post: Val, current: str, previou
 }
 
 pub fn Machine.post_saved(mut vm: Machine, p: Post, before: Post, fire_after: bool) needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+    if !vm.cache.is_empty() && !vm.data.get("wp_suspend_cache_invalidation").truth() {
+        let _=vm.cache_touch("posts")
+    }
     let update=before.id>0
     let previous=if update { vm.instance("WP_Post",before.php_fields()) } else { null() }
     let post=vm.instance("WP_Post",p.php_fields())

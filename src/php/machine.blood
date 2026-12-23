@@ -53,6 +53,7 @@ pub struct Machine {
     generators: Vec<PhpGenerator> = []
     generator_ids: Map<u64,u64> = Map.new<u64,u64>()
     cells: Vec<Val> = []
+    cache: Map<str,CacheEntry> = Map.new<str,CacheEntry>()
     streams: Vec<PhpStream> = []
     stream_size: u64 = 0
     patterns: Vec<regex.PcreMatcher> = []

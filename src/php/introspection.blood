@@ -10,6 +10,11 @@ pub fn native_class(name: str) -> bool {
 /// Keep in sync with the native PHP and site dispatchers.
 pub fn intrinsic(name: str) -> bool {
     match name {
+        "wp_cache_get" | "wp_cache_set" | "wp_cache_add" | "wp_cache_replace" => true
+        "wp_cache_delete" | "wp_cache_get_multiple" | "wp_cache_add_multiple" | "wp_cache_set_multiple" => true
+        "wp_cache_delete_multiple" | "wp_cache_incr" | "wp_cache_decr" | "wp_cache_flush" => true
+        "wp_cache_flush_runtime" | "wp_cache_flush_group" | "wp_cache_supports" | "wp_cache_get_last_changed" => true
+        "wp_cache_set_last_changed" | "wp_suspend_cache_addition" | "wp_suspend_cache_invalidation" | "wp_using_ext_object_cache" => true
         "debug_backtrace" | "error_reporting" | "error_get_last" | "error_clear_last" => true
         "trigger_error" | "user_error" | "set_error_handler" | "restore_error_handler" => true
         "error_log" => true

@@ -1,0 +1,150 @@
+namespace bloodpress
+
+/// A new cache belongs to each PHP machine. Group and key are separate
+/// namespaces even if either contains colons. Misses are independent of
+/// cached false, null and empty values.
+pub struct CacheEntry {
+    value: Val
+    expires: i64
+}
+
+priv fn cache_group(group: Val) -> str {
+    let name=if group.truth() { group.php_string() } else { "default" }
+    "${name.len()}:$name:"
+}
+
+priv fn Machine.cache_copy(mut vm: Machine, input: Val) -> Val needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+    if !(input.kind is .Handle) { return input.clone() }
+    let name=vm.class_name(input)
+    let copy=vm.instance(name,vm.deref(input))
+    if vm.functions.lookup(vm.method_name(name,"__clone")) is .Some(callback) {
+        let _=vm.call_function(callback,Arguments {},copy)?
+    }
+    copy
+}
+
+pub fn Machine.cache_touch(mut vm: Machine, group: str) -> Val needs { std.sys.Clock } {
+    let now=std.sys.Clock.wall().ns
+    let digits="${1000000000+now%1000000000}"
+    let key="${cache_group(text(group))}last_changed"
+    let token=text("0.${digits[1..9]} ${now/1000000000}")
+    vm.cache.insert(key,CacheEntry {value:token.clone(),expires:0})
+    token
+}
+
+priv fn Machine.cache_op(mut vm: Machine, action: str, id: Val, group: Val, input: Val, life: i64, mut found: bool) -> Val needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+    if !(id.kind is .Int | .Text) || id.data.trim().is_empty() { return boolean(false) }
+    let key="${cache_group(group)}${id.data}"
+    let saved=vm.cache.lookup(key)
+    if saved is .Some(entry) {
+        if entry.expires>0 && entry.expires<=std.sys.Clock.wall().ns/1000000000 {
+            let _=vm.cache.remove(key)
+        } else { found=true }
+    }
+    if action=="get" {
+        let stats=vm.get_global("wp_object_cache")
+        if stats.kind is .Handle {
+            let slot=number(stats.data)
+            let field=if found { "cache_hits" } else { "cache_misses" }
+            let count=vm.cells[slot].get(field).int()
+            vm.cells[slot].put(field,integer(count+1))
+        }
+        if !found { return boolean(false) }
+        let entry=saved ?? return boolean(false)
+        return vm.cache_copy(entry.value)?
+    }
+    if action=="delete" { let _=vm.cache.remove(key); return boolean(found) }
+    if action=="add" && (found || vm.data.get("suspend_cache").truth()) || action=="replace" && !found { return boolean(false) }
+    if action=="incr" || action=="decr" {
+        if !found { return boolean(false) }
+        let entry=saved ?? return boolean(false)
+        let amount=if input.kind is .Null { 1i64 } else { input.int() }
+        let n=if entry.value.numeric() { entry.value.int() } else { 0i64 }
+        let result=if action=="incr" { n.checked_add(amount) ?? return boolean(false) } else { n.checked_sub(amount) ?? return boolean(false) }
+        let value=integer(std.num.max(0i64,result))
+        vm.cache.insert(key,CacheEntry {value:value.clone(),expires:entry.expires})
+        return value
+    }
+    let expires=if life<=0 { 0i64 } else { (std.sys.Clock.wall().ns/1000000000).checked_add(life) ?? return boolean(false) }
+    let copy=vm.cache_copy(input)?
+    vm.cache.insert(key,CacheEntry {value:copy,expires})
+    boolean(true)
+}
+
+pub fn Machine.cache_api(mut vm: Machine, name: str, args: Arguments) -> Option<Val> needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+    if !name.starts_with("wp_cache_") && name!="wp_suspend_cache_addition" && name!="wp_using_ext_object_cache" && name!="wp_suspend_cache_invalidation" {
+        return .None
+    }
+    let a=args.items.at(0)
+    let b=args.items.at(1)
+    let c=args.items.at(2)
+    let result=match name {
+        "wp_cache_supports" => boolean(match a.data {
+            "add_multiple" | "set_multiple" | "get_multiple" | "delete_multiple" | "flush_runtime" | "flush_group" => true
+            _ => false
+        })
+        "wp_suspend_cache_addition" | "wp_using_ext_object_cache" | "wp_suspend_cache_invalidation" => {
+            let field=if name=="wp_suspend_cache_addition" { "suspend_cache" } else { name.clone() }
+            let was=vm.data.get(field).truth()
+            if !(a.kind is .Null) { vm.data.put(field,boolean(a.truth())) }
+            boolean(was)
+        }
+        "wp_cache_flush" | "wp_cache_flush_runtime" => { vm.cache=Map.new<str,CacheEntry>(); boolean(true) }
+        "wp_cache_flush_group" => {
+            let prefix=cache_group(a)
+            for key in vm.cache.keys() {
+                if key.starts_with(prefix) { let _=vm.cache.remove(key) }
+            }
+            boolean(true)
+        }
+        "wp_cache_get_last_changed" | "wp_cache_set_last_changed" => {
+            let key="${cache_group(a)}last_changed"
+            if name=="wp_cache_get_last_changed" {
+                if vm.cache.lookup(key) is .Some(entry) { return .Some(entry.value.clone()) }
+            }
+            vm.cache_touch(a.php_string())
+        }
+        "wp_cache_get_multiple" | "wp_cache_set_multiple" | "wp_cache_add_multiple" | "wp_cache_delete_multiple" => {
+            let action=name.split("_")[2].clone()
+            let many=array()
+            for i in 0..a.items.len() {
+                let id=if action=="set" || action=="add" { text(a.keys[i]) } else { a.at(i) }
+                let found=false
+                many.put(id.php_string(),vm.cache_op(action,id,b,a.items[i],c.int(),mut found)?)
+            }
+            many
+        }
+        "wp_cache_get" | "wp_cache_set" | "wp_cache_replace" | "wp_cache_add" | "wp_cache_delete" | "wp_cache_incr" | "wp_cache_decr" => {
+            let action=name[9..].clone()
+            let found=false
+            let group=if action=="get" || action=="delete" { b.clone() } else { c }
+            let value=vm.cache_op(action,a,group,b,args.items.at(3).int(),mut found)?
+            if action=="get" { vm.return_arg(args,3,boolean(found)) }
+            value
+        }
+        _ => return .None
+    }
+    .Some(result)
+}
+
+test "request cache distinguishes misses, clones objects and invalidates groups independently" {
+    provide { std.sys.Host, NoSite } {
+        let vm=Machine.new()
+        let result=vm.run_source(r#"<?php
+            wp_cache_set('paper',false,'ink');
+            $before=wp_cache_get('paper','ink',false,$found);
+            $item=(object)['name'=>'first'];
+            wp_cache_add(7,$item);
+            $item->name='changed';
+            $copy=wp_cache_get(7);
+            $copy->name='changed';
+            wp_cache_set_multiple(['red'=>2,'blue'=>3],'colors');
+            wp_cache_incr('red',3,'colors');
+            wp_cache_decr('blue',9,'colors');
+            wp_cache_flush_group('ink');
+            $gone=wp_cache_get('paper','ink',false,$present);
+            return [$before,$found,wp_cache_get(7)->name,wp_cache_get_multiple(['red','blue'],'colors'),$gone,$present];
+        "#,"cache.php")?
+        assert result.json()==r#"[false,true,"first",{"red":5,"blue":0},false,false]"#
+    }
+}
