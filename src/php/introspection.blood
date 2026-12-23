@@ -10,6 +10,11 @@ pub fn native_class(name: str) -> bool {
 /// Keep in sync with the native PHP and site dispatchers.
 pub fn intrinsic(name: str) -> bool {
     match name {
+        "is_scalar" | "is_float" | "is_double" | "is_long" => true
+        "floatval" | "doubleval" | "get_debug_type" | "gettype" => true
+        "get_object_vars" | "get_class_vars" | "get_class_methods" | "is_a" => true
+        "is_subclass_of" | "settype" | "compact" | "extract" => true
+        "func_get_arg" => true
         "max" | "min" | "bindec" | "octdec" => true
         "hexdec" | "decbin" | "decoct" | "dechex" => true
         "floor" | "ceil" | "round" | "number_format" => true

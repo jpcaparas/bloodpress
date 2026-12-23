@@ -48,7 +48,7 @@ pub fn Machine.eval_args(mut vm: Machine, kids: Vec<u64>) -> Arguments needs { D
 
 priv fn output_argument(name: str, i: u64) -> bool {
     match name {
-        "array_shift" | "array_pop" | "array_unshift" | "array_push" | "array_splice" | "array_walk" | "array_walk_recursive" |
+        "settype" | "array_shift" | "array_pop" | "array_unshift" | "array_push" | "array_splice" | "array_walk" | "array_walk_recursive" |
         "sort" | "rsort" | "asort" | "arsort" | "usort" | "uasort" | "uksort" | "ksort" | "krsort" | "shuffle" | "natsort" | "natcasesort" => i==0
         "str_replace" | "str_ireplace" => i==3
         "preg_match" | "preg_match_all" => i==2

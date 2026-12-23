@@ -141,7 +141,7 @@ pub fn Machine.builtin(mut vm: Machine, name: str, args: Arguments) -> Val needs
         "is_null" => boolean(a.kind is .Null)
         "is_numeric" => boolean(a.numeric())
         "intval" => integer(a.int())
-        "strval" => text(a.php_string())
+        "strval" => if a.kind is .Bytes { a } else { text(a.php_string()) }
         "boolval" => boolean(a.truth())
         "serialize" => text(vm.deref(a).serialized())
         "unserialize" => unserialize(a.data) ?? boolean(false)
@@ -169,6 +169,7 @@ pub fn Machine.builtin(mut vm: Machine, name: str, args: Arguments) -> Val needs
         }
         _ => {
             if vm.numeric_api(name,args.items)? is .Some(out) { return out }
+            if vm.variable_api(name,args)? is .Some(out) { return out }
             if vm.pattern_api(name,args)? is .Some(out) { return out }
             if vm.array_api(name,args)? is .Some(out) { return out }
             if vm.byte_api(name,args.items)? is .Some(out) { return out }

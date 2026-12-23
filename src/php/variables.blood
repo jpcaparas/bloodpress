@@ -1,0 +1,154 @@
+namespace bloodpress
+
+priv fn Machine.type_name(vm: Machine, v: Val, debug: bool) -> str {
+    match v.kind {
+        .Null => if debug { "null" } else { "NULL" }
+        .Bool => if debug { "bool" } else { "boolean" }
+        .Int => if debug { "int" } else { "integer" }
+        .Real => if debug { "float" } else { "double" }
+        .Array => "array"
+        .Text | .Bytes => "string"
+        .Callback => if debug { "Closure" } else { "object" }
+        .Handle | .Object => if debug { vm.class_name(v) } else { "object" }
+        _ => "unknown type"
+    }
+}
+
+priv fn valid_var(name: str) -> bool {
+    if name.is_empty() || !php_name_start(name.byte(0)) { return false }
+    for i in 1..name.len() { if !php_name_byte(name.byte(i)) { return false } }
+    true
+}
+
+priv fn Machine.extract_vars(mut vm: Machine, vars: Val, flags: i64, prefix: str) -> u64 fails { PhpError } {
+    let mode=flags&255
+    if mode>6 || flags<0 || flags>255 { fail vm.error("Unsupported extract flags") }
+    if mode>=2 && mode<=5 && !valid_var(prefix) { fail vm.error("Invalid variable prefix") }
+    let count: u64=0
+    for i in 0..vars.keys.len() {
+        let key=vars.keys[i].clone()
+        let exists=vm.frames[vm.frame()].slots.contains(key)
+        if mode==1 && exists || (mode==5 || mode==6) && !exists { continue }
+        if mode==3 || mode==5 || mode==2 && exists || mode==4 && !valid_var(key) {
+            key="${prefix}_$key"
+        }
+        if !valid_var(key) || key=="GLOBALS" || key=="this" { continue }
+        let slot=vm.local(key)
+        vm.cells[slot]=vars.at(i)
+        count+=1
+    }
+    count
+}
+
+priv fn Machine.compact_vars(vm: Machine, args: Val, mut out: Val, depth: u64) fails { PhpError } {
+    if depth>64 { fail vm.error("Nested variable list is too deep") }
+    for item in args.items {
+        if item.kind is .Array { vm.compact_vars(item,mut out,depth+1)? }
+        else if item.kind is .Text && vm.frames[vm.frame()].slots.contains(item.data) {
+            out.put(item.data,vm.get_var(item.data))
+        }
+    }
+}
+
+pub fn Machine.variable_api(mut vm: Machine, name: str, args: Arguments) -> Option<Val> needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+    let result=match name {
+        "is_scalar" => boolean(args.items.at(0).kind is .Bool | .Real | .Int | .Text | .Bytes)
+        "is_float" | "is_double" => boolean(args.items.at(0).kind is .Real)
+        "is_long" => boolean(args.items.at(0).kind is .Int)
+        "floatval" | "doubleval" => real(args.items.at(0).float())
+        "get_debug_type" | "gettype" => text(vm.type_name(args.items.at(0),name=="get_debug_type"))
+        "get_object_vars" => vm.deref(args.items.at(0)).php_array()
+        "get_class_vars" => {
+            let class=args.items.at(0).php_string()
+            let _=vm.load_class(class)?
+            let record=vm.classes.lookup(std.text.lower(class)) ?? return .Some(boolean(false))
+            record.props.php_array()
+        }
+        "get_class_methods" => {
+            let a=args.items.at(0)
+            let class=if a.kind is .Text { a.data.clone() } else { vm.class_name(a) }
+            let _=vm.load_class(class)?
+            let out=array()
+            for _ in 0..64 {
+                if class.is_empty() { break }
+                let lower=std.text.lower(class)
+                for key in vm.functions.keys() {
+                    if !key.starts_with("$lower::") { continue }
+                    let f=vm.functions.lookup(key) ?? continue
+                    let method=f.name.split("::")
+                    if method.len()==2 && !out.has(method[1]) { out.put(method[1],text(method[1])) }
+                }
+                let info=vm.classes.lookup(lower) ?? break
+                class=info.parent.clone()
+            }
+            arr(out.items)
+        }
+        "is_a" | "is_subclass_of" => {
+            let a=args.items.at(0)
+            let target=args.items.at(1).php_string()
+            let sub=name=="is_subclass_of"
+            let allow=if args.items.items.len()>2 { args.items.at(2).truth() } else { sub }
+            if a.kind is .Text && allow {
+                let class=std.text.strip_prefix(a.data,"\\") ?? a.data.clone()
+                if !vm.load_class(class)? { return .Some(boolean(false)) }
+                a=Val {kind:.Object,data:class}
+            }
+            let expected=std.text.strip_prefix(target,"\\") ?? target.clone()
+            boolean(vm.is_a(a,expected) && (!sub || !vm.class_name(a).eq_ignore_ascii_case(expected)))
+        }
+        "settype" => {
+            let a=args.items.at(0)
+            let converted=match std.text.lower(args.items.at(1).data) {
+                "bool" | "boolean" => boolean(a.truth())
+                "int" | "integer" => integer(a.int())
+                "double" | "float" => real(a.float())
+                "string" => if a.kind is .Bytes { a } else { text(a.php_string()) }
+                "array" => vm.deref(a).php_array()
+                "object" => {
+                    if a.kind is .Handle | .Object { a } else {
+                        let fields=if a.kind is .Array | .Null { a.php_array() } else { obj([("scalar",a)]) }
+                        vm.instance("stdClass",fields)
+                    }
+                }
+                "null" => null()
+                _ => return .Some(boolean(false))
+            }
+            vm.return_arg(args,0,converted)
+            boolean(true)
+        }
+        "compact" => {
+            let out=array()
+            vm.compact_vars(args.items,mut out,0)?
+            out
+        }
+        "extract" => uint(vm.extract_vars(args.items.at(0),args.items.at(1).int(),args.items.at(2).php_string())?)
+        "func_get_arg" => {
+            let index=args.items.at(0).int()
+            if index<0 { fail vm.error("Invalid argument number") }
+            vm.frames[vm.frame()].args.get_cloned(index.to_u64()) ?? fail vm.error("Argument was not passed")
+        }
+        _ => return .None
+    }
+    .Some(result)
+}
+
+test "Variable names, type inspection, scoped extraction and parent checks" {
+    provide { std.sys.Host, NoSite } {
+        let vm=Machine.new()
+        let output=vm.run_source(r#"<?php
+            class Box { public $cover = "ocean"; }
+            class Paper extends Box {}
+            function readOne($p) {
+             $cover = 'note';
+             $n = extract(get_object_vars($p),EXTR_PREFIX_SAME,'book');
+             $v = compact(['cover','book_cover']);
+             $r = ['value'=>'5.2'];
+             settype($r['value'],'float');
+             return [$n,$v,is_scalar(false),is_float($r['value']),gettype($r['value']),get_debug_type($p),
+              is_a('Paper','Box'),is_a('Paper','Box',true),is_subclass_of('Paper','Box'),is_subclass_of($p,'Paper'),func_get_arg(0)===$p];
+            }
+            return [readOne(new Paper)];
+        "#,"variables.php")?
+        assert output.json()==r#"[[1,{"cover":"note","book_cover":"ocean"},true,true,"double","Paper",false,true,true,false,true]]"#
+    }
+}
