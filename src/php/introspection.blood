@@ -9,7 +9,7 @@ pub fn intrinsic_interface(name: str) -> bool {
 
 pub fn native_class(name: str) -> bool {
     match std.text.lower(name) {
-        "wp" | "wp_rewrite" | "wp_theme" => true
+        "wp" | "wp_rewrite" | "wp_theme" | "wp_scripts" | "wp_styles" | "_wp_dependency" => true
         "datetime" | "datetimeimmutable" | "datetimezone" => true
         "arrayiterator" | "arrayobject" | "wpdb" | "closure" | "generator" | "stdclass" | "exception" | "runtimeexception" | "wp_error" | "wp_role" | "wp_roles" | "wp_post_type" | "wp_taxonomy" | "wp_screen" | "wp_block_type" | "wp_filesystem_base" | "wp_filesystem_direct" | "wp_query" | "wp_user" | "wp_post" | "wp_term" | "wp_comment" | "wp_image_editor" | "wp_rest_controller" | "wp_rest_response" | "wp_rest_server" | "wp_rest_request" | "wp_admin_bar" | "wp_widget" | "wp_widget_factory" | "wp_http" | "wp_http_response" => true
         _ => intrinsic_interface(name) || !exception_parent(name).is_empty()
@@ -351,6 +351,7 @@ pub fn intrinsic(name: str) -> bool {
         "wp_enqueue_script" | "wp_enqueue_style" | "wp_footer" | "wp_get_current_user" => true
         "wp_head" | "wp_is_serving_rest_request" | "wp_json_encode" | "wp_kses_post" => true
         "wp_link_pages" | "wp_list_comments" | "wp_nav_menu" | "wp_register_script" => true
+        "wp_scripts" | "wp_styles" | "wp_script_add_data" | "wp_style_add_data" => true
         "wp_register_style" | "wp_script_is" | "wp_strip_all_tags" | "wp_style_is" => true
         _ => false
     }

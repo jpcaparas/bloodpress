@@ -1,0 +1,114 @@
+namespace bloodpress
+
+/// Build the PHP registry lazily. Most requests use the queue without
+/// reading its objects. Keep the same object alive across registrations.
+priv fn Machine.dependency(mut vm: Machine, group: str, name: str, item: Val) -> Val {
+    let extra=vm.data.get("data_$group").get(name).php_array()
+    let args=if group=="styles" { if item.at(3).truth() { item.at(3) } else { text("all") } } else { null() }
+    if group=="scripts" {
+        let opts=item.at(3)
+        let footer=if opts.kind is .Array { opts.get("in_footer").truth() } else { opts.truth() }
+        if footer { extra.put("group",uint(1)) }
+        if opts.has("strategy") { extra.put("strategy",opts.get("strategy")) }
+    }
+    let ver=if item.items.len()>2 { item.at(2) } else { boolean(false) }
+    vm.instance("_WP_Dependency",obj([("handle",text(name)),("src",item.at(0)),("deps",item.at(1).php_array()),
+        ("ver",ver),("args",args),("extra",extra),("textdomain",null()),("translations_path",null())]))
+}
+
+pub fn Machine.asset_registry(mut vm: Machine, group: str) -> Val {
+    let class=if group=="scripts" { "WP_Scripts" } else { "WP_Styles" }
+    let current=vm.get_global("wp_$group")
+    if vm.is_a(current,class) { return current }
+    let registered=array()
+    let values=vm.data.get(group)
+    for i in 0..values.keys.len() {
+        let key=values.keys[i]
+        registered.put(key,vm.dependency(group,key,values.items[i]))
+    }
+    let registry=vm.instance(class,obj([("registered",registered),("base_url",text(vm.site.base)),
+        ("content_url",text("${vm.site.base}/wp-content")),("default_version",text(vm.bloginfo("version"))),
+        ("queue",strings(vm.data.get("enqueue_$group").keys)),("done",strings(vm.data.get("printed_$group").keys)),
+        ("to_do",array()),("groups",array()),("args",array())]))
+    vm.store_global("wp_$group",registry.clone())
+    registry
+}
+
+pub fn Machine.asset_changed(mut vm: Machine, bucket: str, key: str) {
+    let group=match bucket {
+        "scripts" | "enqueue_scripts" | "printed_scripts" | "data_scripts" => "scripts"
+        "styles" | "enqueue_styles" | "printed_styles" | "data_styles" => "styles"
+        _ => return
+    }
+    let registry=vm.get_global("wp_$group")
+    if !(registry.kind is .Handle) { return }
+    let id=number(registry.data)
+    if bucket==group || bucket.starts_with("data_") {
+        let items=vm.cells[id].get("registered")
+        let item=vm.data.get(group).get(key)
+        if item.truth() { items.put(key,vm.dependency(group,key,item)) } else { items.drop_key(key) }
+        vm.cells[id].put("registered",items)
+    } else {
+        let field=if bucket.starts_with("printed_") { "done" } else { "queue" }
+        vm.cells[id].put(field,strings(vm.data.get(bucket).keys))
+    }
+}
+
+pub fn Machine.asset_data(mut vm: Machine, group: str, args: Val) -> Val {
+    let key=args.at(0).php_string()
+    if !vm.data.get(group).has(key) { return boolean(false) }
+    let bucket="data_$group"
+    let extra=vm.data.get(bucket).get(key).php_array()
+    extra.put(args.at(1).php_string(),args.at(2))
+    vm.register_item(bucket,key,extra)
+    boolean(true)
+}
+
+pub fn Machine.asset_method(mut vm: Machine, group: str, key: str, args: Val) -> Val fails { PhpError } {
+    let registry=vm.asset_registry(group)
+    let handle=args.at(0).php_string()
+    let item=vm.deref(registry).get("registered").get(handle)
+    let kind=if group=="scripts" { "script" } else { "style" }
+    match key {
+        "add_data" => vm.asset_data(group,args)
+        "get_data" => {
+            let data=vm.deref(item).get("extra")
+            let name=args.at(1).php_string()
+            if data.has(name) { data.get(name) } else { boolean(false) }
+        }
+        "query" => {
+            if args.items.len()<2 || args.at(1).data=="registered" {
+                if item.truth() { item } else { boolean(false) }
+            } else { vm.theme_setup_api("wp_${kind}_is",args) ?? boolean(false) }
+        }
+        "add" => vm.theme_setup_api("wp_register_$kind",args) ?? boolean(false)
+        "enqueue" | "dequeue" | "remove" => {
+            let command=if key=="remove" { "deregister" } else { key.clone() }
+            for value in args.at(0).php_array().items {
+                let _=vm.theme_setup_api("wp_${command}_$kind",arr([value.clone()]))
+            }
+            null()
+        }
+        _ => fail vm.error("Unknown dependency method $key")
+    }
+}
+
+test "script and style registries reflect registrations through the same object" {
+    provide { std.sys.Host, NoSite } {
+        let vm=Machine.for_site(Site {base:"https://test.local"},Request {},Config {})
+        let result=vm.run_source(r#"<?php
+            $s=wp_scripts();
+            wp_register_script('journal','/a.js',['jquery'],'2',true);
+            wp_script_add_data('journal','strategy','defer');
+            wp_enqueue_script('journal');
+            $entry=$s->registered['journal'];
+            $before=[$s===wp_scripts(),$s->base_url,$entry->deps,$entry->ver,$entry->extra['group'],
+                $s->get_data('journal','strategy'),in_array('journal',$s->queue)];
+            $s->remove('journal');
+            $styles=wp_styles();
+            $styles->add('paint','/a.css',[],null,'print');
+            return [$before,isset($s->registered['journal']),$styles->query('paint')->args];
+        "#,"assets.php")?
+        assert result.json()==r#"[[true,"https://test.local",["jquery"],"2",1,"defer",true],false,"print"]"#
+    }
+}

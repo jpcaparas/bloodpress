@@ -36,6 +36,8 @@ pub fn Machine.native_method(mut vm: Machine, receiver: Val, class: str, method:
     let key = std.text.lower(method)
     if class.eq_ignore_ascii_case("WP_Filesystem_Direct") { return vm.direct_files(key,args)? }
     if container_class(class) { return vm.container_method(receiver,key,args)? }
+    if class.eq_ignore_ascii_case("WP_Scripts") { return vm.asset_method("scripts",key,args)? }
+    if class.eq_ignore_ascii_case("WP_Styles") { return vm.asset_method("styles",key,args)? }
     if class.eq_ignore_ascii_case("WP_Theme") { return vm.theme_method(receiver,key,args)? }
     if class.eq_ignore_ascii_case("WP_Rewrite") { return vm.rewrite_method(receiver,key,args)? }
     if class.eq_ignore_ascii_case("WP") { return vm.wp_method(receiver,key,args)? }

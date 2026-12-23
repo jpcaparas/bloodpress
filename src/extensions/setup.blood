@@ -4,6 +4,7 @@ pub fn Machine.register_item(mut vm: Machine, group: str, key: str, move value: 
     let items = vm.data.get(group)
     items.put(key,value)
     vm.data.put(group,items)
+    vm.asset_changed(group,key)
 }
 
 pub fn Machine.unregister_item(mut vm: Machine, group: str, key: str) -> bool {
@@ -11,6 +12,7 @@ pub fn Machine.unregister_item(mut vm: Machine, group: str, key: str) -> bool {
     if !items.has(key) { return false }
     items.drop_key(key)
     vm.data.put(group,items)
+    vm.asset_changed(group,key)
     true
 }
 
@@ -41,6 +43,10 @@ pub fn Machine.theme_setup_api(mut vm: Machine, name: str, args: Val) -> Option<
     let key = a.php_string()
     let b = args.at(1)
     let val = match name {
+        "wp_scripts" => vm.asset_registry("scripts")
+        "wp_styles" => vm.asset_registry("styles")
+        "wp_script_add_data" => vm.asset_data("scripts",args)
+        "wp_style_add_data" => vm.asset_data("styles",args)
         "add_theme_support" => {
             vm.register_item("supports",key,if args.items.len() == 1 { boolean(true) } else { args.tail(1) })
             null()
