@@ -5,6 +5,7 @@ pub fn demo_config(port: u64) -> Config needs { std.sys.Env } {
         sqlite: env("BP_DEMO_DB", "data/demo.sqlite")
         content: env("BP_CONTENT", "data/demo-content")
         writable: true
+        demo_password: env("BP_DEMO_PASSWORD", "")
         url: "http://127.0.0.1:$port"
     }
 }
@@ -27,7 +28,7 @@ priv fn add_sample(site: str, kind: str, title: str, slug: str, body: str, date:
     id
 }
 
-priv fn seed_demo(cfg: Config) needs { Db, std.sys.Clock } fails { DbError } {
+priv fn seed_demo(cfg: Config, encoded: str) needs { Db, std.sys.Clock } fails { DbError } {
     let t = Db.prefix()
     let now = std.sys.Clock.wall().ns
     let today = sql_date(now)
@@ -45,7 +46,9 @@ priv fn seed_demo(cfg: Config) needs { Db, std.sys.Clock } fails { DbError } {
         ("admin_email", "editor@example.test"), ("users_can_register", "0"), ("comment_registration", "0")
     ]
     for (key, value) in options { put_option(key, value)? }
-    let _ = Db.query("INSERT INTO ${t}users (user_login,user_nicename,user_pass,user_email,display_name,user_registered) VALUES ('editor','editor','','editor@example.test','Rowan Finch',?)", [today.clone()])?
+    put_option("${t}user_roles",default_roles().serialized())?
+    put_option("bloodpress_demo","1")?
+    let _ = Db.query("INSERT INTO ${t}users (user_login,user_nicename,user_pass,user_email,display_name,user_registered) VALUES ('editor','editor',?,'editor@example.test','Rowan Finch',?)", [encoded.clone(),today.clone()])?
     let _ = Db.query("INSERT INTO ${t}usermeta (user_id,meta_key,meta_value) VALUES (1,?,?),(1,?,'10')", ["${t}capabilities", r#"a:1:{s:13:"administrator";b:1;}"#, "${t}user_level"])?
     let _ = Db.query("INSERT INTO ${t}terms (name,slug) VALUES ('Field notes','field-notes')", [])?
     let _ = Db.query("INSERT INTO ${t}term_taxonomy (term_id,taxonomy,count) VALUES (1,'category',3)", [])?
@@ -70,10 +73,61 @@ pub fn prepare_demo(cfg: Config) needs { std.sys.Clock, std.sys.Fs, std.sys.Rand
     let existing = std.sys.Fs.exists(cfg.sqlite) ?? fail DbError.Configuration
     provide { SQLite(cfg) } {
         if !existing {
-            seed_demo(cfg)?
+            let password = demo_secret(cfg)?
+            seed_demo(cfg,hash_password(password)?)?
             std.sys.Stdio.eprintln("Created a local site in ${cfg.sqlite}")
+            show_demo_password(cfg,password)
+        } else {
+            // Upgrade only the passwordless placeholder from the first demo.
+            let t = Db.prefix()
+            let empty = scalar("SELECT ID FROM ${t}users WHERE ID=1 AND user_login='editor' AND user_pass='' AND user_email='editor@example.test'",[])?
+            if empty == "1" && Site.load(cfg)?.option("stylesheet") == "folio" {
+                let password = demo_secret(cfg)?
+                let encoded = hash_password(password)?
+                let _ = Db.query("BEGIN",[])?
+                let _ = Db.query("UPDATE ${t}users SET user_pass=? WHERE ID=1 AND user_pass=''",[encoded])?
+                if Site.load(cfg)?.option("${t}user_roles").is_empty() { put_option("${t}user_roles",default_roles().serialized())? }
+                put_option("bloodpress_demo","1")?
+                let _ = Db.query("COMMIT",[])?
+                show_demo_password(cfg,password)
+            }
         }
         let site = Site.load(cfg)?
         std.sys.Stdio.eprintln("${site.name} · ${site.home}/")
+        std.sys.Stdio.eprintln("Sign in at ${site.base}/wp-admin/ as editor. To reset, stop the server and run bin/bloodpress demo-password.")
+    }
+}
+
+pub fn random_token(bytes: u64) -> str needs { std.sys.Random } fails { DbError } {
+    let data = std.sys.Random.bytes(bytes) ?? fail DbError.Configuration
+    if data.len() != bytes { fail .Configuration }
+    std.enc.base64_str(data.view_of(),.UrlNoPad)
+}
+
+priv fn demo_secret(cfg: Config) -> str needs { std.sys.Random } fails { DbError } {
+    if cfg.demo_password.is_empty() { return random_token(18)? }
+    if cfg.demo_password != cfg.demo_password.trim() { fail .Configuration }
+    cfg.demo_password.clone()
+}
+
+priv fn show_demo_password(cfg: Config, password: str) needs { std.sys.Stdio } {
+    if cfg.demo_password.is_empty() {
+        std.sys.Stdio.eprintln("Local editor password (shown once): $password")
+    }
+}
+
+pub fn reset_demo_password(cfg: Config) needs { std.sys.Clock, std.sys.Random, std.sys.Fs, std.sys.Stdio } fails { DbError } {
+    if !(std.sys.Fs.exists(cfg.sqlite) ?? false) { fail .Missing }
+    provide { SQLite(cfg) } {
+        if Site.load(cfg)?.option("bloodpress_demo") != "1" { fail .Configuration }
+        let password = demo_secret(cfg)?
+        let encoded = hash_password(password)?
+        let _ = Db.query("BEGIN",[])?
+        let updated = Db.query("UPDATE ${Db.prefix()}users SET user_pass=?,user_activation_key='' WHERE ID=1 AND user_login='editor'",[encoded])?
+        if updated.affected != 1 { fail .Missing }
+        remove_user_meta(1,"session_tokens")?
+        let _ = Db.query("COMMIT",[])?
+        show_demo_password(cfg,password)
+        std.sys.Stdio.eprintln("Reset the demo editor password and closed its sessions.")
     }
 }

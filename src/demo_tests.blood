@@ -5,21 +5,30 @@ test "SQLite demo persists changes, uses custom prefixes and will not re-seed" {
         let tmp = std.r#test.TempDir.with_prefix("bp-demo")?
         defer std.r#test.TempDir.close_quiet(move tmp)
         let path = std.path.join(tmp.path(), "journal.sqlite")
-        let cfg = Config { sqlite: path, writable: true, prefix: "demo_", url: "http://localhost:8383" }
+        let cfg = Config { sqlite: path, writable: true, demo_password: "example test passphrase", prefix: "demo_", url: "http://localhost:8383" }
         prepare_demo(cfg)?
         provide { SQLite(cfg) } {
             let site = Site.load(cfg)?
             assert site.name == "Estuary"
+            assert check_password(cfg.demo_password,scalar("SELECT user_pass FROM demo_users WHERE ID=1",[])? )
+            let req = Request {}
+            req.identify(site,1)?
+            assert req.can("manage_options")
             assert site.home == "http://localhost:8383"
             assert scalar("SELECT COUNT(*) FROM demo_posts", [])? == "6"
             let post = get_post(1)? ?? fail DbError.Missing
             assert post.link(site) == "http://localhost:8383/before-the-ferry/"
             put_option("blogname", "Keeper's notebook")?
+            set_user_meta(1,"session_tokens","a:0:{}")?
         }
         prepare_demo(cfg)?
-        let read = Config { writable: false, ..cfg }
+        let reset = Config { demo_password: "second example for test", ..cfg }
+        reset_demo_password(reset)?
+        let read = Config { writable: false, ..reset }
         provide { SQLite(read) } {
             assert Site.load(read)?.name == "Keeper's notebook"
+            assert check_password(read.demo_password,scalar("SELECT user_pass FROM demo_users WHERE ID=1",[])?)
+            assert user_meta(1,"session_tokens")?.is_empty()
             assert scalar("SELECT COUNT(*) FROM demo_posts", [])? == "6"
             assert (try put_option("blogname", "blocked")).is_err()
         }

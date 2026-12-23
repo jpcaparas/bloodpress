@@ -11,6 +11,7 @@ pub struct Config {
     writable: bool = false
     url: str = ""
     content: str = "wp-content"
+    demo_password: str = ""
 }
 
 pub fn env(key: str, fallback: str) -> str needs { std.sys.Env } {
