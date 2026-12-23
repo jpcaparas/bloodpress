@@ -1,0 +1,56 @@
+namespace bloodpress
+
+pub fn attachment_properties(mut props: Val) {
+    let all="view edit embed"
+    props.put("alt_text",schema_field("string","Alternative text to display when attachment is not displayed.",all))
+    props.put("caption",publication_text("media","caption"))
+    props.put("description",publication_text("media","description"))
+    props.put("media_type",schema_field("string","Attachment type.",all,true).spec("enum",strings(["image","file"])))
+    props.put("mime_type",schema_field("string","The attachment MIME type.",all,true))
+    props.put("media_details",schema_field("object","Details about the media file, specific to its type.",all,true))
+    props.put("post",schema_field("integer","The ID for the associated post of the attachment.","view edit"))
+    props.put("edit_root",schema_field("integer","The ID of the attachment this attachment's chain of edits started from, or 0 if none is recorded.","edit",true))
+    props.put("source_url",schema_field("string","URL to the original attachment file.",all,true).spec("format",text("uri")))
+    props.put("missing_image_sizes",schema_field("array","List of the missing image sizes of the attachment.","edit",true).spec("items",typed_field("string")))
+    props.put("filename",schema_field("string","Original attachment file name.","view edit",true))
+    props.put("filesize",schema_field("integer|null","Attachment file size in bytes.","view edit",true))
+    props.put("exif_orientation",schema_field("integer","EXIF orientation value. Values 1-8 follow the EXIF specification, where 1 means no rotation needed.","edit",true))
+    let range=typed_field("integer").spec("minimum",uint(1)).spec("maximum",uint(100))
+    let sizes=object()
+    for key in ["thumbnail","medium","medium_large","large","1536x1536","2048x2048"] { sizes.put(key,range.clone()) }
+    let quality=schema_field("object","Encode quality (1-100) from the wp_editor_set_quality filter, resolved against the output MIME type. The \"default\" value applies to the full-size image; \"sizes\" lists per-registered-size overrides where the filtered value differs from \"default\".","edit",true)
+    let values=obj([("default",range),("sizes",typed_field("object").spec("properties",sizes))])
+    props.put("image_quality",quality.spec("properties",values))
+    props.put("image_output_format",schema_field("string|null","The output MIME type this image should be converted to, based on the image_editor_output_format filter. Null if no conversion is needed.","edit",true))
+    props.put("image_save_progressive",schema_field("boolean","Whether to use progressive/interlaced encoding when saving this image.","edit",true))
+}
+
+pub fn menu_item_properties() -> Val {
+    let ctx="view edit embed"
+    let p=object()
+    p.put("title",publication_text("menu-items","title"))
+    for (key,description) in [
+        ("id","Unique identifier for the object."),
+        ("parent","The ID for the parent of the object."),
+        ("menu_order","The DB ID of the nav_menu_item that is this item's menu parent, if any, otherwise 0."),
+        ("object_id","The database ID of the original object this menu item represents, for example the ID for posts or the term_id for categories.")
+    ] {
+        let value=if key=="menu_order" { 1u64 } else { 0 }
+        p.put(key,schema_field("integer",description,ctx,key=="id").spec("default",uint(value)).spec("minimum",uint(value)))
+    }
+    p.put("type_label",schema_field("string","The singular label used to describe this type of menu item.",ctx,true))
+    let typ=schema_field("string","The family of objects originally represented, such as \"post_type\" or \"taxonomy\".",ctx)
+    p.put("type",typ.spec("default",text("custom")).spec("enum",strings(["taxonomy","post_type","post_type_archive","custom"])))
+    p.put("status",schema_field("string","A named status for the object.",ctx).spec("default",text("publish")).spec("enum",strings(post_statuses())))
+    p.put("attr_title",schema_field("string","Text for the title attribute of the link element for this menu item.",ctx))
+    p.put("classes",schema_field("array","Class names for the link element of this menu item.",ctx).spec("items",typed_field("string")))
+    p.put("description",schema_field("string","The description of this menu item.",ctx))
+    p.put("object",schema_field("string","The type of object originally represented, such as \"category\", \"post\", or \"attachment\".",ctx))
+    p.put("target",schema_field("string","The target attribute of the link element for this menu item.",ctx).spec("enum",strings(["_blank",""])))
+    p.put("url",schema_field("string","The URL to which this menu item points.",ctx).spec("format",text("uri")))
+    p.put("xfn",schema_field("array","The XFN relationship expressed in the link of this menu item.",ctx).spec("items",typed_field("string")))
+    p.put("invalid",schema_field("boolean","Whether the menu item represents an object that no longer exists.",ctx,true))
+    p.put("menus",schema_field("integer","The terms assigned to the object in the nav_menu taxonomy.","view edit"))
+    p.put("meta",schema_meta())
+    p
+}

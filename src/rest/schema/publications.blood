@@ -1,0 +1,130 @@
+namespace bloodpress
+
+pub fn publication_resource(base: str) -> bool {
+    match base {
+        "posts" | "pages" | "blocks" | "navigation" | "media" | "menu-items" => true
+        _ => false
+    }
+}
+
+pub fn publication_terms(base: str) -> Vec<(str,str)> {
+    match base {
+        "posts" => [("categories","category"),("tags","post_tag")]
+        "blocks" => [("wp_pattern_category","wp_pattern_category")]
+        "menu-items" => [("menus","nav_menu")]
+        _ => []
+    }
+}
+
+pub fn publication_text(base: str, name: str) -> Val {
+    let noun=if base=="menu-items" { "object" } else if name=="caption" || name=="description" { "attachment" } else { "post" }
+    let title="${std.text.upper(name[0..1])}${name[1..name.len()]}"
+    let description=if noun=="attachment" { "The attachment $name." } else { "The $name for the $noun." }
+    let embedded=name=="title" || name=="excerpt" || name=="caption" || base=="navigation"
+    let context=if embedded { "view edit embed" } else { "view edit" }
+    let raw_only=base=="blocks" && name!="excerpt"
+    let raw_context=if raw_only { "view edit" } else if base=="navigation" { "edit embed" } else { "edit" }
+    let fields=object()
+    fields.put("raw",schema_field("string","$title for the $noun, as it exists in the database.",raw_context))
+    if !raw_only {
+        fields.put("rendered",schema_field("string","HTML $name for the $noun, transformed for display.",context,true))
+    }
+    if name=="content" {
+        let version=if base=="navigation" { "edit embed" } else { "edit" }
+        fields.put("block_version",schema_field("integer","Version of the content block format used by the post.",version,true))
+    }
+    if name=="content" || name=="excerpt" {
+        fields.put("protected",schema_field("boolean","Whether the $name is protected with a password.","view edit embed",true))
+    }
+    let kind=if base=="menu-items" { "string|object" } else { "object" }
+    schema_field(kind,description,context).spec("properties",fields)
+}
+
+pub fn publication_properties(base: str) -> Val {
+    if base=="menu-items" { return menu_item_properties() }
+    let props=object()
+    let full="view edit embed"
+    let normal="view edit"
+    let media=base=="media"
+    let navigation=base=="navigation"
+    let classic=base=="posts" || base=="pages" || media
+    for (key,action,zone) in [("date","published","site"),("date_gmt","published","gmt"),("modified","last modified","site"),("modified_gmt","last modified","gmt")] {
+        let local=if zone=="site" { "in the site's timezone" } else { "as GMT" }
+        let modified=action!="published"
+        let kind=if modified { "string" } else { "string|null" }
+        let date=schema_field(kind,"The date the post was $action, $local.",if key=="date" { full } else { normal },modified)
+        props.put(key,date.spec("format",text("date-time")))
+    }
+    let guid=obj([("raw",schema_field("string","GUID for the post, as it exists in the database.","edit",true)),
+        ("rendered",schema_field("string","GUID for the post, transformed for display.",normal,true))])
+    props.put("guid",schema_field("object","The globally unique identifier for the post.",normal,true).spec("properties",guid))
+    props.put("id",schema_field("integer","Unique identifier for the post.",full,true))
+    props.put("link",schema_field("string","URL to the post.",full,true).spec("format",text("uri")))
+    props.put("slug",schema_field("string","An alphanumeric identifier for the post unique to its type.",full))
+    props.put("status",schema_field("string","A named status for the post.",if navigation { full } else { normal }).spec("enum",strings(post_statuses())))
+    props.put("type",schema_field("string","Type of post.",full,true))
+    if !media { props.put("password",schema_field("string","A password to protect access to the content and excerpt.","edit")) }
+    if classic {
+        props.put("permalink_template",schema_field("string","Permalink template for the post.","edit",true))
+        props.put("generated_slug",schema_field("string","Slug automatically generated from the post title.","edit",true))
+        props.put("class_list",schema_field("array","An array of the class names for the post container element.",normal,true).spec("items",typed_field("string")))
+    }
+    if base=="pages" { props.put("parent",schema_field("integer","The ID for the parent of the post.",normal)) }
+    props.put("title",publication_text(base,"title"))
+    if !media { props.put("content",publication_text(base,"content")) }
+    if !navigation { props.put("author",schema_field("integer","The ID for the author of the post.",full)) }
+    if !media && !navigation { props.put("excerpt",publication_text(base,"excerpt")) }
+    if classic {
+        props.put("featured_media",schema_field("integer","The ID of the featured media for the post.",full))
+        props.put("comment_status",schema_field("string","Whether or not comments are open on the post.",normal).spec("enum",strings(["open","closed"])))
+        props.put("ping_status",schema_field("string","Whether or not the post can be pinged.",normal).spec("enum",strings(["open","closed"])))
+    }
+    if base=="pages" { props.put("menu_order",schema_field("integer","The order of the post in relation to other posts.",normal)) }
+    if base=="posts" { props.put("format",schema_field("string","The format for the post.",normal).spec("enum",strings(post_formats()))) }
+    if !navigation { props.put("meta",schema_meta(!media,base=="blocks")) }
+    if base=="posts" { props.put("sticky",schema_field("boolean","Whether or not the post should be treated as sticky.",normal)) }
+    props.put("template",schema_field("string","The theme file to use to display the post.",normal))
+    for (field,tax) in publication_terms(base) {
+        props.put(field,schema_field("array","The terms assigned to the post in the $tax taxonomy.",normal).spec("items",typed_field("integer")))
+    }
+    if media { attachment_properties(mut props) }
+    props
+}
+
+priv fn action_link(url: str, action: str, description: str, key: str = "", target: Val = Val {}) -> Val {
+    let link=obj([("rel",text("https://api.w.org/$action")),("title",text(description)),("href",text(url))])
+    if !key.is_empty() { link.put("targetSchema",typed_field("object").spec("properties",obj([(key.clone(),target.clone())]))) }
+    link
+}
+
+pub fn publication_actions(base: str, site: Site) -> Val {
+    let url="${site.api()}/wp/v2/$base/{id}"
+    let links=array()
+    if base!="media" {
+        let status=typed_field("string").spec("enum",strings(["publish","future"]))
+        links.push(action_link(url,"action-publish","The current user can publish this post.","status",status))
+    }
+    let content=typed_field("object").spec("properties",obj([("raw",typed_field("string"))]))
+    links.push(action_link(url,"action-unfiltered-html","The current user can post unfiltered HTML markup and JavaScript.","content",content))
+    if base=="posts" {
+        links.push(action_link(url,"action-sticky","The current user can sticky this post.","sticky",typed_field("boolean")))
+    }
+    if base!="menu-items" {
+        if base!="navigation" {
+            links.push(action_link(url,"action-assign-author","The current user can change the author on this post.","author",typed_field("integer")))
+        }
+        links.push(action_link(url,"action-trash","The current user can move this post to the trash."))
+    }
+    for (key,tax) in publication_terms(base) {
+        for op in ["assign","create"] {
+            let ids=typed_field("array").spec("items",typed_field("integer"))
+            links.push(action_link(url,"action-$op-$key","The current user can $op terms in the $tax taxonomy.",key,ids))
+        }
+    }
+    if base=="pages" {
+        links.push(action_link(url,"action-set-homepage","The current user can set this page as the homepage."))
+        links.push(action_link(url,"action-set-posts-page","The current user can set this page as the posts page."))
+    }
+    if base=="menu-items" { links.push(action_link(url,"menu-item-object","Get linked object.","object",typed_field("integer"))) }
+    links
+}

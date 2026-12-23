@@ -42,23 +42,7 @@ priv fn catalogue_name(base: str) -> str {
 priv fn properties_for(base: str) -> Val {
     let groups: Vec<(str,str)> = []
     match base {
-        "posts" | "pages" | "media" | "navigation" | "blocks" => {
-            groups.push(("integer","id author featured_media"))
-            groups.push(("string","date date_gmt link modified modified_gmt slug status type password permalink_template generated_slug comment_status ping_status template"))
-            groups.push(("object","guid title content excerpt meta"))
-            groups.push(("array","class_list"))
-            if base == "posts" {
-                groups.push(("boolean","sticky"))
-                groups.push(("string","format"))
-                groups.push(("array","categories tags"))
-            }
-            if base == "pages" { groups.push(("integer","parent menu_order")) }
-            if base == "media" {
-                groups.push(("integer","post"))
-                groups.push(("object","caption description media_details"))
-                groups.push(("string","alt_text source_url mime_type media_type"))
-            }
-        }
+        "posts" | "pages" | "media" | "blocks" | "navigation" | "menu-items" => return publication_properties(base)
         "users" => {
             groups.push(("integer","id"))
             groups.push(("string","name username first_name last_name email url link description locale nickname slug registered_date password"))
@@ -221,6 +205,9 @@ priv fn ApiRoute.arguments(route: ApiRoute, group: str) -> Val {
     let parts = path.split("/")
     let base = parts.get_cloned(3) ?? ""
     let item = parts.len() > 4
+    if publication_resource(base) && (!item || parts.len()==5 && path.contains("(?P<id>")) {
+        return publication_arguments(base,item,group)
+    }
     if base == "settings" && group != "GET" { return settings_schema(true) }
     if path.contains("(?P<id>") { args.put("id",argument("integer",false)) }
     if path.contains("(?P<parent>") { args.put("parent",argument("integer",false)) }
@@ -266,6 +253,7 @@ pub fn ApiRoute.describe(route: ApiRoute, site: Site, full: bool) -> Val {
         if !properties.items.is_empty() {
             let schema = obj([(r"$schema",text("http://json-schema.org/draft-04/schema#")),("type",text("object")),
                 ("title",text(catalogue_name(base))), ("properties",properties)])
+            if publication_resource(base) { schema.put("links",publication_actions(base,site)) }
             description.put("schema",schema)
         }
     }

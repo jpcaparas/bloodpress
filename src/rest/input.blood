@@ -97,7 +97,7 @@ pub fn validate_write(mut args: Val, kind: str) -> Option<Rest> {
     issues.date_input(args,"date")
     issues.date_input(args,"date_gmt")
     issues.str_input(args,"slug")
-    issues.enum_input(args,"status",["publish","future","draft","pending","private"])
+    issues.enum_input(args,"status",post_statuses())
     if kind!="attachment" { issues.str_input(args,"password") }
     if kind == "page" { issues.int_input(args,"parent") }
     issues.int_input(args,"author")
@@ -109,7 +109,7 @@ pub fn validate_write(mut args: Val, kind: str) -> Option<Rest> {
     }
     if kind == "page" { issues.int_input(args,"menu_order") }
     if kind == "post" {
-        issues.enum_input(args,"format",["standard","aside","chat","gallery","link","image","quote","status","video","audio"])
+        issues.enum_input(args,"format",post_formats())
         issues.bool_input(args,"sticky")
         issues.ids_input(mut args,"categories")
         issues.ids_input(mut args,"tags")

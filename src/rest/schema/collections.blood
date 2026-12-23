@@ -1,0 +1,107 @@
+namespace bloodpress
+
+pub fn id_filters(mut args: Val) {
+    args.put("exclude",schema_list("integer","Ensure result set excludes specific IDs.",array()))
+    args.put("include",schema_list("integer","Limit result set to specific IDs.",array()))
+}
+
+pub fn ordering_args(mut args: Val, subject: str, choices: Vec<str>, by: str, direction: str) {
+    args.put("offset",schema_arg("integer","Offset the result set by a specific number of items."))
+    args.put("order",schema_enum("Order sort attribute ascending or descending.",["asc","desc"],direction))
+    args.put("orderby",schema_enum("Sort collection by $subject attribute.",choices,by))
+}
+
+priv fn term_filter(tax: str, exclude: bool) -> Val {
+    let which=if exclude { "items except those" } else { "items" }
+    let query=schema_arg("object|array","Limit result set to $which with specific terms assigned in the $tax taxonomy.")
+    let list=schema_field("array","Match terms with the listed IDs.").spec("title",text("Term ID List")).spec("items",typed_field("integer"))
+    let fields=object()
+    fields.put("terms",schema_field("array","Term IDs.").spec("items",typed_field("integer")).spec("default",array()))
+    if tax=="categories" {
+        fields.put("include_children",schema_field("boolean","Whether to include child terms in the terms limiting the result set.").spec("default",boolean(false)))
+    }
+    if !exclude {
+        let op=schema_field("string","Whether items must be assigned all or any of the specified terms.")
+        fields.put("operator",op.spec("enum",strings(["AND","OR"])).spec("default",text("OR")))
+    }
+    let advanced=schema_field("object","Perform an advanced term query.").spec("title",text("Term ID Taxonomy Query"))
+    advanced.put("properties",fields)
+    advanced.put("additionalProperties",boolean(false))
+    query.spec("oneOf",arr([list,advanced]))
+}
+
+pub fn publication_collection(base: str, mut args: Val) {
+    let menu=base=="menu-items"
+    let media=base=="media"
+    page_args(mut args,if menu { 100 } else { 10 })
+    id_filters(mut args)
+    for direction in ["after","before"] {
+        for (prefix,stamp) in [("","published"),("modified_","modified")] {
+            args.put("$prefix$direction",schema_arg("string","Limit response to posts $stamp $direction a given ISO8601 compliant date.").spec("format",text("date-time")))
+        }
+    }
+    if base!="navigation" && !menu {
+        args.put("author",schema_list("integer","Limit result set to posts assigned to specific authors.",array()))
+        args.put("author_exclude",schema_list("integer","Ensure result set excludes posts assigned to specific authors.",array()))
+    }
+    args.put("search_semantics",schema_enum("How to interpret the search input.",["exact"]))
+    let order: Vec<str> = ["author","date","id","include","modified","parent","relevance","slug","include_slugs","title"]
+    if base=="pages" || menu {
+        order.push("menu_order")
+        args.put("menu_order",schema_arg("integer","Limit result set to posts with a specific menu_order value."))
+    }
+    if menu { ordering_args(mut args,"object",order,"menu_order","asc") }
+    else { ordering_args(mut args,"post",order,"date","desc") }
+    if base=="pages" || media {
+        args.put("parent",schema_list("integer","Limit result set to items with particular parent IDs.",array()))
+        args.put("parent_exclude",schema_list("integer","Limit result set to all items except those of a particular parent ID.",array()))
+    }
+    args.put("search_columns",schema_list("string","Array of column names to be searched.",array(),["post_title","post_content","post_excerpt"]))
+    args.put("slug",schema_list("string","Limit result set to posts with one or more specific slugs."))
+    let statuses=post_statuses()
+    if media { statuses=["inherit","private","trash"] }
+    else {
+        for name in ["trash","auto-draft","inherit","request-pending","request-confirmed","request-failed","request-completed","any"] { statuses.push(name.clone()) }
+    }
+    args.put("status",schema_list("string","Limit result set to posts assigned one or more statuses.",text(if media { "inherit" } else { "publish" }),statuses))
+    let terms=publication_terms(base)
+    if !terms.is_empty() {
+        args.put("tax_relation",schema_enum("Limit result set based on relationship between multiple taxonomies.",["AND","OR"]))
+        for (key,_) in terms {
+            args.put(key,term_filter(key,false))
+            args.put("${key}_exclude",term_filter(key,true))
+        }
+    }
+    if base=="posts" {
+        args.put("sticky",schema_arg("boolean","Limit result set to items that are sticky."))
+        args.put("ignore_sticky",schema_arg("boolean","Whether to ignore sticky posts or not.",boolean(true)))
+        args.put("format",schema_list("string","Limit result set to items assigned one or more given formats.",null(),post_formats()).spec("uniqueItems",boolean(true)))
+    }
+    if media {
+        args.put("media_type",schema_list("string","Limit result set to attachments of a particular media type or media types.",null(),["image","video","text","application","audio"]).spec("default",null()))
+        args.put("mime_type",schema_list("string","Limit result set to attachments of a particular MIME type or MIME types.").spec("default",null()))
+    }
+}
+
+pub fn publication_arguments(base: str, item: bool, group: str) -> Val {
+    let args=object()
+    if group=="GET" {
+        args.put("context",context_arg())
+        if !item { publication_collection(base,mut args) }
+        else if base!="media" && base!="menu-items" {
+            if base!="navigation" { args.put("excerpt_length",schema_arg("integer","Override the default excerpt length.")) }
+            args.put("password",schema_arg("string","The password for the post if it is password protected."))
+        }
+    } else if group=="DELETE" { args.put("force",force_arg()) }
+    else {
+        args=write_parameters(publication_properties(base),!item)
+        if base=="media" && !item {
+            args.put("generate_sub_sizes",schema_arg("boolean","Whether to generate image sub sizes.",boolean(true)))
+            args.put("convert_format",schema_arg("boolean","Whether to convert image formats.",boolean(true)))
+            let url=schema_arg("string","URL of an external image to sideload into the media library, instead of uploading a file.")
+            args.put("url",url.spec("format",text("uri")))
+        }
+    }
+    if item { args.put("id",schema_arg("integer","Unique identifier for the post.")) }
+    args
+}
