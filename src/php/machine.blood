@@ -157,10 +157,14 @@ pub fn Machine.frame(vm: Machine) -> u64 { vm.frames.len() - 1 }
 pub fn Machine.scope(vm: Machine) -> str { vm.frames[vm.frame()].scope.clone() }
 
 pub fn Machine.qualified(vm: Machine, name: str) -> str {
+    vm.qualified_at(name,vm.program.code[vm.active].file)
+}
+
+pub fn Machine.qualified_at(vm: Machine, name: str, file: u64) -> str {
     if name.starts_with("\\") { return name[1..name.len()].clone() }
     let first = name.find("\\") ?? name.len()
     let scope = vm.scope()
-    if vm.aliases.lookup("${vm.program.code[vm.active].file}:$scope:${std.text.lower(name[0..first])}") is .Some(alias) {
+    if vm.aliases.lookup("$file:$scope:${std.text.lower(name[0..first])}") is .Some(alias) {
         return "$alias${name[first..name.len()]}"
     }
     if scope.is_empty() { return name.clone() }

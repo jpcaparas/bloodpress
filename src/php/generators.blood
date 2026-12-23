@@ -242,3 +242,24 @@ test "lazy generators preserve keys, locals, sent values and pending finally" {
         assert output.json()==r#"[0,"begin",4,"row-a",["start","a"],["start","a","c","finish"],[[5,"row-a"],[6,"row-c"],["end",7]],"complete",[0,1,4,25]]"#
     }
 }
+
+test "imported exception types in a yielding catch block" {
+    provide { std.sys.Host, NoSite } {
+        let vm=Machine.new()
+        let output=vm.run_source(r#"<?php
+            namespace App\Errors;
+            class Missing extends \RuntimeException {}
+            namespace Form;
+            use App\Errors\{Missing as Lost};
+            function problems() {
+                foreach (['one','two'] as $msg) {
+                    try { throw new Lost($msg); }
+                    catch (\InvalidArgumentException|Lost $e) { yield $e->getMessage(); }
+                }
+            }
+            $result=iterator_to_array(problems());
+            return [$result];
+        "#,"generators.php")?
+        assert output.json()==r#"[["one","two"]]"#
+    }
+}

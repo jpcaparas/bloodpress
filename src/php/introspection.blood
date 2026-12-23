@@ -17,6 +17,7 @@ pub fn native_class(name: str) -> bool {
 /// Keep in sync with the native PHP and site dispatchers.
 pub fn intrinsic(name: str) -> bool {
     match name {
+        "wp_get_list_item_separator" => true
         "wp_is_block_theme" | "wp_theme_has_theme_json" | "get_block_theme_folders" => true
         "iconv" | "iconv_substr" | "iconv_strlen" | "mb_strlen" => true
         "mb_substr" | "mb_strtoupper" | "mb_strtolower" | "mb_convert_case" => true

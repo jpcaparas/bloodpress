@@ -62,6 +62,7 @@ pub fn Machine.environment_api(mut vm: Machine, name: str, args: Val) -> Option<
             let context=if args.at(0).truth() { args.at(0) } else { text("front") }
             vm.apply(name,arr([boolean(false),context]),true)?
         }
+        "wp_get_list_item_separator" => vm.apply("gettext_with_context",arr([text(", "),text(", "),text("list item separator"),text("default")]),true)?
         "wp_get_environment_type" => {
             let value=vm.constants.str_at("WP_ENVIRONMENT_TYPE")
             text(match value {

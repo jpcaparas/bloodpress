@@ -183,7 +183,7 @@ pub fn Machine.catch_block(mut vm: Machine, ins: Instruction) -> Option<u64> fai
             let handler = vm.program.code[ins.kids[i]].clone()
             let matches = false
             for name in handler.data.split("|") {
-                if vm.is_a(vm.result,name) || name == "Throwable" || name == "\\Throwable" { matches = true; break }
+                if vm.is_a(vm.result,vm.qualified_at(name,handler.file)) { matches = true; break }
             }
             if !matches { continue }
             let error = std.mem.replace(mut vm.result,null())
