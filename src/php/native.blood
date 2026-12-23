@@ -81,6 +81,7 @@ pub fn Machine.native_method(mut vm: Machine, receiver: Val, class: str, method:
         return null()
     }
     if class.eq_ignore_ascii_case("WP_Image_Editor") { return vm.image_editor_method(object,key,args)? }
+    if class.eq_ignore_ascii_case("WP_Screen") && key=="get" { return vm.current_screen(args.at(0).php_string()) }
     if class.eq_ignore_ascii_case("WP_Screen") && receiver.kind is .Handle { return vm.screen_method(receiver,key,args)? }
     if receiver.kind is .Handle && (key.starts_with("get") || key=="__construct") && vm.is_a(receiver,"Throwable") {
         if vm.exception_method(receiver,key,args) is .Some(result) { return result }

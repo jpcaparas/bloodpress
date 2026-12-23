@@ -1,6 +1,8 @@
 namespace bloodpress
 
-priv fn Machine.current_screen(mut vm: Machine, hook: str) -> Val {
+pub fn Machine.current_screen(mut vm: Machine, hook: str) -> Val {
+    let current=vm.get_global("current_screen")
+    if current.kind is .Handle && (hook.is_empty() || vm.deref(current).str_at("id")==hook) { return current }
     let file=std.text.strip_suffix(hook,".php") ?? hook.clone()
     let base=match file {
         "index" => "dashboard"
@@ -281,5 +283,18 @@ test "Site include URLs and filtered dashboard notice markup use the mounted sit
         "#,"notice.php")?
         assert result.at(0).data=="https://example.test/news/wp-includes/js/editor.js"
         assert result.at(1).data==r#"<div class="notice notice-warning is-dismissible"><p>Hello</p></div>"#
+    }
+}
+
+test "static screen lookup returns the active editor including its block state" {
+    provide { std.sys.Host, NoSite } {
+        let vm=Machine.for_site(Site {},Request {},Config {})
+        let result=vm.run_source(r#"<?php
+            set_current_screen('post.php');
+            $s=get_current_screen();
+            $s->is_block_editor(true);
+            return [$s===WP_Screen::get(),WP_Screen::get('post')->is_block_editor(),WP_Screen::get('index.php')->id,get_current_screen()->id];
+        "#,"screen.php")?
+        assert result.json()==r#"[true,true,"dashboard","post"]"#
     }
 }
