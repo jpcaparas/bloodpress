@@ -1,0 +1,146 @@
+namespace bloodpress
+
+pub fn Machine.role_objects(mut vm: Machine) -> Val needs { Db } {
+    let manager=vm.get_global("wp_roles")
+    if manager.kind is .Handle { return manager }
+    let key="${Db.prefix()}user_roles"
+    let roles=unserialize(vm.site.option(key)) ?? array()
+    let names=array()
+    let objects=array()
+    for slug in roles.keys {
+        let fields=roles.get(slug)
+        names.put(slug,fields.get("name"))
+        objects.put(slug,vm.instance("WP_Role",obj([("name",text(slug)),("capabilities",fields.get("capabilities"))])))
+    }
+    manager=vm.instance("WP_Roles",obj([("role_key",text(key)),("roles",roles),("role_names",names),("role_objects",objects),
+        ("use_db",boolean(true))]))
+    vm.store_global("wp_roles",manager.clone())
+    manager
+}
+
+priv fn Machine.save_roles(mut vm: Machine, manager: Val, entries: Val) -> bool needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+    let id=number(manager.data)
+    let current=vm.cells[id].get("roles")
+    if php_equal(entries,current,true) { return true }
+    if vm.cells[id].get("use_db").truth() {
+        if !Db.writable() { return false }
+        let name=vm.cells[id].get("role_key")
+        if !vm.options_api("update_option",arr([name,entries.clone()]))?.truth() { return false }
+    }
+    let registered=vm.cells[id].get("role_objects")
+    let names=array()
+    let objects=array()
+    for key in entries.keys {
+        let fields=entries.get(key)
+        let role=registered.get(key)
+        if !(role.kind is .Handle) { role=vm.instance("WP_Role",obj([("name",text(key))])) }
+        vm.cells[number(role.data)].put("capabilities",fields.get("capabilities"))
+        names.put(key,fields.get("name"))
+        objects.put(key,role)
+    }
+    vm.cells[id].put("role_names",names)
+    vm.cells[id].put("role_objects",objects)
+    vm.cells[id].put("roles",entries.clone())
+    let user=vm.req.user_id
+    if user!=0 && vm.cells[id].get("use_db").truth() {
+        vm.req.identify(vm.site,user) ?? fail vm.error("Could not refresh permissions")
+        vm.store_global("current_user",null())
+    }
+    true
+}
+
+pub fn Machine.role_api(mut vm: Machine, name: str, args: Val) -> Option<Val> needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+    match name {
+        "get_role" | "wp_roles" | "get_editable_roles" | "add_role" | "remove_role" => ()
+        "user_can" => {
+            let user=vm.deref(args.at(0))
+            let id=if user.kind is .Object { number(user.str_at("ID")) } else { number(user.data) }
+            if id==0 { return .Some(boolean(false)) }
+            if id==vm.req.user_id { return .Some(boolean(vm.allowed(args.tail(1))?)) }
+            let account=vm.req.clone()
+            account.identify(vm.site,id) ?? fail vm.error("Cannot read user capabilities")
+            return .Some(boolean(account.can(args.at(1).data)))
+        }
+        "translate_user_role" => return .Some(text(args.at(0).php_string()))
+        _ => return .None
+    }
+    let manager=vm.role_objects()
+    let id=number(manager.data)
+    let key=args.at(0).php_string()
+    let roles=vm.cells[id].get("roles")
+    let result=match name {
+        "wp_roles" => manager
+        "get_role" => vm.cells[id].get("role_objects").get(key)
+        "get_editable_roles" => vm.apply("editable_roles",arr([roles]),true)?
+        "add_role" => {
+            if key.is_empty() || roles.has(key) { return .Some(null()) }
+            let record=obj([("name",text(args.at(1).php_string())),("capabilities",args.at(2).php_array())]).php_array()
+            roles.put(key,record)
+            if !vm.save_roles(manager,roles)? { return .Some(null()) }
+            vm.cells[id].get("role_objects").get(key)
+        }
+        "remove_role" => {
+            if roles.has(key) { roles.drop_key(key); let _=vm.save_roles(manager,roles)? }
+            null()
+        }
+        _ => return .None
+    }
+    .Some(result)
+}
+
+pub fn Machine.role_method(mut vm: Machine, target: Val, class: str, method: str, args: Val) -> Val needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+    let manager=vm.role_objects()
+    let id=number(manager.data)
+    let group=class.eq_ignore_ascii_case("WP_Roles")
+    let key=if group { args.at(0).php_string() } else { vm.deref(target).str_at("name") }
+    let start=if group { 1u64 } else { 0u64 }
+    let name=args.at(start).php_string()
+    match method {
+        "get_names" if group => vm.cells[id].get("role_names")
+        "is_role" if group => boolean(vm.cells[id].get("roles").has(key))
+        "get_role" | "add_role" | "remove_role" if group => vm.role_api(method,args)? ?? null()
+        "has_cap" if !group => {
+            let caps=vm.deref(target).get("capabilities")
+            let filtered=vm.apply("role_has_cap",arr([caps,text(name),text(key)]),true)?
+            boolean(filtered.get(name).truth())
+        }
+        "add_cap" | "remove_cap" => {
+            let roles=vm.cells[id].get("roles")
+            if !roles.has(key) || name.is_empty() { return null() }
+            let record=roles.get(key)
+            let caps=record.get("capabilities")
+            if method=="remove_cap" { caps.drop_key(name) }
+            else { caps.put(name,boolean(args.items.len()<=start+1 || args.at(start+1).truth())) }
+            record.put("capabilities",caps)
+            roles.put(key,record)
+            let _=vm.save_roles(manager,roles)?
+            null()
+        }
+        _ => fail vm.error("Unknown method $class::$method")
+    }
+}
+
+test "PHP role updates change the stored grants and refresh role instances" {
+    provide { std.sys.Host } {
+        let tmp=std.r#test.TempDir.with_prefix("bp-role")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let cfg=Config {sqlite:"${tmp.path()}/site.sqlite",writable:true,demo_password:"example for tests",url:"http://roles.test"}
+        prepare_demo(cfg)?
+        provide { SQLite(cfg) } {
+            let vm=Machine.for_site(Site.load(cfg)?,Request {},cfg)
+            let result=vm.run_source(r#"<?php
+                $role=get_role('editor');
+                $role->add_cap('sort_articles');
+                $added=$role->has_cap('sort_articles');
+                wp_roles()->remove_cap('editor','sort_articles');
+                $helper=add_role('helper','Helper',['read'=>true,'sort_articles'=>true]);
+                return [$added,$role->has_cap('sort_articles'),$helper->has_cap('read'),wp_roles()->get_names()['helper']];
+            "#,"roles.php")?
+            assert result.json()==r#"[true,false,true,"Helper"]"#
+        }
+        provide { SQLite(cfg) } {
+            let vm=Machine.for_site(Site.load(cfg)?,Request {},cfg)
+            assert vm.run_source("<?php return get_role('helper')->has_cap('sort_articles');","next.php")?.truth()
+        }
+    }
+}

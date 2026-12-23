@@ -67,6 +67,7 @@ pub fn Machine.for_site(site: Site, req: Request, cfg: Config) -> Machine {
 }
 
 pub fn Machine.load_extensions(mut vm: Machine) needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+    if vm.req.admin() && vm.req.user_id!=0 { let _=vm.role_objects() }
     let dir = "${vm.content}/mu-plugins"
     for mu in php_files(dir,false) {
         if vm.skip_plugins { break }

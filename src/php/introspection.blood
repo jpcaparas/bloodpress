@@ -2,7 +2,7 @@ namespace bloodpress
 
 pub fn native_class(name: str) -> bool {
     match std.text.lower(name) {
-        "closure" | "generator" | "stdclass" | "exception" | "runtimeexception" | "wp_error" | "wp_post_type" | "wp_taxonomy" | "wp_screen" | "wp_block_type" | "wp_user" | "wp_post" | "wp_term" | "wp_comment" | "wp_rest_response" | "wp_rest_server" | "wp_rest_request" | "wp_http_response" => true
+        "closure" | "generator" | "stdclass" | "exception" | "runtimeexception" | "wp_error" | "wp_role" | "wp_roles" | "wp_post_type" | "wp_taxonomy" | "wp_screen" | "wp_block_type" | "wp_user" | "wp_post" | "wp_term" | "wp_comment" | "wp_rest_response" | "wp_rest_server" | "wp_rest_request" | "wp_http_response" => true
         _ => false
     }
 }
@@ -10,6 +10,8 @@ pub fn native_class(name: str) -> bool {
 /// Keep in sync with the native PHP and site dispatchers.
 pub fn intrinsic(name: str) -> bool {
     match name {
+        "get_role" | "wp_roles" | "get_editable_roles" | "add_role" => true
+        "remove_role" | "user_can" | "translate_user_role" => true
         "add_menu_page" | "add_submenu_page" | "add_dashboard_page" | "add_options_page" => true
         "add_management_page" | "add_theme_page" | "add_plugins_page" | "add_users_page" => true
         "add_media_page" | "add_posts_page" | "add_pages_page" | "add_comments_page" => true
