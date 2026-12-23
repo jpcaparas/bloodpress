@@ -18,6 +18,8 @@ pub fn native_class(name: str) -> bool {
 /// Keep in sync with the native PHP and site dispatchers.
 pub fn intrinsic(name: str) -> bool {
     match name {
+        "gzencode" | "gzdecode" | "gzcompress" | "gzuncompress" => true
+        "gzdeflate" | "gzinflate" | "zlib_encode" | "zlib_decode" => true
         "umask" => true
         "is_robots" | "is_favicon" | "is_trackback" | "is_embed" => true
         "is_comment_feed" | "is_tax" | "is_post_type_archive" | "is_time" => true

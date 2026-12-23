@@ -82,6 +82,7 @@ priv fn decode64(s: str, strict: bool) -> Val {
 
 pub fn Machine.byte_api(vm: Machine, name: str, args: Val) -> Option<Val> needs { std.sys.Fs, std.sys.Random, std.sys.Clock } fails { PhpError } {
     let result=match name {
+        "gzencode" | "gzdecode" | "gzcompress" | "gzuncompress" | "gzdeflate" | "gzinflate" | "zlib_encode" | "zlib_decode" => compression_api(name,args)
         "crc32" => {
             let raw=args.at(0).binary()
             uint(std.hash.crc32(raw.view_of()).to_u64())

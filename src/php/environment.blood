@@ -1,6 +1,11 @@
 namespace bloodpress
 
 pub fn Machine.runtime_constants(mut vm: Machine) {
+    vm.constants.put("ZLIB_ENCODING_RAW",integer(-15))
+    vm.constants.put("ZLIB_ENCODING_GZIP",uint(31))
+    vm.constants.put("ZLIB_ENCODING_DEFLATE",uint(15))
+    vm.constants.put("FORCE_GZIP",uint(31))
+    vm.constants.put("FORCE_DEFLATE",uint(15))
     vm.constants.put("PHP_SAPI",text("cli"))
     vm.constants.put("PHP_OS",text("Linux"))
     vm.constants.put("PHP_OS_FAMILY",text("Linux"))
@@ -149,7 +154,7 @@ pub fn Machine.runtime_api(mut vm: Machine, name: str, args: Val) -> Option<Val>
 
 pub fn php_extension(name: str) -> bool {
     match std.text.lower(name) {
-        "core" | "standard" | "date" | "json" | "filter" | "pcre" | "hash" | "iconv" | "mbstring" => true
+        "core" | "standard" | "date" | "json" | "filter" | "pcre" | "hash" | "iconv" | "mbstring" | "zlib" => true
         _ => false
     }
 }

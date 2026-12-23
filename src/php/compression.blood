@@ -1,0 +1,54 @@
+namespace bloodpress
+
+/// Use a bounded decoder even for the default length. PHP's strings can
+/// hold arbitrary bytes including NULs, invalid UTF-8 and compressed data.
+pub fn compression_api(name: str, args: Val) -> Val {
+    let input=args.at(0).binary()
+    if input.len()>16777216 { return boolean(false) }
+    let data=input.view_of()
+    if name=="gzencode" || name=="gzcompress" || name=="gzdeflate" || name=="zlib_encode" {
+        let explicit=name=="zlib_encode"
+        let pos=if explicit { 2u64 } else { 1u64 }
+        let level=if args.items.len()>pos { args.at(pos).int() } else { -1i64 }
+        if level< -1 || level>9 { return boolean(false) }
+        let amount=if level<0 { 6u8 } else { level.to_u8() }
+        let encoding=if explicit { args.at(1).int() } else if args.items.len()>2 { args.at(2).int() }
+            else if name=="gzencode" { 31i64 } else if name=="gzdeflate" { -15i64 } else { 15i64 }
+        let bytes=if encoding==31 { std.compress.gzip.compress_level(data,amount) }
+            else if encoding==15 { std.compress.deflate.deflate_zlib_level(data,amount) }
+            else if encoding== -15 { std.compress.deflate.deflate_level(data,amount) }
+            else { return boolean(false) }
+        return php_bytes(bytes.view_of())
+    }
+    let max=args.at(1).int()
+    if max<0 { return boolean(false) }
+    let limit=if max==0 { 16777216u64 } else { std.num.min(max.to_u64(),16777216u64) }
+    let options=std.compress.deflate.Options {max_out:limit}
+    let auto=name=="zlib_decode"
+    if name=="gzdecode" || auto && data.len()>=2 && data[0]==31 && data[1]==139 {
+        let bytes=std.compress.gzip.decompress(data,limit) ?? return boolean(false)
+        return php_bytes(bytes.view_of())
+    }
+    if name=="gzuncompress" || auto {
+        if (try std.compress.deflate.inflate_zlib(data,options)) is .Ok(bytes) { return php_bytes(bytes.view_of()) }
+        if !auto { return boolean(false) }
+    }
+    let bytes=std.compress.deflate.inflate(data,options) ?? return boolean(false)
+    php_bytes(bytes.view_of())
+}
+
+test "PHP reads zlib, gzip and raw deflate streams and enforces output limits" {
+    provide { std.sys.Host, NoSite } {
+        let vm=Machine.new()
+        let out=vm.run_source(r#"<?php
+            $s="tea\0é";
+            return [gzuncompress(hex2bin("789c2b494d6438bc1200086a02a7"))===$s,
+                gzdecode(hex2bin("1f8b08000000000000032b494d6438bc1200ee19e4bc06000000"))===$s,
+                gzinflate(hex2bin("2b494d6438bc1200"))===$s,
+                zlib_decode(gzcompress($s))===$s,gzinflate(gzdeflate($s))===$s,
+                gzdecode(gzencode($s,6,FORCE_GZIP))===$s,zlib_decode(zlib_encode($s,ZLIB_ENCODING_RAW))===$s,
+                gzuncompress("plain"),gzdecode(gzencode($s),3)];
+        "#,"compression.php")?
+        assert out.json()=="[true,true,true,true,true,true,true,false,false]"
+    }
+}
