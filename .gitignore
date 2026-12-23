@@ -1,0 +1,12 @@
+.blood/
+bin/
+data/
+.env
+.env.*
+!.env.example
+*.db
+*.db-*
+*.sqlite*
+*.log
+package-cache/
+wp-content/
