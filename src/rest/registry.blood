@@ -9,6 +9,7 @@ pub struct ApiRoute {
     prefix: str
     groups: Vec<str>
     verbs: Vec<str>
+    batch: bool = false
     matcher: Vec<regex.PcreMatcher> = []
 }
 
@@ -78,6 +79,17 @@ priv const THEME_SLUG: str = r#"[^\/:<>\*\?"\|]+(?:\/[^\/:<>\*\?"\|]+)?"#
 priv fn Registry.resource(mut reg: Registry, base: str, key: str) fails { DbError } {
     reg.v2("/$base","GET POST")?
     reg.v2("/$base/(?P<id>$key)",EDIT_METHODS)?
+    // Explicit opt-in belongs to the collection and single-item endpoints,
+    // never to descendants such as password, revision and media operations.
+    match base {
+        "posts" | "pages" | "menu-items" | "blocks" | "navigation" | "categories" |
+        "tags" | "menus" | "wp_pattern_category" | "users" | "widgets" => {
+            let n=reg.routes.len()
+            reg.routes[n-2].batch=true
+            reg.routes[n-1].batch=true
+        }
+        _ => ()
+    }
 }
 
 priv fn Registry.history(mut reg: Registry, base: str, key: str, revisions: bool, autosaves: bool) fails { DbError } {
@@ -147,9 +159,11 @@ pub fn core_routes() -> Registry fails { DbError } {
         reg.v2("/$base/(?P<id>$template_key)",EDIT_METHODS)?
     }
     reg.history("global-styles",NUMERIC,true,false)?
+    let global_styles=reg.routes.len()
     reg.v2(r"/global-styles/themes/(?P<stylesheet>[\/\s%\w\.\(\)\[\]\@_\-]+)/variations","GET")?
     reg.v2("/global-styles/themes/(?P<stylesheet>$THEME_SLUG)","GET")?
     reg.v2(r"/global-styles/(?P<id>[\/\d+]+)","GET POST,PUT,PATCH")?
+    for i in global_styles..reg.routes.len() { reg.routes[i].batch=true }
     reg.resource("font-families",NUMERIC)?
     let faces = "/font-families/(?P<font_family_id>$NUMERIC)/font-faces"
     reg.v2(faces,"GET POST")?

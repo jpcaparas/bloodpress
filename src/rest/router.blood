@@ -14,16 +14,18 @@ pub fn api_request(reg: Registry, site: Site, req: Request, route: str, mut vm: 
     if !reg.routes[i].accepts(req.method) { return no_route() }
     let path = std.text.trim_matches(route,"/").split("/")
     if req.method is .Options {
-        let can_read = reg.routes[i].verbs.contains("GET") && editorial_permission(path,req).is_none() && route != "/wp/v2/comments"
-        return rest_ok(reg.routes[i].describe(site,true)).allowed(if can_read { "GET" } else { "" })
+        if route=="/batch/v1" { return rest_ok(reg.routes[i].describe(site,true)).allowed("POST") }
+        let allow=reg.routes[i].read_allow(req,path)?
+        return rest_ok(reg.routes[i].describe(site,true)).allowed(allow)
     }
     if route == "/" { return discovery(reg,site,"") }
+    if route == "/batch/v1" { return vm.batch(reg,site,req)? }
     if reg.namespaces.contains(std.text.trim_matches(route,"/")) { return discovery(reg,site,reg.routes[i].ns) }
     if reg.routes[i].ns == "oembed/1.0" {
         return vm.rest_oembed(site,req,route.ends_with("/proxy"))?
     }
     if route == "/wp/v2/settings" { return rest_settings(req)? }
-    if req.is_read() && editorial_permission(path,req) is .Some(denial) { return denial }
+    if (req.is_read() || route=="/wp/v2/widgets") && editorial_permission(path,req) is .Some(denial) { return denial }
     if path.len() >= 3 && path[0] == "wp" && path[1] == "v2" {
         let id: Option<u64> = if path.len() == 4 && digits(path[3]) { .Some(number(path[3])) } else { .None }
         if path.len() <= 4 && req.is_read() && (path[2] == "taxonomies" || path[2] == "types" || path[2] == "statuses") { return catalog(site,req,path[2],path.get_cloned(3) ?? "") }
@@ -52,6 +54,7 @@ pub fn api_request(reg: Registry, site: Site, req: Request, route: str, mut vm: 
                 let kind=match path[2] {
                     "posts" => "post"
                     "pages" => "page"
+                    "menu-items" => "nav_menu_item"
                     "blocks" => "wp_block"
                     "navigation" => "wp_navigation"
                     _ => ""

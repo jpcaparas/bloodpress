@@ -11,6 +11,7 @@ pub fn posts_base(kind: str) -> str {
         "page" => "pages"
         "attachment" => "media"
         "wp_navigation" => "navigation"
+        "nav_menu_item" => "menu-items"
         "wp_block" => "blocks"
         _ => kind.clone()
     }
@@ -23,7 +24,7 @@ pub fn Post.api_link(p: Post, site: Site) -> str {
 pub fn Request.can_collection(req: Request, kind: str) -> bool {
     match kind {
         "page" => req.can("edit_pages")
-        "wp_navigation" | "wp_template" | "wp_template_part" => req.can("edit_theme_options")
+        "nav_menu_item" | "wp_navigation" | "wp_template" | "wp_template_part" => req.can("edit_theme_options")
         "attachment" => req.can("upload_files")
         _ => req.can("edit_posts")
     }

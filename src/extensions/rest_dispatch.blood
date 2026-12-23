@@ -58,6 +58,12 @@ priv fn Machine.serve_callback(mut vm: Machine, route: str, endpoint: Val, captu
     if vm.req.bad_body { return bad_json().allowed(allow) }
     let req = vm.request_object(route,captures,endpoint)
     if vm.validate_request(req,endpoint.get("args"))? is .Some(bad) { return bad.allowed(allow) }
+    vm.checked_callback(req,endpoint,allow)?
+}
+
+/// Run permission and callback hooks only after argument validation has
+/// finished, including when a batch has a separate validation phase.
+pub fn Machine.checked_callback(mut vm: Machine, req: Val, endpoint: Val, allow: str) -> Rest needs { PhpHost } fails { PhpError } {
     let access = endpoint.get("permission_callback")
     if access.truth() {
         let answer = vm.invoke(access,arr([req.clone()]))?
@@ -70,7 +76,7 @@ priv fn Machine.serve_callback(mut vm: Machine, route: str, endpoint: Val, captu
     if !cb.truth() { return rest_error(500,"rest_invalid_handler","No callback for this route.") }
     let value = vm.apply("rest_request_before_callbacks",arr([null(),endpoint.clone(),req.clone()]),true)?
     if value.kind is .Null { value = vm.invoke(cb,arr([req.clone()]))? }
-    value = vm.apply("rest_request_after_callbacks",arr([value,endpoint.clone(),req]),true)?
+    value = vm.apply("rest_request_after_callbacks",arr([value,endpoint.clone(),req.clone()]),true)?
     vm.handle_exception()?
     vm.as_rest(value,allow)
 }
@@ -96,13 +102,18 @@ pub fn Machine.custom_rest(mut vm: Machine, reg: Registry, route: str) -> Option
 pub fn Machine.rest_response(mut vm: Machine, reg: Registry, route: str) -> Rest needs { PhpHost } fails { DbError, PhpError } {
     let server = vm.instance("WP_REST_Server",object())
     let _ = vm.apply("rest_api_init",arr([server.clone()]),false)?
+    vm.rest_dispatch(reg,route,server)?
+}
+
+pub fn Machine.rest_dispatch(mut vm: Machine, reg: Registry, route: str, server: Val, item: BatchItem = BatchItem {}) -> Rest needs { PhpHost } fails { DbError, PhpError } {
     let url=array()
     let parts=route.split("/")
     if parts.len()==5 && digits(parts[4]) { url.put("id",text(parts[4])) }
-    let req = vm.request_object(route,url,array())
+    let req = if item.checked.kind is .Handle { item.checked.clone() } else { vm.request_object(route,url,array()) }
     let before = vm.apply("rest_pre_dispatch",arr([null(),server.clone(),req.clone()]),true)?
     let result = if !(before.kind is .Null) { vm.as_rest(before,"") }
-        else if vm.custom_rest(reg,route)? is .Some(response) { response }
+        else if item.checked.kind is .Handle { vm.checked_callback(req,item.endpoint,item.allow)? }
+        else if item.path.is_empty() && vm.custom_rest(reg,route)? is .Some(response) { response }
         else if extension_route(route) && !(vm.req.method is .Options) && reg.lookup(route).is_some() { vm.extension_rest(route)? }
         else {
             let reply=api_request(reg,vm.site.clone(),vm.req.clone(),route,mut vm,req)?
@@ -114,7 +125,7 @@ pub fn Machine.rest_response(mut vm: Machine, reg: Registry, route: str) -> Rest
     let headers = array()
     for (key,value) in result.headers { headers.put(key,text(value)) }
     let object = vm.construct_native("WP_REST_Response",arr([result.data.clone(),uint(result.status.to_u64()),headers])) ?? fail vm.error("Cannot create response")
-    let changed = vm.apply("rest_post_dispatch",arr([object,server,req]),true)?
+    let changed = vm.apply("rest_post_dispatch",arr([object,server.clone(),req]),true)?
     let out = vm.as_rest(changed,result.allow)
     out.links = result.links.clone()
     out

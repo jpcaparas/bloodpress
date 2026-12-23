@@ -113,16 +113,22 @@ pub fn Machine.finish_rest_write(mut vm: Machine, request: Val) needs { PhpHost 
     let _=vm.apply("wp_after_insert_post",arr([post.get("ID"),subject,boolean(!creating),pending.at(2)]),false)?
 }
 
+pub fn validate_post_request(req: Request, mut args: Val, kind: str) -> Option<Rest> {
+    if !(req.method is .Delete) { return validate_write(mut args,kind) }
+    let issues=Issues {}
+    issues.bool_input(args,"force")
+    if issues.any() { return .Some(issues.response()) }
+    .None
+}
+
 pub fn Machine.mutate_post(mut vm: Machine, req: Request, site: Site, kind: str, id: Option<u64>, request: Val) -> Rest needs { PhpHost } fails { DbError, PhpError } {
     if req.bad_body { return bad_json() }
     let hooks=!vm.content.is_empty()
     let rest=hooks && request.kind is .Handle
     let args = req.payload()
     let creating = id.is_none()
-    let allow = if req.can_collection(kind) { "GET, POST" } else { "GET" }
-    if !(req.method is .Delete) {
-        if validate_write(mut args,kind) is .Some(bad) { return bad.allowed(allow) }
-    }
+    let allow = if req.can_collection(kind) { "GET, POST" } else if kind=="nav_menu_item" { "" } else { "GET" }
+    if validate_post_request(req,mut args,kind) is .Some(bad) { return bad.allowed(allow) }
     let p = new_post(site,kind,req.user_id,req.now)
     if id is .Some(key) {
         let missing = rest_error(404,"rest_post_invalid_id","Invalid post ID.")

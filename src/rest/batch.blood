@@ -1,0 +1,122 @@
+namespace bloodpress
+
+/// Validation and execution are separate phases. The request object
+/// retained here also carries the values returned by PHP sanitizers.
+pub struct BatchItem {
+    path: str = ""
+    req: Request = Request {}
+    invalid: Option<Rest> = .None
+    endpoint: Val = Val {}
+    checked: Val = Val {}
+    allow: str = ""
+}
+
+priv fn batch_denied(allow: str) -> Rest {
+    rest_error(400,"rest_batch_not_allowed","The requested route does not support batch requests.").allowed(allow)
+}
+
+priv fn validate_native_item(req: Request, path: Vec<str>) -> Option<Rest> {
+    let args=req.payload()
+    let creating=path.len()==3
+    let base=path[2]
+    match base {
+        "users" => validate_user(req,args,creating)
+        "categories" | "tags" | "menus" | "wp_pattern_category" => {
+            let tax=match base {
+                "categories" => "category"
+                "tags" => "post_tag"
+                "menus" => "nav_menu"
+                _ => base.clone()
+            }
+            validate_term(req,args,tax,creating)
+        }
+        "posts" | "pages" | "navigation" | "blocks" | "menu-items" => {
+            let kind=match base {
+                "posts" => "post"
+                "pages" => "page"
+                "blocks" => "wp_block"
+                "menu-items" => "nav_menu_item"
+                _ => "wp_navigation"
+            }
+            validate_post_request(req,mut args,kind)
+        }
+        _ => .None
+    }
+}
+
+priv fn Machine.prepare_item(mut vm: Machine, reg: Registry, mut item: BatchItem) -> Option<Rest> needs { PhpHost } fails { DbError, PhpError } {
+    let route=item.path.clone()
+    if !route.starts_with("/") || route=="/batch/v1" {
+        if route=="/batch/v1" && item.req.method is .Post { return .Some(batch_denied("POST")) }
+        return .Some(no_route())
+    }
+    for i in 0..vm.routes.len() {
+        let plugin=vm.routes[i].clone()
+        let capture=plugin.params(route) ?? continue
+        for handler in plugin.endpoints.items {
+            if !endpoint_methods(handler).contains(method_name(item.req.method)) { continue }
+            item.allow=std.text.join(plugin.methods(),", ")
+            if !handler.get("allow_batch").get("v1").truth() { return .Some(batch_denied(item.allow)) }
+            item.endpoint=handler.clone()
+            item.checked=vm.request_object(route,capture,handler)
+            if vm.validate_request(item.checked,handler.get("args"))? is .Some(bad) { return .Some(bad.allowed(item.allow)) }
+            return .None
+        }
+    }
+    let i=reg.lookup(route) ?? return .Some(no_route())
+    let endpoint=reg.routes[i]
+    if !endpoint.accepts(item.req.method) { return .Some(no_route()) }
+    let parts=std.text.trim_matches(route,"/").split("/")
+    if !endpoint.batch { return .Some(batch_denied(endpoint.read_allow(item.req,parts)?)) }
+    if validate_native_item(item.req,parts) is .Some(error) { return .Some(error.allowed(endpoint.read_allow(item.req,parts)?)) }
+    .None
+}
+
+priv fn batch_entry(reply: Rest, validation_error: bool) -> Val {
+    let headers=array()
+    if !validation_error {
+        if !reply.allow.is_empty() { headers.put("Allow",text(reply.allow)) }
+        for (name,value) in reply.headers { headers.put(name,text(value)) }
+        if reply.links.len()==1 { headers.put("Link",text(reply.links[0])) }
+        else if !reply.links.is_empty() { headers.put("Link",strings(reply.links)) }
+    }
+    obj([("body",reply.data.clone()),("status",uint(reply.status.to_u64())),("headers",headers)])
+}
+
+pub fn Machine.batch(mut vm: Machine, reg: Registry, site: Site, req: Request) -> Rest needs { PhpHost } fails { DbError, PhpError } {
+    if req.bad_body { return bad_json().allowed("POST") }
+    let args=req.payload()
+    if validate_batch(args) is .Some(bad) { return bad.allowed("POST") }
+    let original=vm.req.clone()
+    errdefer { vm.req=original.clone() }
+    let items: Vec<BatchItem>=[]
+    let failed=false
+    for input in args.get("requests").items {
+        let (route,child)=req.batch_request(input)
+        let item=BatchItem {path:route,req:child}
+        vm.req=item.req.clone()
+        let error=vm.prepare_item(reg,mut item)?
+        if error.is_some() { failed=true }
+        item.invalid=error
+        items.push(item)
+    }
+    let abort=failed && args.str_at("validation")=="require-all-validate"
+    let output=object()
+    let results=array()
+    let active=!vm.frames.is_empty()
+    let server=if active { vm.instance("WP_REST_Server",object()) } else { null() }
+    if abort { output.put("failed",text("validation")) }
+    for item in items {
+        if item.invalid is .Some(bad) { results.push(batch_entry(bad,abort)); continue }
+        if abort { results.push(null()); continue }
+        vm.req=item.req.clone()
+        // Dispatch through the same write handlers as ordinary requests.
+        // Each one checks authorization before applying any changes.
+        let reply=if active { vm.rest_dispatch(reg,item.path,server,item)? }
+            else { api_request(reg,site,item.req,item.path,mut vm,null())? }
+        results.push(batch_entry(reply,false))
+    }
+    vm.req=original
+    output.put("responses",results)
+    Rest {status:207,allow:"POST",data:output}
+}

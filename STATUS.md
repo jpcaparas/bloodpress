@@ -115,6 +115,12 @@ is still unverified.
   revisions, autosaves and edit-context fields. Schema discovery, validation
   and authenticated responses still have gaps. The route registry
   advertises methods separately from which handlers are complete.
+- `POST /wp-json/batch/v1` accepts up to 25 POST, PATCH, PUT or DELETE
+  requests. Routes must opt in. Each item keeps the outer identity and
+  checks its own permissions. `require-all-validate` stops before dispatch
+  on a route or input error. A later permission or storage error can still
+  leave earlier writes in place. Checks include creating, publishing,
+  editing and deleting a post as an administrator, plus PHP endpoints.
 - Public posts and pages advertise JSON and XML oEmbed data and a
   responsive embed document. The public provider serves local content.
   Editors can discover remote JSON providers when both the site and the

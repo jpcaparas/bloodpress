@@ -1,6 +1,6 @@
 namespace bloodpress
 
-priv fn validate_user(req: Request, args: Val, creating: bool) -> Option<Rest> {
+pub fn validate_user(req: Request, args: Val, creating: bool) -> Option<Rest> {
     let issues = Issues {}
     if req.method is .Delete {
         if req.missing(["reassign"]) is .Some(error) { return .Some(error) }

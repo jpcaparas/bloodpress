@@ -54,18 +54,23 @@ priv fn term_changes(req: Request, site: Site, move term: Term, args: Val) -> Re
     result
 }
 
-pub fn mutate_term(req: Request, site: Site, tax: str, id: Option<u64>) -> Rest needs { Db } fails { DbError } {
-    let key = id ?? 0
-    let allow = req.term_allow(tax,id.is_some())
-    let args = req.payload()
-    if id.is_none() && !args.has("name") { return missing_args(["name"]).allowed(allow) }
+pub fn validate_term(req: Request, args: Val, tax: str, creating: bool) -> Option<Rest> {
+    if creating && !args.has("name") { return .Some(missing_args(["name"])) }
     let issues = Issues {}
     if req.method is .Delete { issues.bool_input(args,"force") }
     else {
         for field in ["description","name","slug"] { issues.str_input(args,field) }
         if tax == "category" { issues.int_input(args,"parent") }
     }
-    if issues.any() { return issues.response().allowed(allow) }
+    if issues.any() { return .Some(issues.response()) }
+    .None
+}
+
+pub fn mutate_term(req: Request, site: Site, tax: str, id: Option<u64>) -> Rest needs { Db } fails { DbError } {
+    let key = id ?? 0
+    let allow = req.term_allow(tax,id.is_some())
+    let args = req.payload()
+    if validate_term(req,args,tax,id.is_none()) is .Some(bad) { return bad.allowed(allow) }
     let term = Term {id:0,taxonomy:tax.clone(),slug:"",name:"",description:"",count:0,parent:0}
     if id.is_some() {
         let missing = rest_error(404,"rest_term_invalid","Term does not exist.")

@@ -1,0 +1,109 @@
+namespace bloodpress
+
+pub const BATCH_LIMIT: u64 = 25
+
+pub fn batch_schema() -> Val {
+    let method=obj([("type",text("string")),("enum",strings(["POST","PUT","PATCH","DELETE"])),("default",text("POST"))])
+    let path=obj([("type",text("string")),("required",boolean(true))])
+    let body=obj([("type",text("object")),("properties",array()),("additionalProperties",boolean(true))])
+    let header=obj([("type",strings(["string","array"])),("items",obj([("type",text("string"))]))])
+    let headers=obj([("type",text("object")),("properties",array()),("additionalProperties",header)])
+    let fields=obj([("method",method),("path",path),("body",body),("headers",headers)])
+    let item=obj([("type",text("object")),("properties",fields)])
+    obj([("type",text("array")),("maxItems",uint(BATCH_LIMIT)),("items",item),("required",boolean(true))])
+}
+
+priv fn Issues.batch_items(mut issues: Issues, requests: Val) {
+    if requests.items.len()>BATCH_LIMIT {
+        issues.add("requests","rest_too_many_items","requests must contain at most $BATCH_LIMIT items.",null())
+        return
+    }
+    if !(requests.kind is .Array | .Object) && !requests.data.is_empty() {
+        issues.type_error("requests","requests[0]","object")
+        return
+    }
+    for i in 0..requests.items.len() {
+        let item=requests.items[i]
+        let label="requests[$i]"
+        if !(item.kind is .Object | .Array) { issues.type_error("requests",label,"object"); return }
+        if !item.has("path") {
+            issues.add("requests","rest_property_required","path is a required property of $label.",null())
+            return
+        }
+        for j in 0..item.keys.len() {
+            let key=item.keys[j]
+            let data=item.items[j]
+            let name="$label[$key]"
+            if (key=="method" || key=="path") && !(data.kind is .Text) {
+                issues.type_error("requests",name,"string")
+                return
+            }
+            if key=="method" {
+                match data.data {
+                    "POST" | "PATCH" | "PUT" | "DELETE" => ()
+                    _ => {
+                        issues.add("requests","rest_not_in_enum","$name is not one of POST, PUT, PATCH, and DELETE.",null())
+                        return
+                    }
+                }
+            }
+            if (key=="headers" || key=="body") && !(data.kind is .Object | .Array) {
+                issues.type_error("requests",name,"object")
+                return
+            }
+            if key=="headers" {
+                for h in 0..data.keys.len() {
+                    let values=data.items[h]
+                    for v in 0..values.items.len() {
+                        if !(values.items[v].kind is .Text) {
+                            issues.type_error("requests","$name[${data.keys[h]}][$v]","string")
+                            return
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+pub fn validate_batch(args: Val) -> Option<Rest> {
+    if args.get("requests").kind is .Null { return .Some(missing_args(["requests"])) }
+    let issues=Issues {}
+    if args.has("validation") && !(args.get("validation").kind is .Text) { issues.type_error("validation","validation","string") }
+    else { issues.enum_input(args,"validation",["require-all-validate","normal"]) }
+    issues.batch_items(args.get("requests"))
+    if issues.any() { return .Some(issues.response()) }
+    .None
+}
+
+/// Authentication comes from the outer REST request. A nested request
+/// supplies its own parameters and headers, never a second sign-in.
+pub fn Request.batch_request(parent: Request, item: Val) -> (str,Request) {
+    let path=item.str_at("path")
+    if path.contains("://") && (try std.url.parse(path)) is .Ok(url) {
+        path=url.path.clone()
+        if url.query is .Some(q) { path.push("?$q") }
+    }
+    let end=path.find("#") ?? path.len()
+    let start=std.num.min(path.find("?") ?? end,end)
+    let query=if start<end { path[start+1..end].clone() } else { "" }
+    let route=path[0..start].clone()
+    let method:http.Method=match item.str_at("method") {
+        "DELETE" => .Delete
+        "PUT" => .Put
+        "PATCH" => .Patch
+        _ => .Post
+    }
+    let headers=object()
+    let raw=item.get("headers")
+    for i in 0..raw.keys.len() {
+        let key=std.text.lower(raw.keys[i]).replace("-","_")
+        let value=raw.items[i]
+        headers.put(key,if value.kind is .Array | .Object { value.php_array() } else { arr([text(value.php_string())]) })
+    }
+    let req=Request {method,path:"/wp-json$route",original_path:"/wp-json$route",query_string:query.clone(),
+        params:http.Form.parse(query),json:item.get("body"),headers,ip:parent.ip.clone(),user_agent:parent.user_agent.clone(),
+        user_id:parent.user_id,roles:parent.roles.clone(),caps:parent.caps.clone(),now:parent.now,
+        token:parent.token.clone(),app_uuid:parent.app_uuid.clone(),rest_nonce:parent.rest_nonce.clone()}
+    (route,req)
+}

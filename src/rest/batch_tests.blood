@@ -1,0 +1,83 @@
+namespace bloodpress
+
+test "batch validation precedes all writes and ordinary requests retain separate permissions" {
+    provide { std.sys.Host } {
+        let tmp=std.r#test.TempDir.with_prefix("bp-batch")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let cfg=Config {sqlite:"${tmp.path()}/db.sqlite",prefix:"paper_",writable:true,demo_password:"test account",url:"https://news.example"}
+        prepare_demo(cfg)?
+        provide { PluginTransport.Offline, SQLite(cfg) } {
+            let site=Site.load(cfg)?
+            let reg=core_routes()?
+            let vm=Machine {}
+            let body=parse_json(r#"{"validation":"require-all-validate","requests":[
+                {"path":"/wp/v2/posts","body":{"title":"The long way","status":"draft"}},
+                {"method":"PATCH","path":"/wp/v2/posts/1","body":{"status":"unknown"}},
+                {"path":"/wp/v2/categories","body":{"name":"Field research"}}
+            ]}"#) ?? fail DbError.Missing
+            let req=Request {path:"/wp-json/batch/v1",method:.Post,json:body.clone(),now:std.sys.Clock.wall().ns}
+            req.identify(site,1)?
+            let bad=api_request(reg,site,req,"/batch/v1",mut vm,null())?
+            assert bad.status==207 && bad.data.str_at("failed")=="validation"
+            let failed=bad.data.get("responses")
+            assert failed.at(0).kind is .Null && failed.at(1).str_at("status")=="400" && failed.at(2).kind is .Null
+            assert scalar("SELECT COUNT(*) FROM paper_posts WHERE post_title='The long way'",[])? == "0"
+            assert scalar("SELECT COUNT(*) FROM paper_terms WHERE name='Field research'",[])? == "0"
+            body.put("validation",text("normal"))
+            req.json=body.clone()
+            let done=api_request(reg,site,req,"/batch/v1",mut vm,null())?
+            let results=done.data.get("responses")
+            assert done.status==207 && results.at(0).str_at("status")=="201"
+            assert results.at(1).str_at("status")=="400" && results.at(2).str_at("status")=="201"
+            assert scalar("SELECT post_status FROM paper_posts WHERE post_type='post' AND post_title='The long way'",[])? == "draft"
+            assert scalar("SELECT COUNT(*) FROM paper_terms WHERE name='Field research'",[])? == "1"
+            let before=scalar("SELECT COUNT(*) FROM paper_posts",[])?
+            assert scalar("SELECT COUNT(*) FROM paper_posts WHERE post_type='revision' AND post_title='The long way'",[])? == "1"
+            let guest=Request {method:.Post,json:body}
+            let denied=vm.batch(reg,site,guest)?.data.get("responses")
+            assert denied.at(0).str_at("status")=="401" && denied.at(2).str_at("status")=="401"
+            assert scalar("SELECT COUNT(*) FROM paper_posts WHERE post_type='post' AND post_title='The long way'",[])? == "1"
+            assert scalar("SELECT COUNT(*) FROM paper_posts",[])? == before
+            let many=array()
+            for _ in 0..26 { many.push(obj([("path",text("/wp/v2/posts"))])) }
+            req.json=obj([("requests",many)])
+            assert vm.batch(reg,site,req)?.status==400
+        }
+    }
+}
+
+test "batch callbacks require opt-in, sanitize once, and see their own request" {
+    provide { std.sys.Host, NoSite } {
+        let vm=Machine.new()
+        let _=vm.run_source(r#"<?php
+            $checks=0;
+            $call=[
+                'methods'=>'POST',
+                'args'=>['n'=>['required'=>true,'sanitize_callback'=>function($v){global $checks; $checks++;return (int)$v+1;}]],
+                'permission_callback'=>function($r){return $r->get_header('x-note') === 'ok';},
+                'callback'=>function($r){return ['count'=>$r['n'],'slug'=>$r['slug'],'query'=>$r['area']];}
+            ];
+            register_rest_route('journal/v1','single',$call);
+            $call['allow_batch']=['v1'=>true];
+            register_rest_route('journal/v1','mark/(?P<slug>[a-z]+)',$call);
+        "#,"routes.php")?
+        let reg=core_routes()?
+        let json=parse_json(r#"{"requests":[
+            {"path":"/journal/v1/mark/street?area=north","headers":{"X-Note":"ok"},"body":{"n":3}},
+            {"path":"/journal/v1/mark/sea","body":{"n":9}},
+            {"path":"/journal/v1/single","body":{"n":7}},
+            {"path":"/batch/v1"},
+            {"path":"/journal/v1/mark/missing"}
+        ]}"#) ?? fail DbError.Missing
+        vm.req=Request {method:.Post,path:"/wp-json/batch/v1",json}
+        let reply=vm.rest_response(reg,"/batch/v1")?
+        let r=reply.data.get("responses")
+        assert r.at(0).str_at("status")=="200" && r.at(0).get("body").str_at("count")=="4"
+        assert r.at(0).get("body").str_at("slug")=="street" && r.at(0).get("body").str_at("query")=="north"
+        assert r.at(1).str_at("status")=="401"
+        assert r.at(2).get("body").str_at("code")=="rest_batch_not_allowed"
+        assert r.at(3).get("body").str_at("code")=="rest_batch_not_allowed"
+        assert r.at(4).get("body").str_at("code")=="rest_missing_callback_param"
+        assert vm.get_global("checks").data=="2" && vm.req.path=="/wp-json/batch/v1"
+    }
+}

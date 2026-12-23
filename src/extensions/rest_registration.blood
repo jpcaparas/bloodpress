@@ -109,7 +109,9 @@ pub fn PhpRoute.description(r: PhpRoute, site: Site) -> Val {
             }
             schema.put(fields.keys[i],field)
         }
-        endpoints.push(obj([("methods",strings(endpoint_methods(endpoint))),("args",schema)]))
+        let described=obj([("methods",strings(endpoint_methods(endpoint))),("args",schema)])
+        if endpoint.get("allow_batch").get("v1").truth() { described.put("allow_batch",endpoint.get("allow_batch")) }
+        endpoints.push(described)
     }
     let result = obj([("namespace",text(r.ns)),("methods",strings(r.methods())),("endpoints",endpoints)])
     if !r.pattern.contains("(") {

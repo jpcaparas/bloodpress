@@ -188,7 +188,7 @@ priv fn ApiRoute.arguments(route: ApiRoute, group: str) -> Val {
     }
     if path == "/batch/v1" {
         args.put("validation",enum_arg(["require-all-validate","normal"],"normal"))
-        args.put("requests",argument("array",true))
+        args.put("requests",batch_schema())
         return args
     }
     if path.ends_with("/url-details") || route.ns == "oembed/1.0" {
@@ -251,7 +251,9 @@ priv fn ApiRoute.arguments(route: ApiRoute, group: str) -> Val {
 pub fn ApiRoute.describe(route: ApiRoute, site: Site, full: bool) -> Val {
     let endpoints = array()
     for group in route.groups {
-        endpoints.push(obj([("methods",strings(group.split(","))), ("args",route.arguments(group))]))
+        let endpoint=obj([("methods",strings(group.split(","))), ("args",route.arguments(group))])
+        if route.batch { endpoint.put("allow_batch",obj([("v1",boolean(true))])) }
+        endpoints.push(endpoint)
     }
     let description = obj([("namespace",text(route.ns)),("methods",strings(route.verbs)),("endpoints",endpoints)])
     if route.matcher.is_empty() {

@@ -101,7 +101,9 @@ Compose secrets directory private.
 - `src/rest/` holds route definitions, input validation and resource handlers.
   Check permissions on every action. The registry alone only advertises a route.
   See the [route guide](.agents/skills/add-rest-route/SKILL.md) for a plugin
-  endpoint and the native dispatch checklist.
+  endpoint and the native dispatch checklist. `batch.blood` validates all
+  items before dispatch. Opt in with `allow_batch` only on routes that can
+  safely run more than once in a request and validate each item separately.
 - `src/admin/` serves the desk using `assets/desk.css` and `assets/desk.js`.
   Small forms use the authenticated REST helper in `desk.js`.
   The editor keeps its block codec in `assets/block-codec.js` and its controls
