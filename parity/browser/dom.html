@@ -18,6 +18,10 @@ jQuery(async $=>{
   check(fields.length===4 && fields.filter(":checkbox:checked").val()==="one","Form selectors");
   check(fields.not("select").last().prev().is(":checked"),"Traversal");
   check(fields.first().data("tagId")===24,"Read data attributes");
+  const template=fields.first().clone();
+  check(template instanceof $ && template.data("instance")===undefined,"Recognize cloned selections");
+  template.attr("data-tag-id","new");
+  check(template.data().tagId==="new","A single lookup leaves unrelated attributes live");
   fields.first().val((i,old)=>old+"!").data("post",{id:7});
   check(fields.eq(0).data("post").id===7,"Keep node data between selections");
   fields.last().val(["a","b"]);
@@ -29,6 +33,14 @@ jQuery(async $=>{
   button.trigger("click",[1]).trigger("click.editor",[2]);
   panel.off(".editor");
   button.trigger("click");
+  const targets=[];
+  panel.on("probe","button",{ref:7},function(event){
+    event.preventDefault();
+    targets.push(event.currentTarget===this && event.delegateTarget===panel[0] &&
+      event.originalEvent.defaultPrevented && event.data.ref===7 && event.target.nodeName);
+  });
+  button.trigger("probe").append("<i></i>").find("i").trigger("probe");
+  check(targets.join(",")==="BUTTON,I","Matched elements, original click targets and event data");
   check(JSON.stringify(log)==='[["publish",1],"once",["publish",2]]',"Event namespaces, delegates and removal");
   check($(".missing").closest("form").length===0,"Empty selection");
   check($("button").wrap("<div class=actions></div>").parent().is(".actions"),"Wrap a control");

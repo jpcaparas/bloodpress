@@ -193,13 +193,13 @@
       if (name && typeof name==="object") return assign(this,"data",name);
       if (!arguments.length) return this.length ? dataFor(this[0]) : undefined;
       const key=camel(name);
-      if (arguments.length===1) return this.length ? dataFor(this[0])[key] : undefined;
-      return this.each(function(){dataFor(this)[key]=value;});
+      if (arguments.length===1) return this.length ? dataFor(this[0],key)[key] : undefined;
+      return this.each(function(){dataFor(this,null)[key]=value;});
     }
     removeData(name) {
       return this.each(function(){
         if (name==null) values.delete(this);
-        else for (const key of words(name)) delete dataFor(this)[camel(key)];
+        else for (const key of words(name)) delete dataFor(this,null)[camel(key)];
       });
     }
     serializeArray() {
@@ -247,19 +247,22 @@
     for (const [key,value] of Object.entries(source)) nodes[operation](key,value);
     return nodes;
   }
-  function dataFor(node) {
-    if (!values.has(node)) {
-      const record=Object.create(null);
-      for (const [name,raw] of Object.entries(node.dataset ?? {})) {
+  function dataFor(node,key) {
+    if (!values.has(node)) values.set(node,Object.create(null));
+    const record=values.get(node);
+    if (key!==null && (key===undefined || !(key in record))) {
+      const attrs=node.dataset ?? {};
+      for (const name of key===undefined ? Object.keys(attrs) : [key]) {
+        if (name in record || !Object.hasOwn(attrs,name)) continue;
+        const raw=attrs[name];
         let value=raw;
         if (/^(true|false|null|\{|\[)/.test(raw) || String(Number(raw))===raw) {
           try { value=JSON.parse(raw); } catch {}
         }
         record[name]=value;
       }
-      values.set(node,record);
     }
-    return values.get(node);
+    return record;
   }
   function insert(group,method,sources) {
     return group.each(function(i){
@@ -281,6 +284,21 @@
   function parseEvent(name) {
     const [type,...ns]=name.split(".");
     return {type,ns:ns.sort()};
+  }
+  // A delegated handler sees the matched element as currentTarget. Keep the
+  // real event intact for other handlers and bind native methods to it.
+  const originals=new WeakMap();
+  function delegated(event,element,root,data) {
+    const view=new Proxy(event,{get(target,name){
+      if (name==="currentTarget") return element;
+      if (name==="delegateTarget") return root;
+      if (name==="data") return data;
+      if (name==="originalEvent") return target;
+      const value=Reflect.get(target,name,target);
+      return typeof value==="function" ? value.bind(target) : value;
+    }});
+    originals.set(view,event);
+    return view;
   }
   function bind(group,once,events,selector,data,fn) {
     if (events && typeof events==="object") {
@@ -314,7 +332,8 @@
           event.data=data;
           event.delegateTarget=root;
           event.isDefaultPrevented=()=>event.defaultPrevented;
-          const result=fn===false ? false : fn.call(el,event,...(event.bpArgs ?? []));
+          const argument=selector ? delegated(event,el,root,data) : event;
+          const result=fn===false ? false : fn.call(el,argument,...(event.bpArgs ?? []));
           if (result===false) { event.preventDefault(); event.stopPropagation(); }
           if (result!==undefined) event.result=result;
         };
@@ -333,7 +352,7 @@
       return node[event]();
     }
     const {type,ns}=parseEvent(typeof event==="string" ? event : event.type);
-    const e=event instanceof Event ? event : new CustomEvent(type,{cancelable:true,bubbles,detail:data});
+    const e=event instanceof Event ? (originals.get(event) ?? event) : new CustomEvent(type,{cancelable:true,bubbles,detail:data});
     if (!(event instanceof Event)) e.bpNamespace=ns;
     e.bpArgs=data==null ? [] : [].concat(data);
     node.dispatchEvent(e);
@@ -553,7 +572,7 @@
       return select.ajax({url,method,data,success,dataType});
     };
   }
-  select.fn = Nodes.prototype;
+  select.fn = select.prototype = Nodes.prototype;
   select.fn.extend=select.extend;
   select.fn.jquery="3.7.1-compat";
   select.isFunction=value=>typeof value==="function";
