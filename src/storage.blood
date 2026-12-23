@@ -1,0 +1,91 @@
+namespace bloodpress
+
+pub struct Config {
+    host: str = "127.0.0.1"
+    port: u16 = 3306
+    database: str = "wp"
+    user: str = "wp"
+    password: str = ""
+    prefix: str = "wp_"
+    sqlite: str = ""
+    writable: bool = false
+    url: str = ""
+    content: str = "wp-content"
+}
+
+pub fn env(key: str, fallback: str) -> str needs { std.sys.Env } {
+    std.sys.Env.var(key) ?? fallback.clone()
+}
+
+pub fn number(s: str) -> u64 { std.num.parse_u64(s) ?? 0 }
+
+pub fn identifier(s: str) -> bool {
+    if s.is_empty() || s.len() > 48 { return false }
+    for c in s.chars() {
+        if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '_') { return false }
+    }
+    true
+}
+
+pub fn config() -> Config needs { std.sys.Env } fails { DbError } {
+    let prefix = env("BP_TABLE_PREFIX", "wp_")
+    let port = number(env("BP_DB_PORT", "3306"))
+    if !identifier(prefix) || port == 0 || port > 65535 { fail .Configuration }
+    Config {
+        host: env("BP_DB_HOST", "127.0.0.1")
+        port: port.to_u16()
+        database: env("BP_DB_NAME", "wp")
+        user: env("BP_DB_USER", "wp")
+        password: env("BP_DB_PASSWORD", "")
+        prefix
+        sqlite: env("BP_SQLITE", "")
+        writable: env("BP_WRITE", "") == "1"
+        url: env("BP_URL", "")
+        content: env("BP_CONTENT", "wp-content")
+    }
+}
+
+@derive(Show)
+pub enum DbError {
+    Configuration
+    Transport
+    Protocol
+    Server(u16)
+    ReadOnly
+    TooLarge
+    Parameters
+    Encoding
+    Missing
+}
+
+pub struct Table {
+    columns: Vec<str> = []
+    rows: Vec<Vec<str>> = []
+    affected: u64 = 0
+    inserted: u64 = 0
+}
+
+pub service Db {
+    fn query(sql: str, params: Vec<str>) -> Table fails { DbError }
+    fn prefix() -> str
+    fn writable() -> bool
+    fn sqlite() -> bool
+}
+
+pub fn query(sql: str, params: Vec<str>) -> Vec<Vec<str>> needs { Db } fails { DbError } {
+    Db.query(sql, params)?.rows
+}
+
+pub fn scalar(sql: str, params: Vec<str>) -> str needs { Db } fails { DbError } {
+    let rows = query(sql, params)?
+    if rows.is_empty() || rows[0].is_empty() { return "" }
+    rows[0][0].clone()
+}
+
+test "table prefixes only contain identifier characters" {
+    assert identifier("site_133_")
+    assert !identifier("db.test")
+    assert !identifier("wp_\n")
+    assert !identifier("wp_\u{e9}")
+    assert !identifier("")
+}

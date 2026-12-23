@@ -1,0 +1,20 @@
+namespace bloodpress
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        try {
+            let cfg = config()?
+            provide { MySQL(cfg) } {
+                let name = scalar("SELECT option_value FROM ${Db.prefix()}options WHERE option_name = ?", ["blogname"])?
+                std.sys.Stdio.write_out("$name\n")?
+            }
+            0
+        } catch {
+            std.sys.IoError { .. } => 1
+            e => {
+                std.sys.Stdio.eprintln("Database error: $e")
+                1
+            }
+        }
+    }
+}

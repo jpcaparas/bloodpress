@@ -1,0 +1,193 @@
+namespace bloodpress
+
+/// Protocol 4.1 with CLIENT_SECURE_CONNECTION, UTF-8 and a single result set.
+/// Bound values are hex-encoded, independent of the session's escaping mode.
+priv fn bind_mysql(sql: str, params: Vec<str>) -> str fails { DbError } {
+    if params.is_empty() { return sql.clone() }
+    let parts = sql.split("?")
+    if parts.len() != params.len() + 1 { fail .Parameters }
+    let out = parts[0].clone()
+    for i in 0..params.len() {
+        out.push("_utf8mb4 X'")
+        std.enc.push_hex(mut out, params[i], params[i].len())
+        out.push("'")
+        out.push(parts[i + 1])
+    }
+    out
+}
+
+priv struct Packets {
+    data: std.bytes.Bytes
+    offset: u64 = 0
+    seq: u64 = 0
+}
+
+priv fn Packets.fill(mut p: Packets, fd: std.os.Fd, n: u64) needs { std.sys.Net } fails { DbError } {
+    while p.data.len() - p.offset < n {
+        if p.offset > 0 {
+            p.data.consume(p.offset)
+            p.offset = 0
+        }
+        let got = std.sys.Net.recv_upto(fd, mut p.data, 32768) ?? fail DbError.Transport
+        if got == 0 { fail .Transport }
+    }
+}
+
+priv fn Packets.next(mut p: Packets, fd: std.os.Fd) -> [u8] from { p } needs { std.sys.Net } fails { DbError } {
+    p.fill(fd, 4)?
+    let n = std.bytes.load_u24_le(p.data, p.offset).to_u64()
+    if n == 0 || n == 0xffffff { fail .TooLarge }
+    if p.data.view_of()[p.offset + 3].to_u64() != p.seq % 256 { fail .Protocol }
+    p.offset += 4
+    p.seq += 1
+    p.fill(fd, n)?
+    let start = p.offset
+    p.offset += n
+    let body = p.data.view_range(start, p.offset)
+    if body[0] == 255 && n >= 3 { fail .Server(std.bytes.load_u16_le(body, 1)) }
+    body
+}
+
+priv fn send_packet(fd: std.os.Fd, seq: u8, body: [u8]) needs { std.sys.Net } fails { DbError } {
+    if body.len() >= 0xffffff { fail .TooLarge }
+    let packet = std.bytes.Bytes.with_capacity(4 + body.len())
+    packet.push_u24_le(body.len().to_u32())
+    packet.push_byte(seq)
+    packet.push_bytes(body)
+    std.sys.Net.send(fd, packet) ?? fail DbError.Transport
+}
+
+priv fn greeting(data: [u8], cfg: Config) -> std.bytes.Bytes fails { DbError } {
+    if data.len() < 2 || data[0] != 10 { fail .Protocol }
+    let i: u64 = 1
+    while i < data.len() && data[i] != 0 { i += 1 }
+    // server version NUL, connection id, 8 nonce bytes, filler, flags,
+    // charset, status, extended flags, auth length, reserved, rest of nonce.
+    if data.len() - i < 44 { fail .Protocol }
+    let packet = std.bytes.Bytes.new()
+    packet.push_u32_le(0x0008820d)
+    packet.push_u32_le(0xffffff)
+    packet.push_byte(45)
+    for _ in 0..23 { packet.push_byte(0) }
+    packet.push_str(cfg.user)
+    packet.push_byte(0)
+    if cfg.password.is_empty() {
+        packet.push_byte(0)
+    } else {
+        let first = std.crypto.sha1(cfg.password)
+        let challenge = std.crypto.Sha1.new()
+        challenge.update(data[i + 5..i + 13])
+        challenge.update(data[i + 32..i + 44])
+        challenge.update(std.crypto.sha1(first))
+        let answer = challenge.finish()
+        packet.push_byte(20)
+        for j in 0..20 { packet.push_byte(first[j] ^ answer[j]) }
+    }
+    packet.push_str(cfg.database)
+    packet.push_byte(0)
+    packet.push_str("mysql_native_password")
+    packet.push_byte(0)
+    packet
+}
+
+priv fn mysql_close(move fd: std.os.Fd) needs { std.sys.Net } {
+    std.sys.Net.close(move fd) ?? ()
+}
+
+priv fn mysql_open(cfg: Config) -> std.os.Fd from {} needs { std.sys.Net } fails { DbError } {
+    let addr = std.sys.SocketAddr.parse_ip(cfg.host, cfg.port) ?? fail DbError.Configuration
+    let fd = std.sys.Net.connect(addr, .Some(std.os.Timespec { sec: 3, nsec: 0 })) ?? fail DbError.Transport
+    errdefer mysql_close(move fd)
+    let p = Packets { data: std.bytes.Bytes.new() }
+    let packet = greeting(p.next(fd)?, cfg)?
+    send_packet(fd, 1, packet)?
+    p.seq = 2
+    if p.next(fd)?[0] != 0 { fail .Protocol }
+    fd
+}
+
+priv fn lenenc(mut r: std.bytes.Reader) -> u64 fails { DbError } {
+    let first = r.u8() ?? fail DbError.Protocol
+    match first {
+        252 => (r.u16_le() ?? fail DbError.Protocol).to_u64()
+        253 => {
+            let lo = r.u16_le() ?? fail DbError.Protocol
+            let hi = r.u8() ?? fail DbError.Protocol
+            lo.to_u64() + hi.to_u64() * 65536
+        }
+        254 => r.u64_le() ?? fail DbError.Protocol
+        251 | 255 => fail .Protocol
+        _ => first.to_u64()
+    }
+}
+
+priv fn field_text(mut r: std.bytes.Reader) -> str fails { DbError } {
+    if r.peek_u8() is .Some(251) {
+        let _ = r.u8()
+        return ""
+    }
+    let n = lenenc(mut r)?
+    let bytes = r.take(n) ?? fail DbError.Protocol
+    std.text.from_utf8_slice(bytes) ?? fail DbError.Encoding
+}
+
+priv fn mysql_execute(fd: std.os.Fd, sql: str) -> Table needs { std.sys.Net } fails { DbError } {
+    let command = std.bytes.Bytes.with_capacity(sql.len() + 1)
+    command.push_byte(3)
+    command.push_str(sql)
+    send_packet(fd, 0, command)?
+    let p = Packets { data: std.bytes.Bytes.new(), seq: 1 }
+    let r = std.bytes.Reader.new(p.next(fd)?)
+    let n = lenenc(mut r)?
+    if n == 0 {
+        let affected = lenenc(mut r)?
+        return Table { affected, inserted: lenenc(mut r)? }
+    }
+    if n > 4096 { fail .TooLarge }
+    let result = Table {}
+    for _ in 0..n {
+        let meta = std.bytes.Reader.new(p.next(fd)?)
+        for _ in 0..4 { let _ = field_text(mut meta)? }
+        result.columns.push(field_text(mut meta)?)
+    }
+    if p.next(fd)?[0] != 254 { fail .Protocol }
+    let total: u64 = 0
+    loop {
+        let packet = p.next(fd)?
+        if packet[0] == 254 && packet.len() < 9 { break }
+        total += packet.len()
+        if total > 67108864 || result.rows.len() > 1000000 { fail .TooLarge }
+        let row: Vec<str> = Vec.with_capacity(n)
+        let reader = std.bytes.Reader.new(packet)
+        for _ in 0..n { row.push(field_text(mut reader)?) }
+        if !reader.is_empty() { fail .Protocol }
+        result.rows.push(row)
+    }
+    result
+}
+
+pub layer MySQL(cfg: Config): Db needs { std.sys.Net } fails { DbError } {
+    let fd: std.os.Fd = mysql_open(cfg)?
+    defer mysql_close(move fd)
+    fn query(sql: str, params: Vec<str>) -> Table fails { DbError } {
+        if !cfg.writable && !sql.starts_with("SELECT ") { fail .ReadOnly }
+        mysql_execute(fd, bind_mysql(sql, params)?)?
+    }
+    fn prefix() -> str { cfg.prefix.clone() }
+    fn writable() -> bool { cfg.writable }
+    fn sqlite() -> bool { false }
+}
+
+test "SQL parameters are isolated from SQL syntax" {
+    let sql = bind_mysql("SELECT ?, ?", ["L'été?\\", ""])?
+    assert sql == "SELECT _utf8mb4 X'4c27c3a974c3a93f5c', _utf8mb4 X''"
+    assert (try bind_mysql("SELECT ?", ["x", "y"])).is_err()
+}
+
+test "length-encoded integers reject short buffers" {
+    let b: Vec<u8> = [252, 0, 2, 253, 0, 1, 2, 254]
+    let r = std.bytes.Reader.new(b)
+    assert lenenc(mut r)? == 512
+    assert lenenc(mut r)? == 131328
+    assert (try lenenc(mut r)).is_err()
+}
