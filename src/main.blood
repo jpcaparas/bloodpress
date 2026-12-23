@@ -41,6 +41,7 @@ priv fn dispatch(raw: http.Request, cfg: Config, reg: Registry, keys: SigningKey
     if req.path == "/wp-login.php" { return private_page(login_page(raw,req,site,keys)?) }
     if req.admin() {
         if req.user_id == 0 { return private_page(sign_in_redirect(raw,site)) }
+        if req.path == "/wp-admin/authorize-application.php" { return private_page(authorize_app(site,req,keys)?) }
         if req.path == "/wp-admin/plugins.php" || req.path == "/wp-admin/themes.php" {
             return private_page(vm.manage_extensions(keys)?)
         }

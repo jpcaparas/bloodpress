@@ -1,0 +1,104 @@
+namespace bloodpress
+
+pub fn application_panel(site: Site, id: u64) -> str needs { Db } fails { DbError } {
+    if !site.application_passwords { return "" }
+    let keys = application_keys(id)?
+    let out = "<section class=\"application-panel\"><h2>Application passwords</h2>"
+    out.push("<p>Connect a trusted client to this account. Each password grants the account’s API permissions until revoked.</p>")
+    if !keys.items.is_empty() {
+        out.push("<ul class=\"term-list\">")
+        for key in keys.items {
+            let item = app_record(key,site,id)
+            let uuid = encode(item.str_at("uuid"))
+            let used = if item.str_at("last_used").is_empty() { "Unused" } else { "Last used ${esc(item.str_at("last_used").replace("T"," "))} UTC" }
+            out.push("<li><div><strong>${esc(item.str_at("name"))}</strong><p class=\"source\">$used</p></div><form method=\"post\" data-rest=\"users/$id/application-passwords/$uuid\" data-method=\"DELETE\">")
+            out.push("<button class=\"button\" data-confirm=\"Revoke this password? The client will lose access immediately.\">Revoke</button></form></li>")
+        }
+        out.push("</ul>")
+    }
+    out.push("<a class=\"button\" href=\"${esc(site.base)}/wp-admin/authorize-application.php?user_id=$id\">New application password ${icon("right")}</a></section>")
+    out
+}
+
+priv fn callback_ok(url: str) -> bool {
+    if url.is_empty() { return true }
+    if url.len() > 2048 || !url.starts_with("https://") || !url.is_ascii() { return false }
+    for c in url.chars() { if c <= 32 || c == 127 || c == '\\' { return false } }
+    let parsed = std.url.parse(url) ?? return false
+    !parsed.host.is_empty() && parsed.userinfo.is_empty()
+}
+
+priv fn callback_query(url: str, query: str) -> str {
+    let i = url.find("#") ?? url.len()
+    let root = url[0..i]
+    let sep = if root.contains("?") { "&" } else { "?" }
+    "$root$sep$query${url[i..url.len()]}"
+}
+
+pub fn authorize_app(site: Site, req: Request, keys: SigningKeys) -> http.Response needs { Db, std.sys.Random } fails { DbError } {
+    if !site.application_passwords || !Db.writable() { return html(403,"This site does not issue application passwords.") }
+    let id = if req.has("user_id") { number(req.get("user_id")) } else { req.user_id }
+    if !req.can_edit_user(id) { return html(403,"You can’t manage this account.") }
+    let owner = get_user(id)? ?? return html(404,"This account no longer exists.")
+    let label = req.get("app_name")
+    let app_id = req.get("app_id")
+    let yes = req.get("success_url")
+    let no = req.get("reject_url")
+    if !callback_ok(yes) || !callback_ok(no) { return html(400,"Use an HTTPS address for each return URL.") }
+    if !app_id.is_empty() && (try std.Uuid.parse(app_id)).is_err() { return html(400,"The application ID must be a UUID.") }
+    let action = "connect:$id:${encode(app_id)}:${encode(yes)}:${encode(no)}"
+    let now = (req.now/1000000000).to_u64()
+    let back = "${site.base}/wp-admin/profile.php"
+    if id != req.user_id { back = "${site.base}/wp-admin/user-edit.php?user_id=$id" }
+    let out = desk_start(site,req,"users","Connect a client")?
+    out.push("<section class=\"application-panel consent\"><h1>Connect a client</h1>")
+    let message = ""
+    if req.method is .Post {
+        if !req.origin.is_empty() && req.origin != site.origin() || !keys.valid_nonce(req,action,req.get("_wpnonce"),now) {
+            return html(403,"This approval has expired. Start the connection again.")
+        }
+        if req.get("answer") == "cancel" {
+            if !no.is_empty() { return redirect(303,no) }
+            if !yes.is_empty() { return redirect(303,callback_query(yes,"success=false")) }
+            return redirect(303,back)
+        }
+        if req.get("answer") != "allow" { return html(400,"Choose whether to allow this connection.") }
+        let write = Request {method:.Post,now:req.now,user_id:req.user_id,caps:req.caps.clone(),
+            json:obj([("name",text(label)),("app_id",text(app_id))])}
+        let issued = rest_applications(write,site,"$id","")?
+        if issued.status == 201 {
+            let password = issued.data.str_at("password")
+            if !yes.is_empty() {
+                let params = "site_url=${encode(site.base)}&user_login=${encode(owner.login)}&password=${encode(password)}"
+                return redirect(303,callback_query(yes,params)).with_header("Referrer-Policy","no-referrer")
+            }
+            out.push("<p>Save this password in <strong>${esc(issued.data.str_at("name"))}</strong> now. You’ll only see it once.</p>")
+            out.push("<p>Username <strong>${esc(owner.login)}</strong></p><code class=\"issued-password\">${display_app_key(password)}</code>")
+            out.push("<a class=\"button primary\" href=\"${esc(back)}\">Done</a></section>")
+            return desk_finish(out)
+        }
+        message = issued.data.str_at("message")
+    }
+    out.push("<p>Only approve a client you trust. It will have the API permissions of <strong>${esc(owner.login)}</strong> on ${esc(site.name)}. You can revoke access from the account profile.</p>")
+    if !yes.is_empty() {
+        let target = std.url.parse(yes) ?? return html(400,"Invalid return URL.")
+        out.push("<p class=\"alert\">Approving sends this username and a new application password to <strong>${esc(target.origin())}</strong>.</p>")
+    }
+    if !message.is_empty() { out.push("<p role=\"alert\" class=\"alert\">${esc(message)}</p>") }
+    out.push("<form class=\"stack\" method=\"post\" action=\"${esc(site.base)}/wp-admin/authorize-application.php\">")
+    for (name,value) in [("user_id","$id"),("app_id",app_id.clone()),("success_url",yes.clone()),("reject_url",no.clone()),("_wpnonce",keys.nonce_value(req,action,now))] {
+        out.push("<input type=\"hidden\" name=\"$name\" value=\"${esc(value)}\">")
+    }
+    out.push("<label>Application name<input name=\"app_name\" maxlength=\"160\" value=\"${esc(label)}\" required></label>")
+    out.push("<div class=\"actions\"><button class=\"button primary\" name=\"answer\" value=\"allow\">Allow access</button><button class=\"button\" name=\"answer\" value=\"cancel\" formnovalidate>Cancel</button></div></form></section>")
+    desk_finish(out)
+}
+
+test "application callbacks keep query and fragment apart and require an unambiguous HTTPS origin" {
+    assert callback_ok("https://app.example/authorize?source=a#begin")
+    assert callback_query("https://app.example/authorize?source=a#begin","success=false") == "https://app.example/authorize?source=a&success=false#begin"
+    assert !callback_ok("http://app.example/")
+    assert !callback_ok("https://app.example@target.example/")
+    assert !callback_ok("https://app.example\\@target.example/")
+    assert !callback_ok("javascript:alert(1)")
+}

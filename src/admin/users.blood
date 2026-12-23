@@ -108,6 +108,7 @@ pub fn admin_profile(site: Site, req: Request) -> http.Response needs { Db } fai
     if !creating { out.push("<p class=\"source\">Changing the password signs this account out on all devices.</p>") }
     let save = if creating { "Create user" } else { "Save changes" }
     out.push("<div><button class=\"button primary\" type=\"submit\">$save</button></div></form>")
+    if !creating { out.push(application_panel(site,id)?) }
     if !creating && id != req.user_id && req.can("delete_users") {
         out.push("<details class=\"retire\"><summary>Remove account</summary>")
         out.push("<form class=\"stack\" method=\"post\" data-method=\"DELETE\" data-rest=\"users/$id?force=true\" data-return=\"$base/users.php\"><label>Transfer posts and pages to<select name=\"reassign\" required>")
