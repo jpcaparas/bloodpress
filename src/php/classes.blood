@@ -24,10 +24,11 @@ pub fn Machine.resolve_class(mut vm: Machine, id: u64) -> str needs { Db, std.sy
 }
 
 pub fn Machine.actual_class(vm: Machine, name: str) -> str {
+    let actual=std.text.strip_prefix(name,"\\") ?? name.clone()
     if !vm.class_aliases.is_empty() {
-        if vm.class_aliases.lookup(std.text.lower(name)) is .Some(original) { return original }
+        if vm.class_aliases.lookup(std.text.lower(actual)) is .Some(original) { return original }
     }
-    name.clone()
+    actual
 }
 
 pub fn Machine.is_a(vm: Machine, object: Val, name: str) -> bool {
@@ -247,5 +248,19 @@ test "class methods override traits while retaining their properties" {
             return [$d->label(),$s->label(),$d->size()];
         "#,"classes.php")?
         assert output.json()==r#"["door","shelf",4]"#
+    }
+}
+
+test "dynamic class names with a leading namespace separator use the declared class" {
+    provide { std.sys.Host, NoSite } {
+        let vm=Machine.new()
+        let output=vm.run_source(r#"<?php
+            namespace Journal;
+            class Book { function title(){return 'Journal';} }
+            $class='\\Journal\\Book';
+            $book = new $class;
+            return [get_class($book), $book->title(), $book instanceof $class];
+        "#,"classes.php")?
+        assert output.json()==r#"["Journal\\Book","Journal",true]"#
     }
 }
