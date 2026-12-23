@@ -1,6 +1,6 @@
 # Bloodpress parity
 
-**322 passed, 16 failed** across 338 paired requests.
+**330 passed, 16 failed** across 346 paired requests.
 
 Both servers receive the same method, path, query, supplied headers and body. Redirects stay visible. Each row compares status, Content-Type and Location. Transport ends there. Title compares the HTML title, with a content marker when indicated. Exact compares the UTF-8 body. REST checks Allow, pagination, robots, nosniff, Link, Vary and CORS headers. JSON compares the entire decoded body, including error messages, ignoring object order. HEAD checks for empty bodies. Differences show reference first and the first divergent JSON path where applicable.
 
@@ -73,6 +73,14 @@ These rows are a sample. They do not certify complete route or schema coverage, 
 | pass | `GET /wp-admin/user-edit.php?user_id=1` | transport |  |
 | pass | `GET /wp-admin/user-new.php` | transport |  |
 | pass | `GET /wp-admin/authorize-application.php` | transport |  |
+| pass | `GET /wp-login.php?action=lostpassword` | transport |  |
+| pass | `GET /wp-login.php?action=retrievepassword` | transport |  |
+| pass | `GET /wp-login.php?action=register` | transport |  |
+| pass | `GET /wp-login.php?action=rp` | transport |  |
+| pass | `GET /wp-login.php?action=resetpass` | transport |  |
+| pass | `GET /wp-login.php?registration=disabled` | transport |  |
+| pass | `GET /wp-login.php?checkemail=confirm` | transport |  |
+| pass | `GET /wp-login.php?checkemail=registered` | transport |  |
 | pass | `GET /wp-admin/options-reading.php` | transport |  |
 | pass | `GET /wp-admin/options-writing.php` | transport |  |
 | pass | `GET /wp-admin/options-privacy.php` | transport |  |

@@ -36,6 +36,9 @@ pub fn cases_for(base: str) -> Vec<Case> needs { http.Client } {
         "/search/hello/","/search/hello/page/2/","/index.php/","/wp-admin/themes.php","/wp-admin/plugins.php",
         "/wp-admin/edit-comments.php","/wp-admin/install.php","/wp-admin/options-general.php","/wp-admin/users.php","/wp-admin/profile.php",
         "/wp-admin/user-edit.php?user_id=1","/wp-admin/user-new.php","/wp-admin/authorize-application.php",
+        "/wp-login.php?action=lostpassword","/wp-login.php?action=retrievepassword","/wp-login.php?action=register",
+        "/wp-login.php?action=rp","/wp-login.php?action=resetpass","/wp-login.php?registration=disabled",
+        "/wp-login.php?checkemail=confirm","/wp-login.php?checkemail=registered",
         "/wp-admin/options-reading.php","/wp-admin/options-writing.php","/wp-admin/options-privacy.php",
         "/wp-admin/options-discussion.php","/wp-admin/edit-tags.php?taxonomy=category"] {
         cases.push(Case {path:path.clone(),check:.Transport})
