@@ -13,7 +13,7 @@ pub fn Machine.eval(mut vm: Machine, id: u64) -> Val needs { Db, std.sys.Fs, std
         .Number => php_numeric(ins.data)
         .Variable => vm.get_var(ins.data)
         .Name => vm.name_value(ins)?
-        .Interpolate => text(vm.interpolate(ins.data))
+        .Interpolate => vm.interpolate(ins.data)
         .Html => { vm.write(ins.data)?; null() }
         .Echo => {
             for arg in ins.kids {
@@ -248,7 +248,7 @@ priv fn Machine.unary(mut vm: Machine, ins: Instruction) -> Val needs { Db, std.
         "(float)" | "(double)" | "(real)" => real(value.float())
         "(int)" | "(integer)" => integer(value.int())
         "(bool)" | "(boolean)" => boolean(value.truth())
-        "(string)" | "(binary)" => text(value.php_string())
+        "(string)" | "(binary)" => if value.kind is .Bytes { value } else { text(value.php_string()) }
         "(array)" => vm.deref(value).php_array()
         "(object)" => if value.kind is .Handle { value } else { vm.instance("stdClass",value.php_array()) }
         "(unset)" => null()

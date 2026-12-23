@@ -10,6 +10,9 @@ pub fn native_class(name: str) -> bool {
 /// Keep in sync with the native PHP and site dispatchers.
 pub fn intrinsic(name: str) -> bool {
     match name {
+        "addslashes" | "stripslashes" | "addcslashes" | "stripcslashes" => true
+        "wp_slash" | "wp_unslash" | "stripslashes_deep" | "nl2br" => true
+        "strip_tags" | "strpbrk" | "wp_check_invalid_utf8" | "esc_js" => true
         "strnatcmp" | "strnatcasecmp" | "array_walk" | "array_walk_recursive" => true
         "sort" | "rsort" | "asort" | "arsort" => true
         "ksort" | "krsort" | "usort" | "uasort" => true

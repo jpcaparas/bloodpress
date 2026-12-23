@@ -16,7 +16,7 @@ pub fn php_slice(s: str, offset: i64, length: Val) -> str {
     s[start..end].clone()
 }
 
-priv fn trim_member(mask: str, c: u8) -> bool {
+pub fn trim_member(mask: str, c: u8) -> bool {
     let i: u64=0
     while i<mask.len() {
         if i+3<mask.len() && mask.byte(i+1)==46 && mask.byte(i+2)==46 {

@@ -11,12 +11,45 @@ priv fn interpolate_key(vm: Machine, raw: str) -> str {
     std.text.trim_matches(std.text.trim_matches(raw,"'"),"\"")
 }
 
-pub fn Machine.interpolate(vm: Machine, s: str) -> str {
-    let out = ""
+pub fn Machine.interpolate(vm: Machine, s: str) -> Val {
+    if !s.contains("\\") && !s.contains(r#"$"#) { return text(s) }
+    let out=std.bytes.Bytes.new()
     let i: u64 = 0
     while i < s.len() {
         if s.byte(i) == 92 && i + 1 < s.len() {
             let next = s.byte(i + 1)
+            if next==120 || next==88 || next>=48 && next<=55 {
+                let hex=next==120 || next==88
+                let base=if hex { 16u64 } else { 8u64 }
+                let begin=if hex { i+2 } else { i+1 }
+                let pos=begin
+                let n: u64=0
+                while pos<s.len() && pos<i+4 {
+                    let digit=std.enc.hex_nibble(s.byte(pos)) ?? break
+                    if digit.to_u64()>=base { break }
+                    n=n*base+digit.to_u64()
+                    pos+=1
+                }
+                if pos>begin {
+                    out.push_byte((n&255).to_u8())
+                    i=pos
+                    continue
+                }
+            }
+            if next==117 && i+2<s.len() && s.byte(i+2)==123 {
+                let pos=i+3
+                let code: u32=0
+                while pos<s.len() && code<=1114111 {
+                    let digit=std.enc.hex_nibble(s.byte(pos)) ?? break
+                    code=code*16+digit.to_u32()
+                    pos+=1
+                }
+                if pos>i+3 && pos<s.len() && s.byte(pos)==125 && code<=1114111 && (code<55296 || code>57343) {
+                    let _=out.push_scalar(code)
+                    i=pos+1
+                    continue
+                }
+            }
             let escaped = match next {
                 110 => "\n"
                 114 => "\r"
@@ -30,7 +63,7 @@ pub fn Machine.interpolate(vm: Machine, s: str) -> str {
                 _ => ""
             }
             if !escaped.is_empty() {
-                out.push(escaped)
+                out.push_str(escaped)
                 i += 2
                 continue
             }
@@ -55,20 +88,34 @@ pub fn Machine.interpolate(vm: Machine, s: str) -> str {
                 if !curly { break }
             }
             if curly && i < s.len() && s.byte(i) == 125 { i += 1 }
-            out.push(value.php_string())
+            if value.kind is .Bytes {
+                let raw=value.binary()
+                out.push_bytes(raw.view_of())
+            } else { out.push_str(value.php_string()) }
             continue
         }
         let start_text = i
         i += 1
         while i < s.len() && s.byte(i) != 92 && s.byte(i) != 36 && s.byte(i) != 123 { i += 1 }
-        out.push(s[start_text..i])
+        out.push_str(s[start_text..i])
     }
-    out
+    php_bytes(out.view_of())
 }
 
 test "interpolation understands nested array keys and escaped dollars" {
     let vm = Machine.new()
     vm.store_global("title",text("Sky"))
     vm.store_global("profile",obj([("name",text("Tess"))]))
-    assert vm.interpolate(r#"$title: {$profile['name']} \$title\n"#) == "Sky: Tess \u{24}title\n"
+    assert vm.interpolate(r#"$title: {$profile['name']} \$title\n"#).data == "Sky: Tess \u{24}title\n"
+}
+
+test "PHP strings interpret octal, hexadecimal and Unicode escapes as bytes" {
+    provide { std.sys.Host, NoSite } {
+        let vm=Machine.new()
+        let output=vm.run_source(r#"<?php
+            $data = "\xFF\x00\101\X42";
+            return [bin2hex($data),bin2hex("a{$data}B"),"\u{1F31E} \xA \7", "\sz"];
+        "#,"interpolation.php")?
+        assert output.json()==r#"["ff004142","61ff00414242","🌞 \n \u0007","\\sz"]"#
+    }
 }

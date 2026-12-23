@@ -182,6 +182,7 @@ pub fn Machine.builtin(mut vm: Machine, name: str, args: Arguments) -> Val needs
             if vm.file_change_api(name,args.items) is .Some(out) { return out }
             if vm.stream_api(name,args.items) is .Some(out) { return out }
             if vm.sort_api(name,args)? is .Some(out) { return out }
+            if vm.escaping_api(name,args.items)? is .Some(out) { return out }
             if vm.pattern_api(name,args)? is .Some(out) { return out }
             if vm.array_api(name,args)? is .Some(out) { return out }
             if vm.byte_api(name,args.items)? is .Some(out) { return out }
