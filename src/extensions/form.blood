@@ -37,3 +37,29 @@ test "PHP form controls collect grouped options and arrays" {
     let form = php_form(http.Form.parse("skip=a&color%5Bpaper%5D=peach&color%5Bink%5D=black&sort[]=5&sort[]=7&rows[0][n]=River"),1)
     assert form.json()==r#"{"color":{"paper":"peach","ink":"black"},"sort":["5","7"],"rows":[{"n":"River"}]}"#
 }
+
+/// Extensions see slashed superglobals. The request, REST parameters and
+/// filter_input retain their original bytes and must not be slashed again.
+pub fn Machine.quote_request(mut vm: Machine) {
+    for name in ["_GET","_POST","_COOKIE","_SERVER"] {
+        let slashed=slash_fields(vm.get_global(name),false,0)
+        vm.store_global(name,slashed)
+    }
+    let combined=merge_arrays(arr([vm.get_global("_GET"),vm.get_global("_POST")]),true)
+    vm.store_global("_REQUEST",combined)
+}
+
+test "site globals use slashes and filter_input keeps original form bytes" {
+    provide { std.sys.Host, NoSite } {
+        let query="q=elsewhere&from=O%27Neil"
+        let params=http.Form.parse("$query&q=Pat%27s&place%5B%5D=A%5CB")
+        let vm=Machine.for_site(Site {},Request {method:.Post,query_string:query,params,cookies:"color=%22gold%22",user_agent:"reader's"},Config {})
+        let result=vm.run_source(r#"<?php
+            return [$_GET['from'], $_REQUEST['q'], $_COOKIE['color'], $_SERVER['HTTP_USER_AGENT'],
+                $_POST['place'][0], wp_unslash($_REQUEST['place']), filter_input(INPUT_POST,'q'),
+                filter_input(INPUT_GET,'from'), isset($_REQUEST['color'])];
+        "#,"globals.php")?
+        assert result.json()==r#"["O\\'Neil","Pat\\'s","\\\"gold\\\"","reader\\'s","A\\\\B",["A\\B"],"Pat's","O'Neil",false]"#
+        assert vm.req.get("place[]")==r#"A\B"#
+    }
+}

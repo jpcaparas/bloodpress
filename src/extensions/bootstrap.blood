@@ -118,7 +118,6 @@ pub fn Machine.for_site(site: Site, req: Request, cfg: Config) -> Machine {
     let query = http.Form.parse(req.query_string)
     let get = if req.is_read() { php_form(req.params,0) } else { php_form(query,0) }
     let post = if req.is_read() { array() } else { php_form(req.params,query.len()) }
-    vm.store_global("_REQUEST",merge_arrays(arr([get.clone(),post.clone()]),true))
     vm.store_global("_GET",get)
     vm.store_global("_POST",post)
     vm.store_global("_COOKIE",php_cookies(req.cookies))
@@ -145,6 +144,7 @@ pub fn Machine.for_site(site: Site, req: Request, cfg: Config) -> Machine {
         let original=vm.get_var(name)
         vm.register_item("input",name,original)
     }
+    vm.quote_request()
     vm
 }
 

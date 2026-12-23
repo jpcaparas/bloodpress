@@ -74,6 +74,7 @@ pub fn Machine.preference_api(mut vm: Machine, name: str, args: Val) -> Option<V
             if name=="submit_button" { vm.echo_text(html)? } else { text(html) }
         }
         "wp_create_nonce" | "wp_verify_nonce" | "wp_nonce_field" => vm.nonce_api(name,args)?
+        "wp_magic_quotes" => { vm.quote_request(); null() }
         "wp_parse_args" => parse_args(vm.deref(a),b)
         "use_block_editor_for_post_type" => boolean(vm.block_editor(a.data)?)
         "use_block_editor_for_post" => {
