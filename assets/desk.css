@@ -147,3 +147,33 @@ tbody tr:hover {background:#fff7f2}
   .button {font-size:.9rem}
   .tallies span {max-width:82px}
 }
+
+/* Discussion */
+.filters {flex-wrap:wrap; row-gap:6px}
+.threads {border-top:1px solid var(--rule); margin-bottom:1.5rem}
+.thread {display:grid; grid-template-columns:minmax(148px,25%) minmax(0,1fr); gap:2rem; padding:26px 0; border-bottom:1px solid var(--rule); overflow-wrap:anywhere}
+.byline {display:flex; flex-direction:column; gap:2px; align-items:flex-start}
+.byline strong {letter-spacing:-.012em; font-weight:650}
+.byline span:not(.status),.source {color:var(--muted); font-size:.89rem}
+.byline .status {margin-top:.65rem}
+.approved::before {background:#27825b}
+.hold::before {background:#cd8928}
+.spam::before {background:var(--red)}
+.source a {color:var(--ink); font-weight:600}
+.source time {margin-left:.8rem}
+.prose {white-space:pre-wrap; font:1.28rem/1.5 Georgia,serif; padding:.45rem 0 1.1rem}
+.actions,.notes {display:flex; align-items:flex-start; gap:1.2rem; flex-wrap:wrap; font-size:.9rem; font-weight:600}
+.actions button,.notes summary {color:var(--red)}
+.actions button:hover,.notes summary:hover {text-decoration:underline; text-underline-offset:.25em}
+.notes:not(:empty) {margin-top:.65rem}
+.notes details[open] {width:100%}
+.notes summary {cursor:pointer}
+.notes form {margin-top:.8rem}
+.notes textarea {display:block; margin:.35rem 0 .8rem; width:100%; resize:vertical; font-weight:400}
+@media(max-width:670px) {
+  .thread {grid-template-columns:minmax(0,1fr); gap:.8rem}
+  .byline {display:grid; grid-template-columns:1fr auto; gap:0 .75rem}
+  .byline .status {grid-column:2; grid-row:1; margin-top:0}
+  .actions {row-gap:.55rem}
+  .source time {display:block; margin:.2rem 0 0}
+}

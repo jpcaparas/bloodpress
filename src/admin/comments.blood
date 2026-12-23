@@ -1,0 +1,94 @@
+namespace bloodpress
+
+pub fn desk_search(name: str, current: str, filter_key: str, filter: str) -> str {
+    let out = "<form class=\"find\" role=\"search\">"
+    if !filter_key.is_empty() { out.push("<input type=\"hidden\" name=\"${esc(filter_key)}\" value=\"${esc(filter)}\">") }
+    out.push("<input type=\"search\" name=\"s\" aria-label=\"Search ${esc(name)}\" placeholder=\"Search ${esc(name)}\" value=\"${esc(current)}\"><button aria-label=\"Search\">${icon("search")}</button></form>")
+    out
+}
+
+pub fn desk_pagination(base: str, current: u64, pages: u64) -> str {
+    if pages <= 1 { return "" }
+    let out = "<nav class=\"row pagination\" aria-label=\"Pages\">"
+    if current > 1 { out.push("<a class=\"link\" href=\"$base${current-1}\">${icon("left")} Previous</a>") }
+    out.push("<span>Page $current of $pages</span>")
+    if current < pages { out.push("<a class=\"link\" href=\"$base${current+1}\">Next ${icon("right")}</a>") }
+    out.push("</nav>")
+    out
+}
+
+priv fn discussion_row(item: Val, title: str) -> str {
+    let id = number(item.str_at("id"))
+    let post = number(item.str_at("post"))
+    let state = item.str_at("status")
+    let label = match state {
+        "approved" => "Published"
+        "hold" => "In review"
+        "trash" => "Trashed"
+        "spam" => "Spam"
+        _ => state.clone()
+    }
+    let author = if item.str_at("author_name").is_empty() { "Anonymous" } else { esc(item.str_at("author_name")) }
+    let body = esc(item.get("content").str_at("raw"))
+    let link = esc(item.str_at("link"))
+    let date = date_text(item.str_at("date").replace("T"," "),"M j, Y · g:i a",0)
+    let out = "<article class=\"thread\" id=\"comment-$id\"><div class=\"byline\"><strong>$author</strong>"
+    out.push("<span>${esc(item.str_at("author_email"))}</span><span class=\"status ${esc(state)}\">${esc(label)}</span></div>")
+    out.push("<div class=\"message\"><p class=\"source\">On <a href=\"$link\">${esc(title)}</a> <time>$date</time></p><div class=\"prose\">$body</div>")
+    out.push("<form method=\"post\" class=\"actions\" data-rest=\"comments/$id\">")
+    if state != "approved" { out.push("<button name=\"status\" value=\"approve\">Approve</button>") }
+    if state != "hold" { out.push("<button name=\"status\" value=\"hold\">Move to review</button>") }
+    if state != "spam" && state != "trash" { out.push("<button name=\"status\" value=\"spam\">Mark spam</button>") }
+    if state != "trash" { out.push("<button data-method=\"DELETE\">Trash</button>") }
+    else { out.push("<button data-method=\"DELETE\" name=\"force\" value=\"true\" data-confirm=\"Delete this comment permanently?\">Delete permanently</button>") }
+    out.push("</form><div class=\"notes\">")
+    if state != "trash" && state != "spam" {
+        out.push("<details><summary>Edit</summary><form method=\"post\" data-rest=\"comments/$id\"><label>Comment<textarea name=\"content\" rows=\"4\" required>$body</textarea></label><button class=\"button primary\">Save changes</button></form></details>")
+        if state == "approved" {
+            out.push("<details><summary>Reply</summary><form method=\"post\" data-rest=\"comments\"><input type=\"hidden\" name=\"post\" value=\"$post\"><input type=\"hidden\" name=\"parent\" value=\"$id\"><label>Reply<textarea name=\"content\" rows=\"3\" required></textarea></label><button class=\"button primary\">Publish reply</button></form></details>")
+        }
+    }
+    out.push("</div></div></article>")
+    out
+}
+
+pub fn admin_comments(site: Site, req: Request) -> http.Response needs { Db } fails { DbError } {
+    if !req.can("moderate_comments") { return html(403,"Your account cannot moderate discussions.") }
+    let status = req.param("comment_status","all")
+    let current = std.num.clamp(number(req.get("paged")),1,1000000000)
+    let q = req.get("s")
+    let api = Request {user_id:req.user_id,caps:req.caps.clone(),params:[
+        ("status",if status == "moderated" { "hold" } else { status.clone() }),
+        ("search",q.clone()),("context","edit"),("per_page","20"),("page","$current")
+    ]}
+    let data = editorial_comments(api,site,.None)?
+    if data.status != 200 { return html(data.status,"Choose an available comment status.") }
+    let base = "${esc(site.base)}/wp-admin/edit-comments.php"
+    let out = desk_start(site,req,"comments","Comments")?
+    out.push("<h1>Comments</h1><div class=\"tools\"><nav class=\"filters\">")
+    for (key,label) in [("all","All"),("moderated","In review"),("approved","Published"),("spam","Spam"),("trash","Trash")] {
+        let active = if key == status { " aria-current=\"page\"" } else { "" }
+        out.push("<a href=\"$base?comment_status=$key\"$active>$label</a>")
+    }
+    out.push("</nav>${desk_search("comments",q,"comment_status",status)}</div>")
+    if data.data.items.is_empty() { out.push("<p class=\"empty\">No comments here.</p>") }
+    else {
+        let titles: Map<u64,str> = []
+        out.push("<section class=\"threads\" aria-label=\"Comments\">")
+        for item in data.data.items {
+            let id = number(item.str_at("post"))
+            if !titles.contains(id) {
+                let p = get_post(id)? ?? Post {}
+                titles.insert(id,p.title.clone())
+            }
+            out.push(discussion_row(item,titles.get(id) ?? "Untitled"))
+        }
+        out.push("</section>")
+        for (header,v) in data.headers {
+            if header == "X-WP-TotalPages" {
+                out.push(desk_pagination("$base?comment_status=${encode(status)}&amp;s=${encode(q)}&amp;paged=",current,number(v)))
+            }
+        }
+    }
+    desk_finish(out)
+}

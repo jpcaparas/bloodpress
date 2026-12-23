@@ -25,3 +25,53 @@ if (menu) {
   });
   document.querySelector(".workspace").addEventListener("click", () => toggleMenu(false));
 }
+
+// A single submission path for small desk forms. Read their fields before
+// disabling controls so the chosen submit button can contribute its value.
+document.addEventListener("submit", async event => {
+  const form = event.target;
+  if (!form.matches("form[data-rest]")) return;
+  event.preventDefault();
+  if (form.getAttribute("aria-busy") === "true") return;
+  const button = event.submitter;
+  if (button?.dataset.confirm && !window.confirm(button.dataset.confirm)) return;
+  const token = document.querySelector('meta[name="bp-nonce"]');
+  const api = document.querySelector('meta[name="bp-api"]');
+  const data = new FormData(form);
+  if (button?.name) data.set(button.name, button.value);
+  const buttons = Array.from(form.querySelectorAll("button:not(:disabled)"));
+  const method = button?.dataset.method || form.dataset.method || "POST";
+  const old = form.nextElementSibling;
+  if (old?.matches("[data-rest-error]")) old.remove();
+  form.setAttribute("aria-busy","true");
+  buttons.forEach(b => b.disabled = true);
+  try {
+    const url = new URL(api.content + "/wp/v2/" + form.dataset.rest);
+    if (url.origin !== location.origin) throw Error("Open the desk at the configured site URL.");
+    const headers = {"X-WP-Nonce":token.content};
+    const upload = form.enctype === "multipart/form-data";
+    if (!upload) headers["Content-Type"] = "application/json";
+    const response = await fetch(url, {method, credentials:"same-origin", headers,
+      body:upload ? data : JSON.stringify(Object.fromEntries(data))});
+    const updated = response.headers.get("X-WP-Nonce");
+    if (updated) token.content = updated;
+    const value = await response.json();
+    if (!response.ok) throw Error(value.message || "The change could not be saved.");
+    if (form.dataset.return) {
+      const next = new URL(form.dataset.return, location.href);
+      if (next.origin !== location.origin) throw Error("Invalid return URL.");
+      location.assign(next.href);
+    } else {
+      location.reload();
+    }
+  } catch (error) {
+    const note = document.createElement("p");
+    note.className = "alert";
+    note.dataset.restError = "";
+    note.setAttribute("role","alert");
+    note.textContent = error instanceof SyntaxError ? "The server did not return a valid response." : error.message;
+    form.after(note);
+    buttons.forEach(b => b.disabled = false);
+    form.removeAttribute("aria-busy");
+  }
+});
