@@ -1,0 +1,87 @@
+namespace bloodpress
+
+priv fn extension_caption(ext: Extension) -> str {
+    let details: Vec<str> = []
+    if !ext.version.is_empty() { details.push("Version ${esc(ext.version)}") }
+    if !ext.author.is_empty() { details.push(esc(strip_tags(ext.author))) }
+    if !ext.parent.is_empty() { details.push("Child of ${esc(ext.parent)}") }
+    std.text.join(details," · ")
+}
+
+priv fn extension_action(ext: Extension, req: Request, keys: SigningKeys) -> str {
+    if ext.active && ext.theme { return "" }
+    let verb = if ext.theme { "switch-theme" } else if ext.active { "deactivate" } else { "activate" }
+    let label = if ext.theme { "Use theme" } else if ext.active { "Deactivate" } else { "Activate" }
+    let nonce = keys.nonce_value(req,"$verb-${ext.key}",(req.now/1000000000).to_u64())
+    let style = if ext.active { "" } else { " primary" }
+    let out = "<form method=\"post\"><input type=\"hidden\" name=\"action\" value=\"$verb\">"
+    out.push("<input type=\"hidden\" name=\"extension\" value=\"${esc(ext.key)}\"><input type=\"hidden\" name=\"_wpnonce\" value=\"$nonce\">")
+    out.push("<button class=\"button$style\" aria-label=\"$label ${esc(ext.name)}\">$label</button></form>")
+    out
+}
+
+priv fn extension_preview(ext: Extension, site: Site, content: str) -> str needs { std.sys.Fs } {
+    let image = ext.screenshot(content,site)
+    if !image.is_empty() { return "<div class=\"sample\"><img src=\"${esc(image)}\" alt=\"\" loading=\"lazy\"></div>" }
+    if ext.key == "folio" {
+        return "<div class=\"sample folio-sample\" aria-hidden=\"true\"><span>${esc(site.name)}</span><strong>Journal</strong><i>${esc(site.option("blogdescription"))}</i></div>"
+    }
+    "<div class=\"sample generic-sample\" aria-hidden=\"true\">${icon("themes")}</div>"
+}
+
+pub fn Machine.manage_extensions(mut vm: Machine, keys: SigningKeys) -> http.Response needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError, DbError } {
+    let theme = vm.req.path == "/wp-admin/themes.php"
+    let label = if theme { "Themes" } else { "Plugins" }
+    let section = if theme { "themes" } else { "plugins" }
+    if !vm.req.can(if theme { "switch_themes" } else { "activate_plugins" }) { return html(403,"Your account cannot change these extensions.") }
+    let entries = if theme { themes(vm.site,vm.content) } else { plugins(vm.site,vm.content) }
+    let base = "${vm.site.base}${vm.req.path}"
+    if vm.req.method is .Post {
+        let verb = vm.req.get("action")
+        let key = vm.req.get("extension")
+        if !keys.valid_nonce(vm.req,"$verb-$key",vm.req.get("_wpnonce"),(vm.req.now/1000000000).to_u64()) {
+            return html(403,"The form has expired. Reload this page before trying again.")
+        }
+        if !Db.writable() { return html(403,"Changes are disabled on this copy.") }
+        for ext in entries {
+            if ext.key != key { continue }
+            if theme && verb == "switch-theme" { vm.switch_theme(ext)? }
+            else if !theme && (verb == "activate" || verb == "deactivate") { vm.plugin_status(key,verb=="activate")? }
+            else { return html(400,"Unknown extension action.") }
+            return redirect(303,"$base?updated=1")
+        }
+        return html(404,"The selected extension is no longer installed.")
+    }
+    let out = desk_start(vm.site,vm.req,section,label)?
+    let q = vm.req.get("s")
+    let status = vm.req.param("status","all")
+    out.push("<h1>$label</h1>")
+    if vm.req.get("updated") == "1" { out.push("<p class=\"notice\" role=\"status\">${if theme { "Theme selected." } else { "Plugin status saved." }}</p>") }
+    out.push("<div class=\"tools\"><nav class=\"filters\">")
+    for (key,value) in [("all","All"),("active","Active"),("inactive","Inactive")] {
+        let active = if status == key { " aria-current=\"page\"" } else { "" }
+        out.push("<a href=\"${esc(base)}?status=$key\"$active>$value</a>")
+    }
+    out.push("</nav>${desk_search(section,q,"status",status)}</div>")
+    let description = if theme { "Choose a design for the public site." } else { "Enable local extensions for this site." }
+    let directory = if vm.content == "data/demo-content" || vm.content == "wp-content" { "${vm.content}/$section" } else { "BP_CONTENT/$section" }
+    out.push("<p class=\"install-path\">$description Install files in <code>${esc(directory)}</code>.</p>")
+    let rendered = 0u64
+    out.push("<div class=\"extensions $section\">")
+    for ext in entries {
+        if status != "all" && status != ext.status() { continue }
+        if !q.is_empty() && !std.text.lower("${ext.name} ${ext.description} ${ext.author}").contains(std.text.lower(q)) { continue }
+        let identifier = if ext.active { " active" } else { "" }
+        out.push("<article class=\"extension$identifier\">")
+        if theme { out.push(extension_preview(ext,vm.site,vm.content)) }
+        out.push("<div class=\"ext-info\"><div><h2>${esc(ext.name)}</h2>")
+        if ext.active { out.push("<span class=\"status approved\">Active</span>") }
+        out.push("</div><p class=\"source\">${extension_caption(ext)}</p><p>${esc(strip_tags(ext.description))}</p></div>")
+        out.push(extension_action(ext,vm.req,keys))
+        out.push("</article>")
+        rendered += 1
+    }
+    out.push("</div>")
+    if rendered == 0 { out.push("<p class=\"empty\">No $section match this view.</p>") }
+    desk_finish(out)
+}

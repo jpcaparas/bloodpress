@@ -177,3 +177,29 @@ tbody tr:hover {background:#fff7f2}
   .actions {row-gap:.55rem}
   .source time {display:block; margin:.2rem 0 0}
 }
+
+/* Extensions */
+.install-path {margin:1.75rem 0; color:var(--muted); font-size:.92rem; overflow-wrap:anywhere}
+.install-path code {color:var(--ink)}
+.plugins {border-top:1px solid var(--rule)}
+.plugins .extension {display:flex; align-items:center; justify-content:space-between; gap:2rem; border-bottom:1px solid var(--rule); padding:24px 0}
+.ext-info {min-width:0; overflow-wrap:anywhere}
+.ext-info > div {display:flex; align-items:center; flex-wrap:wrap; gap:1rem}
+.ext-info .source {margin:4px 0 12px}
+.ext-info p:last-child {font-size:.97rem; line-height:1.6}
+.themes {display:grid; grid-template-columns:repeat(auto-fill,minmax(min(318px,100%),1fr)); gap:24px}
+.themes .extension {display:flex; flex-direction:column; border-radius:12px; border:1px solid var(--rule); overflow:hidden}
+.themes .active {border-color:#7fa28c}
+.themes .ext-info {padding:22px}
+.themes form {padding:0 22px 22px}
+.sample {aspect-ratio:16/10; border-bottom:1px solid var(--rule); background:var(--bone); overflow:hidden}
+.sample img {width:100%; height:100%; object-fit:cover; object-position:top}
+.folio-sample {color:#262721; background:#f8f6f0; font:1.15rem/1.35 Georgia,serif; padding:6%; display:flex; flex-direction:column}
+.folio-sample span {font-weight:bold; padding-bottom:3%; border-bottom:1px solid #262721; overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
+.folio-sample strong {font-size:clamp(2.6rem,4.3vw,4.2rem); font-weight:400; letter-spacing:-.05em; margin-top:5%}
+.folio-sample i {color:#685f54; font-size:.97rem}
+.generic-sample {display:grid; place-items:center}
+.generic-sample .icon {color:var(--red); width:54px; height:54px}
+@media(max-width:600px) {
+  .plugins .extension {flex-direction:column; gap:1.1rem; align-items:start}
+}

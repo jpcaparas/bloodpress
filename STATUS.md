@@ -59,6 +59,9 @@ is still unverified.
   search, status filters, approval, editing, replies, spam, trash and permanent
   deletion. REST includes permission checks and edit-context fields. Comment
   paging inside PHP themes, notifications and spam filtering are incomplete.
+- The Plugins and Themes desk screens search local directories and
+  switch active extensions. REST lists both catalogs and changes plugin
+  status. Downloading, updating and removing packages are pending.
 - The block editor saves drafts and publishes posts and pages through REST.
   It edits paragraphs, headings, quotes, simple lists, images by URL, code,
   dividers and HTML. Source view preserves unfamiliar blocks for manual

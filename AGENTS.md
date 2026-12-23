@@ -26,7 +26,8 @@ To try installed code, use the [plugin](.agents/skills/write-plugin/SKILL.md)
 or [classic theme](.agents/skills/write-theme/SKILL.md) walkthrough.
 Use `bin/bloodpress --help` for available commands. Prefix site commands
 with `--demo` to use demo settings. Install only trusted extensions.
-They run in the same process as the CMS. If an extension stops the site
+The Plugins and Themes screens list local files and change the active set.
+Extensions run in the same process as the CMS. If an extension stops the site
 from loading, set `BP_SKIP_PLUGINS=1` or `BP_SKIP_THEMES=1` while recovering.
 
 ## Where to work

@@ -12,6 +12,8 @@ pub fn icon(name: str) -> str {
         "media" => "M3 5h18v14H3zM4 16l4-4 4 4 4-6 5 6M9 9h.2"
         "comments" => "M4 4h16v13h-8l-6 4v-4H4zM8 9h8M8 13h5"
         "settings" => "M3 7h5m4 0h9M3 17h10m4 0h4M8 4h4v6H8zM13 14h4v6h-4z"
+        "themes" => "M3 4h18v16H3zM3 9h18M10 9v11M14 13h3M14 16h2"
+        "plugins" => "M5 8h14v3a7 7 0 0 1-14 0zM9 3v5M15 3v5M12 18v3"
         "plus" => "M5 12h14M12 5v14"
         "users" => "M7 8a5 5 0 1 0 10 0 5 5 0 1 0-10 0M4 21v-2c0-3 4-4 8-4s8 1 8 4v2"
         "exit" => "M10 4H4v16h6M9 12h12m-4-4 4 4-4 4"
