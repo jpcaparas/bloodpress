@@ -10,6 +10,11 @@ pub fn native_class(name: str) -> bool {
 /// Keep in sync with the native PHP and site dispatchers.
 pub fn intrinsic(name: str) -> bool {
     match name {
+        "file_exists" | "is_file" | "is_dir" | "is_readable" => true
+        "is_writable" | "is_writeable" | "is_executable" | "filetype" => true
+        "filemtime" | "filectime" | "filesize" | "fileperms" => true
+        "realpath" | "file_get_contents" | "scandir" | "is_link" => true
+        "pathinfo" => true
         "lcfirst" | "ucfirst" | "ucwords" | "strrpos" => true
         "stripos" | "strripos" | "strstr" | "stristr" => true
         "strchr" | "strrchr" | "str_contains" | "str_starts_with" => true

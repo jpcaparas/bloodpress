@@ -243,7 +243,11 @@ pub fn Reader.expr(mut r: Reader, power: u64) -> u64 fails { PhpError } {
             if !(r.tokens[r.pos].kind is .Word | .Symbol) { break }
             let op = std.text.lower(r.tokens[r.pos].value)
             let prec = binding(op)
-            if prec < power { break }
+            // Assignment accepts a writable expression on its left even
+            // inside a tighter operator, e.g. false !== $pos = strpos(...).
+            if prec < power {
+                if prec!=5 || left<r.base || !(r.code[left-r.base].op is .Variable | .Subscript | .Member | .StaticMember | .Array) { break }
+            }
             r.pos += 1
             if op == "?" {
                 let yes = if r.at(":") { 0u64 } else { r.expression()? }

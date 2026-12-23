@@ -1,0 +1,124 @@
+namespace bloodpress
+
+/// Resolve the target and its permitted root using the same host service.
+/// A plugin can inspect its content directory, including sibling packages.
+/// Standalone files use the directory of the entry script.
+pub fn Machine.local_path(vm: Machine, input: str) -> Option<str> needs { std.sys.Fs } {
+    if input.is_empty() || input.contains("\u{0}") || input.contains("://") { return .None }
+    let base=vm.content.clone()
+    if base.is_empty() {
+        let entry=vm.program.files.get_cloned(0) ?? return .None
+        base=std.path.parent(entry) ?? "."
+    }
+    let root=std.path.resolve(base) ?? return .None
+    let file=std.path.resolve(input) ?? return .None
+    if file!=root && !file.starts_with("${no_slash(root)}/") { return .None }
+    .Some(file)
+}
+
+priv fn path_details(s: str, flags: Val) -> Val {
+    let path=if s=="/" { "/" } else { php_trim(s,"/",false,true) }
+    let leaf=std.path.file_name(path) ?? ""
+    let parent=std.path.parent(path) ?? "."
+    if parent.is_empty() { parent="." }
+    let pieces=array()
+    pieces.put("dirname",text(parent))
+    pieces.put("basename",text(leaf))
+    if (try std.text.rfind(leaf,".")) is .Ok(i) {
+        pieces.put("extension",text(leaf[i+1..leaf.len()].clone()))
+        pieces.put("filename",text(leaf[0..i].clone()))
+    } else { pieces.put("filename",text(leaf)) }
+    if flags.kind is .Null || flags.int()==15 { return pieces }
+    for (bit,key) in [(1i64,"dirname"),(2i64,"basename"),(4i64,"extension"),(8i64,"filename")] {
+        if (flags.int()&bit)!=0 { return text(pieces.str_at(key)) }
+    }
+    text("")
+}
+
+pub fn Machine.file_api(vm: Machine, name: str, args: Val) -> Option<Val> needs { std.sys.Fs } {
+    match name {
+        "file_exists" | "is_file" | "is_dir" | "is_readable" | "is_writable" | "is_writeable" |
+        "is_executable" | "filetype" | "filemtime" | "filectime" | "filesize" | "fileperms" | "realpath" |
+        "file_get_contents" | "scandir" | "is_link" => ()
+        "pathinfo" => return .Some(path_details(args.at(0).data,args.at(1)))
+        "dirname" => {
+            let levels=if args.items.len()>1 { args.at(1).int() } else { 1i64 }
+            let dir=args.at(0).php_string()
+            if levels<1 { return .Some(boolean(false)) }
+            for _ in 0..std.num.min(levels.to_u64(),1024) {
+                if dir=="/" || dir=="." { break }
+                dir=std.path.parent(dir) ?? "."
+                if dir.is_empty() { dir="." }
+            }
+            return .Some(text(dir))
+        }
+        "basename" => {
+            let leaf=std.path.file_name(args.at(0).php_string()) ?? ""
+            let suffix=args.at(1).php_string()
+            if !suffix.is_empty() && suffix!=leaf { leaf=std.text.strip_suffix(leaf,suffix) ?? leaf.clone() }
+            return .Some(text(leaf))
+        }
+        _ => return .None
+    }
+    let input=args.at(0).php_string()
+    let file=vm.local_path(input) ?? return .Some(boolean(false))
+    let stat=std.sys.Fs.stat(file) ?? return .Some(boolean(false))
+    let out=match name {
+        "file_exists" => boolean(true)
+        "is_link" => {
+            let info=std.sys.Fs.lstat(input) ?? return .Some(boolean(false))
+            boolean(info.kind is .Symlink)
+        }
+        "is_file" => boolean(stat.kind is .File)
+        "is_dir" => boolean(stat.kind is .Dir)
+        "is_readable" => boolean((stat.mode&292u16)!=0)
+        "is_writable" | "is_writeable" => boolean((stat.mode&146u16)!=0)
+        "is_executable" => boolean((stat.mode&73u16)!=0)
+        "filetype" => text(match stat.kind { .Dir=>"dir", .File=>"file", .Symlink=>"link", _=>"unknown" })
+        "filesize" => uint(stat.len)
+        "fileperms" => uint(stat.mode.to_u64())
+        "filemtime" => integer(stat.modified.ns/1000000000)
+        "filectime" => integer(stat.changed.ns/1000000000)
+        "realpath" => text(file)
+        "file_get_contents" => {
+            let raw=std.sys.Fs.read_regular_bounded_nofollow(file,16777216) ?? return .Some(boolean(false))
+            let content=std.text.from_utf8_slice(raw.view_of()) ?? return .Some(boolean(false))
+            text(php_slice(content,args.at(3).int(),args.at(4)))
+        }
+        "scandir" => {
+            let entries=std.sys.Fs.list(file) ?? return .Some(boolean(false))
+            let files: Vec<str> = [".",".."]
+            for item in entries { files.push(item.name.clone()) }
+            let order=args.at(1).int()
+            if order!=2 { files.sort() }
+            if order==1 {
+                let reversed=array()
+                for i in 0..files.len() { reversed.push(text(files[files.len()-i-1])) }
+                reversed
+            } else { strings(files) }
+        }
+        _ => return .None
+    }
+    .Some(out)
+}
+
+test "PHP files resolve inside the active content tree and comparisons allow assignment" {
+    provide { std.sys.Host, NoSite } {
+        let tmp=std.r#test.TempDir.with_prefix("bp-file")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let root=tmp.path()
+        std.sys.Fs.make_dir_all("$root/content")?
+        std.sys.write_text("$root/outside.txt","private")?
+        let path="$root/content/leaf.php"
+        std.sys.write_text(path,r#"<?php
+            $found=false !== $pos = strrpos("Tea\\Leaf","\\");
+            return [$found,$pos,is_readable(__FILE__),is_dir(__DIR__),
+                file_get_contents(__FILE__,false,null,0,5),file_exists(__DIR__.'/../outside.txt'),
+                pathinfo(__FILE__,PATHINFO_FILENAME),basename('folder/a.php','.php')];
+        "#)?
+        let vm=Machine.new()
+        vm.content="$root/content"
+        let out=vm.run_file(path,false)?
+        assert out.json()==r#"[true,3,true,true,"<?php",false,"leaf","a"]"#
+    }
+}

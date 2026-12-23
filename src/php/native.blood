@@ -175,8 +175,6 @@ pub fn Machine.builtin(mut vm: Machine, name: str, args: Arguments) -> Val needs
         "unserialize" => unserialize(a.data) ?? boolean(false)
         "json_decode" => parse_json(a.data) ?? null()
         "json_encode" => text(vm.export_value(a).json())
-        "dirname" => text(std.path.parent(a.data) ?? ".")
-        "basename" => text(std.path.file_name(a.data) ?? a.data.clone())
         "func_get_args" => arr(vm.frames[vm.frame()].args.clone())
         "func_num_args" => uint(vm.frames[vm.frame()].args.len())
         "call_user_func_array" => vm.invoke(a,b)?
@@ -198,6 +196,7 @@ pub fn Machine.builtin(mut vm: Machine, name: str, args: Arguments) -> Val needs
             if name == "ob_get_clean" { text(captured) } else { boolean(true) }
         }
         _ => {
+            if vm.file_api(name,args.items) is .Some(out) { return out }
             if vm.string_api(name,args)? is .Some(out) { return out }
             if vm.runtime_api(name,args.items) is .Some(out) { return out }
             if vm.hook_api(name,args.items)? is .Some(value) { return value }
