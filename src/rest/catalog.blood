@@ -17,10 +17,10 @@ pub fn core_types() -> Vec<Resource> {
         Resource { slug: "attachment", name: "Media", base: "media", icon: "dashicons-admin-media" },
         Resource { slug: "nav_menu_item", name: "Navigation Menu Items", base: "menu-items", related: ["nav_menu"] },
         Resource { slug: "wp_block", name: "Patterns", base: "blocks", related: ["wp_pattern_category"] },
-        Resource { slug: "wp_template", name: "Templates", base: "templates", description: "Page layouts for the active theme." },
-        Resource { slug: "wp_template_part", name: "Template Parts", base: "template-parts", description: "Reusable areas of a layout." },
-        Resource { slug: "wp_global_styles", name: "Global Styles", base: "global-styles", description: "Site-wide design settings." },
-        Resource { slug: "wp_navigation", name: "Navigation Menus", base: "navigation", description: "Groups of links used in navigation blocks." },
+        Resource { slug: "wp_template", name: "Templates", base: "templates", description: "Templates to include in your theme." },
+        Resource { slug: "wp_template_part", name: "Template Parts", base: "template-parts", description: "Template parts to include in your templates." },
+        Resource { slug: "wp_global_styles", name: "Global Styles", base: "global-styles", description: "Global styles to include in themes." },
+        Resource { slug: "wp_navigation", name: "Navigation Menus", base: "navigation", description: "Navigation menus that can be inserted into your site." },
         Resource { slug: "wp_font_family", name: "Font Families", base: "font-families" },
         Resource { slug: "wp_font_face", name: "Font Faces", base: r"font-families/(?P<font_family_id>[\d]+)/font-faces" }
     ]

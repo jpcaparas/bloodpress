@@ -1,6 +1,6 @@
 # Bloodpress parity
 
-**435 passed, 10 failed** across 445 paired requests.
+**438 passed, 7 failed** across 445 paired requests.
 
 Both servers receive the same method, path, query, supplied headers and body. Redirects stay visible. Each row compares status, Content-Type and Location. Transport ends there. Title compares the HTML title, with a content marker when indicated. Exact compares the UTF-8 body. Feed headers include Last-Modified, ETag and Link. Conditional requests reuse the reference validators. REST checks Allow, pagination, robots, nosniff, Link, Vary and CORS headers. JSON compares the entire decoded body, including error messages, ignoring object order. HEAD checks for empty bodies. Differences show reference first and the first divergent JSON path where applicable.
 
@@ -157,7 +157,7 @@ These rows are a sample. They do not certify complete route or schema coverage, 
 | FAIL | `GET /wp-json/wp/v2` | REST JSON | body.routes./wp/v2/posts.endpoints[0].args.context.description missing |
 | pass | `GET /wp-json/missing/v1/route` | REST JSON |  |
 | pass | `GET /wp-json/oembed/1.0/embed` | REST JSON |  |
-| FAIL | `GET /wp-json/wp-abilities/v1` | REST JSON | body.routes./wp-abilities/v1/categories.endpoints[0].args type |
+| pass | `GET /wp-json/wp-abilities/v1` | REST JSON |  |
 | pass | `GET /wp-json/wp-site-health/v1` | REST JSON |  |
 | pass | `GET /wp-json/wp-block-editor/v1` | REST JSON |  |
 | pass | `GET /index.php/wp-json/oembed/1.0/embed` | REST JSON |  |
@@ -240,7 +240,7 @@ These rows are a sample. They do not certify complete route or schema coverage, 
 | pass | `GET /wp-json/wp/v2/users/99999999/application-passwords` | REST JSON |  |
 | pass | `GET /wp-json/wp/v2/users/1/application-passwords/introspect` | REST JSON |  |
 | pass | `GET /wp-json/wp/v2/users/me/application-passwords/abc` | REST JSON |  |
-| FAIL | `GET /wp-json/wp/v2/types` | REST JSON | body.wp_template.description value |
+| pass | `GET /wp-json/wp/v2/types` | REST JSON |  |
 | pass | `GET /wp-json/wp/v2/types/post` | REST JSON |  |
 | pass | `GET /wp-json/wp/v2/types/page` | REST JSON |  |
 | pass | `GET /wp-json/wp/v2/statuses` | REST JSON |  |
@@ -387,7 +387,7 @@ These rows are a sample. They do not certify complete route or schema coverage, 
 | FAIL | `OPTIONS /wp-json/wp/v2/pages` | REST JSON | body.endpoints[0].args.context.description missing |
 | FAIL | `OPTIONS /wp-json/wp/v2/comments` | REST JSON | body.endpoints[0].args.context.description missing |
 | FAIL | `OPTIONS /wp-json/wp/v2/users` | REST JSON | body.endpoints[0].args.context.description missing |
-| FAIL | `OPTIONS /wp-json/wp/v2/settings` | REST JSON | body.endpoints[1].args.title.description value |
+| pass | `OPTIONS /wp-json/wp/v2/settings` | REST JSON |  |
 | pass | `POST /wp-json/wp/v2/posts {}` | REST JSON |  |
 | pass | `POST /wp-json/wp/v2/pages {}` | REST JSON |  |
 | pass | `POST /wp-json/wp/v2/posts/1 {}` | REST JSON |  |

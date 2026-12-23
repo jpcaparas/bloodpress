@@ -216,6 +216,7 @@ priv fn ApiRoute.arguments(route: ApiRoute, group: str) -> Val {
         }
         return args
     }
+    if route.ns=="wp-abilities/v1" { return ability_arguments(path) }
     if route.ns != "wp/v2" { return array() }
     let parts = path.split("/")
     let base = parts.get_cloned(3) ?? ""

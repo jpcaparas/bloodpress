@@ -1,0 +1,132 @@
+namespace bloodpress
+
+/// The same field definition describes write parameters and response
+/// properties. Context and read-only flags refer to the response only.
+pub fn schema_field(kind: str, description: str, contexts: str = "", readonly: bool = false) -> Val {
+    let field=obj([("description",text(description))])
+    if kind.contains("|") { field.put("type",strings(kind.split("|"))) }
+    else if !kind.is_empty() { field.put("type",text(kind)) }
+    if !contexts.is_empty() { field.put("context",strings(contexts.split(" "))) }
+    if readonly { field.put("readonly",boolean(true)) }
+    field
+}
+
+pub fn schema_arg(kind: str, description: str, default_value: Val = Val {}) -> Val {
+    let field=schema_field(kind,description)
+    field.put("required",boolean(false))
+    if !(default_value.kind is .Null) { field.put("default",default_value.clone()) }
+    field
+}
+
+pub fn schema_enum(description: str, choices: Vec<str>, preset: str = "") -> Val {
+    let field=schema_arg("string",description)
+    field.put("enum",strings(choices))
+    if !preset.is_empty() { field.put("default",text(preset)) }
+    field
+}
+
+pub fn schema_list(kind: str, description: str, preset: Val = Val {}, choices: Vec<str> = []) -> Val {
+    let field=schema_arg("array",description,preset)
+    let item=obj([("type",text(kind))])
+    if !choices.is_empty() { item.put("enum",strings(choices)) }
+    field.put("items",item)
+    field
+}
+
+pub fn context_arg(contexts: str = "view embed edit", preset: str = "view") -> Val {
+    schema_enum("Scope under which the request is made; determines fields present in response.",contexts.split(" "),preset)
+}
+
+pub fn page_args(mut args: Val, per_page: u64 = 10, search: bool = true) {
+    let page=schema_arg("integer","Current page of the collection.",uint(1))
+    page.put("minimum",uint(1))
+    args.put("page",page)
+    let size=schema_arg("integer","Maximum number of items to be returned in result set.",uint(per_page))
+    size.put("minimum",uint(1))
+    size.put("maximum",uint(100))
+    args.put("per_page",size)
+    if search { args.put("search",schema_arg("string","Limit results to those matching a string.")) }
+}
+
+pub fn ability_arguments(path: str) -> Val {
+    let args=object()
+    if path.contains("(?P<slug>") {
+        let slug=schema_arg("string","Unique identifier for the ability category.")
+        slug.put("pattern",text(r"^[a-z0-9]+(?:-[a-z0-9]+)*$"))
+        args.put("slug",slug)
+        return args
+    }
+    if path.contains("(?P<name>") {
+        let name=schema_arg("string","Unique identifier for the ability.")
+        name.put("pattern",text(r"^[a-zA-Z0-9\-\/]+$"))
+        args.put("name",name)
+        if path.ends_with("/run") {
+            let input=schema_arg("integer|number|boolean|string|array|object|null","Input parameters for the ability execution.")
+            input.put("default",null())
+            args.put("input",input)
+        }
+        return args
+    }
+    args.put("context",context_arg())
+    page_args(mut args,50,false)
+    if path.ends_with("/categories") { return args }
+    args.put("category",schema_arg("string","Limit results to abilities in specific ability category."))
+    args.put("namespace",schema_arg("string","Limit results to abilities in a specific namespace."))
+    let meta=schema_arg("object","Limit results to abilities matching all of the given meta fields.")
+    let annotations=schema_field("object","Limit results to abilities matching the given behavioral annotations.")
+    let props=object()
+    for (flag,detail) in [
+        ("readonly","Whether the ability does not modify its environment."),
+        ("destructive","Whether the ability may perform destructive updates to its environment."),
+        ("idempotent","Whether repeated calls with the same arguments have no additional effect.")
+    ] {
+        props.put(flag,schema_field("boolean|null",detail))
+    }
+    annotations.put("properties",props)
+    annotations.put("additionalProperties",boolean(true))
+    meta.put("properties",obj([("annotations",annotations)]))
+    meta.put("additionalProperties",boolean(true))
+    args.put("meta",meta)
+    args.put("has_required_capabilities",schema_arg("boolean","Limit results to abilities whose required capabilities the current user has. Abilities without required capabilities are always included. Permission callbacks don't run, so an included ability can still deny execution.",boolean(false)))
+    args
+}
+
+pub fn Val.spec(move field: Val, name: str, move value: Val) -> Val {
+    field.put(name,value)
+    field
+}
+
+pub fn typed_field(kind: str) -> Val { obj([("type",text(kind))]) }
+
+pub fn schema_meta(footnotes: bool = false, sync: bool = false) -> Val {
+    let props=array()
+    let attr=obj([("type",text("string")),("title",text("")),("description",text("")),("default",text(""))])
+    if footnotes { props.put("footnotes",attr.clone()) }
+    if sync { props.put("wp_pattern_sync_status",attr.spec("enum",strings(["partial","unsynced"]))) }
+    schema_field("object","Meta fields.","view edit").spec("properties",props)
+}
+
+pub fn write_parameters(fields: Val, creating: bool, mandatory: Vec<str> = []) -> Val {
+    let args=object()
+    for i in 0..fields.keys.len() {
+        let field=fields.items[i].clone()
+        if field.get("readonly").truth() { continue }
+        let key=fields.keys[i]
+        field.drop_key("context")
+        field.drop_key("readonly")
+        if !creating { field.drop_key("default") }
+        field.put("required",boolean(creating && mandatory.contains(key)))
+        args.put(key,field)
+    }
+    args
+}
+
+pub fn force_arg() -> Val {
+    schema_arg("boolean","Whether to bypass Trash and force deletion.",boolean(false))
+}
+
+pub fn post_statuses() -> Vec<str> { ["publish","future","draft","pending","private"] }
+
+pub fn post_formats() -> Vec<str> {
+    ["standard","aside","chat","gallery","link","image","quote","status","video","audio"]
+}

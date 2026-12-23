@@ -37,9 +37,39 @@ priv fn setting_default(field: str) -> Val {
     }
 }
 
+/// The public REST schema is part of the wire contract. The desk uses
+/// independent labels and contextual help from site_settings.
+priv fn setting_metadata(key: str) -> (str,str) {
+    match key {
+        "title" => ("Title","Site title.")
+        "description" => ("Tagline","Site tagline.")
+        "url" => ("","The URL where WordPress core files are served. May differ from the public site URL.")
+        "email" => ("","This address is used for admin purposes, like new user notification.")
+        "timezone" => ("","A city in the same timezone as you.")
+        "date_format" => ("","A date format for all date strings.")
+        "time_format" => ("","A time format for all time strings.")
+        "start_of_week" => ("","A day number of the week that the week should start on.")
+        "language" => ("","WordPress locale code.")
+        "use_smilies" => ("","Convert emoticons like :-) and :-P to graphics on display.")
+        "default_category" => ("","Default post category.")
+        "default_post_format" => ("","Default post format.")
+        "posts_per_page" => ("Maximum posts per page","Blog pages show at most.")
+        "show_on_front" => ("Show on front","What to show on the front page")
+        "page_on_front" => ("Page on front","The ID of the page that should be displayed on the front page")
+        "page_for_posts" => ("","The ID of the page that should display the latest posts")
+        "page_for_privacy_policy" => ("","The ID of the page that should be displayed as the privacy policy page")
+        "default_ping_status" => ("","Allow link notifications from other blogs (pingbacks and trackbacks) on new articles.")
+        "default_comment_status" => ("Allow comments on new posts","Allow people to submit comments on new posts.")
+        "site_logo" => ("Logo","Site logo.")
+        "site_icon" => ("Icon","Site icon.")
+        _ => ("","")
+    }
+}
+
 pub fn settings_schema(args: bool) -> Val {
     let fields = object()
-    for (key,_,kind,title,help) in site_settings() {
+    for (key,_,kind,_,_) in site_settings() {
+        let (title,help)=setting_metadata(key)
         let info = obj([("title",text(title)),("description",text(help)),("type",text(kind))])
         if key == "email" { info.put("format",text("email")) }
         if key == "url" { info.put("format",text("uri")) }
