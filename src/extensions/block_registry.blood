@@ -1,0 +1,114 @@
+namespace bloodpress
+
+priv fn valid_block_name(name: str) -> bool {
+    let parts = name.split("/")
+    if parts.len()!=2 || parts[0].is_empty() || parts[1].is_empty() { return false }
+    for c in name.chars() {
+        if c!=47 && c!=45 && !(c>=97 && c<=122) && !(c>=48 && c<=57) { return false }
+    }
+    true
+}
+
+priv fn Machine.block_handles(mut vm: Machine, key: str, dir: str, kind: str, setting: Val) -> Val needs { std.sys.Fs } {
+    let result = array()
+    for asset in setting.php_array().items {
+        if !asset.truth() { continue }
+        if asset.data.starts_with("file:") {
+            let leaf = asset.data[5..asset.data.len()].clone()
+            let file = std.path.normalize(std.path.join(dir,leaf))
+            let relative = std.text.strip_prefix(file,"${no_slash(vm.content)}/") ?? continue
+            if !extension_path(relative) || !(std.sys.Fs.exists(file) ?? false) { continue }
+            let handle = "${key.replace("/","-")}-${kind.replace("_","-")}"
+            if !result.items.is_empty() { handle.push("-${result.items.len()+1}") }
+            let group = if kind.ends_with("style") { "styles" } else { "scripts" }
+            let list = arr([text("${vm.site.base}/wp-content/$relative"),array(),boolean(false)])
+            vm.register_item(group,handle,list)
+            result.push(text(handle))
+        } else { result.push(asset.clone()) }
+    }
+    result
+}
+
+priv fn Machine.register_block(mut vm: Machine, input: str, args: Val) -> Val needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+    let key = input.clone()
+    let options = args.php_array()
+    let dir = ""
+    if !valid_block_name(key) {
+        let file = std.path.normalize(if key.ends_with(".json") { key.clone() } else { "$key/block.json" })
+        let relative = std.text.strip_prefix(file,"${no_slash(vm.content)}/") ?? return boolean(false)
+        if !extension_path(relative) { return boolean(false) }
+        let raw = read_php(file) ?? return boolean(false)
+        let metadata = parse_json(raw) ?? return boolean(false)
+        key = metadata.str_at("name")
+        if !valid_block_name(key) { return boolean(false) }
+        dir = std.path.parent(file) ?? ""
+        options = merge_arrays(arr([metadata,options]),true)
+    }
+    if vm.data.get("blocks").has(key) { return boolean(false) }
+    options.put("name",text(key))
+    for (field,alias) in [("style","style"),("script","script"),("editor_style","editorStyle"),("editor_script","editorScript"),("view_script","viewScript"),("view_style","viewStyle")] {
+        let handles = "${field}_handles"
+        let listed = if options.has(handles) { options.get(handles) } else if options.has(field) { options.get(field) } else { options.get(alias) }
+        options.put(handles,vm.block_handles(key,dir,field,listed))
+    }
+    let props = vm.apply("register_block_type_args",arr([options,text(key)]),true)?
+    let block = vm.instance("WP_Block_Type",props)
+    vm.register_item("blocks",key,block.clone())
+    block
+}
+
+pub fn Machine.block_api(mut vm: Machine, name: str, args: Val) -> Option<Val> needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+    let a = args.at(0)
+    let value = match name {
+        "register_block_type" | "register_block_type_from_metadata" => vm.register_block(a.data,args.at(1))?
+        "unregister_block_type" => {
+            let key = if a.kind is .Handle { vm.deref(a).str_at("name") } else { a.data.clone() }
+            let old = vm.data.get("blocks").get(key)
+            if vm.unregister_item("blocks",key) { old } else { boolean(false) }
+        }
+        "wp_enqueue_registered_block_scripts_and_styles" => {
+            let blocks = vm.data.get("blocks")
+            for handle in blocks.items {
+                let config = vm.deref(handle)
+                for group in ["script","style"] {
+                    let target = if vm.req.admin() { "editor" } else { "view" }
+                    for field in ["${group}_handles","${target}_${group}_handles"] {
+                        for asset in config.get(field).items { vm.register_item("enqueue_${group}s",asset.data,boolean(true)) }
+                    }
+                }
+            }
+            null()
+        }
+        _ => return .None
+    }
+    .Some(value)
+}
+
+test "block assets respect dependencies, inline order and editor context" {
+    provide { std.sys.Host, NoSite } {
+        let vm = Machine.for_site(Site {},Request {},Config {})
+        let value = vm.run_source(r#"<?php
+            wp_register_script('chart', '/plot.js', ['scale'], null, true);
+            wp_register_script('scale', '/scale.js', [], null);
+            wp_register_script('author', '/edit.js');
+            wp_add_inline_script('chart', 'setLimits();', 'before');
+            wp_add_inline_script('chart', 'init();');
+            wp_register_style('legend', false);
+            wp_add_inline_style('legend', '.plot { color: red }');
+            $kind = register_block_type('plots/line',['script'=>'chart','style'=>'legend','editor_script'=>'author']);
+            do_action('enqueue_block_assets');
+            return [$kind->name,wp_script_is('chart'),wp_script_is('author')];
+        "#,"assets.php")?
+        assert value.json()==r#"["plots/line",true,false]"#
+        vm.print_assets("styles",false)?
+        vm.print_assets("scripts",false)?
+        assert vm.output.contains(".plot { color: red }") && !vm.output.contains("plot.js")
+        vm.print_assets("scripts",true)?
+        vm.print_assets("scripts",true)?
+        let html = vm.drain()
+        assert html.split("plot.js").len()==2
+        assert (html.find("scale.js") ?? 999) < (html.find("setLimits();") ?? 0)
+        assert (html.find("setLimits();") ?? 999) < (html.find("plot.js") ?? 0)
+        assert (html.find("plot.js") ?? 999) < (html.find("init();") ?? 0)
+    }
+}

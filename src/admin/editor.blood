@@ -77,6 +77,13 @@ pub fn editor_page(site: Site, req: Request, mut vm: Machine) -> http.Response n
     let out = desk_start(site,req,noun,label)?
     let info = if creating { PostInfo {} } else { post_info([p.clone()])?[0].clone() }
     let classic = !vm.content.is_empty() && !vm.block_editor_for(p)?
+    if !classic && !vm.content.is_empty() {
+        vm.action("enqueue_block_assets")?
+        vm.action("enqueue_block_editor_assets")?
+        vm.print_assets("styles",true)?
+        vm.print_assets("scripts",true)?
+        out.push(vm.drain())
+    }
     let state = obj([("classic",boolean(classic)),("id",uint(p.id)),("type",text(p.kind)),("status",text(p.status)),("source",text(p.content)),
         ("canUpload",boolean(req.can("upload_files"))),("link",text(p.link(site))),("base",text("${site.base}/wp-admin")),("canPublish",boolean(req.can("publish_$noun")))])
     out.push("<link rel=\"stylesheet\" href=\"/bp-assets/editor.css\"><script src=\"/bp-assets/block-codec.js\" defer></script><script src=\"/bp-assets/media-picker.js\" defer></script><script src=\"/bp-assets/editor.js\" defer></script>")

@@ -1,15 +1,30 @@
 namespace bloodpress
 
+priv fn Machine.print_inline(mut vm: Machine, group: str, key: str, position: str) fails { PhpError } {
+    let snippets = vm.data.get("inline_${group}_$position").get(key)
+    if snippets.items.is_empty() { return }
+    let tag = if group=="styles" { "style" } else { "script" }
+    let id = if group=="styles" { "inline-css" } else { "js-$position" }
+    vm.write("<$tag id=\"${esc(key)}-$id\">\n")?
+    for part in snippets.items {
+        vm.write(part.data.replace("</","<\\/"))?
+        vm.write("\n")?
+    }
+    vm.write("</$tag>\n")?
+}
+
 priv fn Machine.print_asset(mut vm: Machine, group: str, handle: str, footer: bool, depth: u64) needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
     if depth > 64 || vm.data.get("printed_$group").has(handle) { return }
     let item = vm.data.get(group).get(handle)
-    if item.at(0).data.is_empty() { return }
+    if item.items.is_empty() { return }
     let extra = item.at(3)
     let deferred = if extra.kind is .Array { extra.get("in_footer").truth() } else { extra.truth() }
     if group == "scripts" && deferred && !footer && depth == 0 { return }
     vm.register_item("printed_$group",handle,boolean(true))
     for dep in item.at(1).items { vm.print_asset(group,dep.data,footer,depth+1)? }
+    vm.print_inline(group,handle,"before")?
     let url = item.at(0).data
+    if url.is_empty() { vm.print_inline(group,handle,"after")?; return }
     if !url.starts_with("/") && !url.contains("://") { url = url_join(vm.site.base,url) }
     let version = item.at(2)
     if !(version.kind is .Null) || item.items.len() < 3 {
@@ -29,6 +44,7 @@ priv fn Machine.print_asset(mut vm: Machine, group: str, handle: str, footer: bo
     } else { "<script id=\"$id-js\" src=\"$safe\"></script>\n" }
     let markup = vm.apply("${type}_loader_tag",arr([text(body),text(handle),text(src),extra]),true)?
     vm.write(markup.php_string())?
+    vm.print_inline(group,handle,"after")?
 }
 
 pub fn Machine.print_assets(mut vm: Machine, group: str, footer: bool) needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
@@ -38,6 +54,7 @@ pub fn Machine.print_assets(mut vm: Machine, group: str, footer: bool) needs { D
 
 pub fn Machine.theme_head(mut vm: Machine) needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
     vm.action("wp_enqueue_scripts")?
+    vm.action("enqueue_block_assets")?
     if vm.data.get("supports").has("title-tag") {
         let pre = vm.apply("pre_get_document_title",arr([text("")]),true)?.php_string()
         if pre.is_empty() {

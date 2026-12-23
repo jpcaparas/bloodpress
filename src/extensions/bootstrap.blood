@@ -31,6 +31,8 @@ pub fn Machine.for_site(site: Site, req: Request, cfg: Config) -> Machine {
     let page = std.path.file_name(req.path) ?? ""
     if req.admin() && (req.path=="/wp-admin" || req.path=="/wp-admin/") { page="index.php" }
     vm.store_global("pagenow",text(page))
+    vm.register_item("scripts","jquery",arr([text("/bp-assets/extension-dom.js"),array(),null()]))
+    vm.add_hook("enqueue_block_assets",text("wp_enqueue_registered_block_scripts_and_styles"),10,0)
     vm.store_global("wp_version",text("7.2"))
     vm.constants.put("REST_API_VERSION",text("2.0"))
     let query = http.Form.parse(req.query_string)
