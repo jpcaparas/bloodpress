@@ -150,6 +150,13 @@ Fields 6.8.13.1 saved local group values on SQLite and updated them through
 the native REST posts endpoint. Additional REST fields support read and
 update callbacks on core resources. The group editor remains untested.
 PHP handles error callbacks, shutdown actions and output filtering.
+The memory counters report Linux process RSS and the high-water mark.
+The PHP environment is per request and does not inherit server secrets.
+Eight of the ten extensions in the plugin checks activated and started on
+SQLite. Akismet's registered widget rendered a saved count. The widget
+factory supports numbered sidebar settings and PHP rendering callbacks.
+Contact Form 7 created its initial form and rendered it through a shortcode.
+Complete submission, moderation and monitoring flows still need work.
 Redirection 5.10.1 installed its tables on SQLite through its REST API.
 A saved redirect returned the expected 301 and recorded a hit. Its admin
 app requires browser dependencies that are still missing.
