@@ -1,6 +1,6 @@
 namespace bloodpress
 
-priv fn dispatch(raw: http.Request, cfg: Config, reg: Registry, keys: SigningKeys, client: Visitor) -> http.Response needs { std.sys.Stdio, PhpHost, LoginAttempts } fails { DbError, PhpError } {
+priv fn dispatch(raw: http.Request, cfg: Config, reg: Registry, keys: SigningKeys, client: Visitor) -> http.Response needs { std.sys.Stdio, PhpHost, LoginAttempts, PhpPrograms } fails { DbError, PhpError } {
     if health_request(raw) {
         let ready=scalar("SELECT option_value FROM ${Db.prefix()}options WHERE option_name='siteurl' LIMIT 1",[])?
         return health_status(!ready.is_empty())
@@ -11,7 +11,7 @@ priv fn dispatch(raw: http.Request, cfg: Config, reg: Registry, keys: SigningKey
     site_request(raw,Site.load(cfg)?,cfg,reg,keys,client)?
 }
 
-pub fn site_request(raw: http.Request, move site: Site, cfg: Config, reg: Registry, keys: SigningKeys, client: Visitor = Visitor {}) -> http.Response needs { std.sys.Stdio, PhpHost, LoginAttempts } fails { DbError, PhpError } {
+pub fn site_request(raw: http.Request, move site: Site, cfg: Config, reg: Registry, keys: SigningKeys, client: Visitor = Visitor {}) -> http.Response needs { std.sys.Stdio, PhpHost, LoginAttempts, PhpPrograms } fails { DbError, PhpError } {
     site.apply_transport(client)
     let req = request(raw, site) ?? return http.Response.status(400)
     req.ip=client.ip.clone()
@@ -54,12 +54,14 @@ pub fn site_request(raw: http.Request, move site: Site, cfg: Config, reg: Regist
             let early=vm.web_response()
             let res=vm.finish_page(move early)?
             vm.report_log()
+            vm.recycle_program()
             return res
         }
         let reply = if vm.content.is_empty() { api_request(reg,site,req,route,mut vm,null())? }
             else { vm.rest_response(reg,route)? }
         let res = vm.finish_page(reply.response(req,site))?
         vm.report_log()
+        vm.recycle_program()
         if !req.app_uuid.is_empty() { return private_page(res) }
         if req.user_id != 0 { return private_page(res.with_header("X-WP-Nonce",req.rest_nonce)) }
         return res
@@ -81,10 +83,11 @@ pub fn site_request(raw: http.Request, move site: Site, cfg: Config, reg: Regist
     }
 }
 
-priv fn complete_browser(raw: http.Request, site: Site, req: Request, keys: SigningKeys, mut vm: Machine) -> http.Response needs { std.sys.Stdio, PhpHost, LoginAttempts } fails { DbError, PhpError } {
+priv fn complete_browser(raw: http.Request, site: Site, req: Request, keys: SigningKeys, mut vm: Machine) -> http.Response needs { std.sys.Stdio, PhpHost, LoginAttempts, PhpPrograms } fails { DbError, PhpError } {
     let page=browser_request(raw,site,req,keys,mut vm)?
     let res=vm.finish_page(move page)?
     vm.report_log()
+    vm.recycle_program()
     res
 }
 
@@ -118,7 +121,7 @@ priv fn browser_request(raw: http.Request, site: Site, req: Request, keys: Signi
     page
 }
 
-priv fn handle_http(raw: http.Request, cfg: Config, reg: Registry, keys: SigningKeys, client: Visitor) -> http.Response needs { Sessions, LoginAttempts, PluginTransport, std.sys.Stdio, std.sys.Net, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { DbError, PhpError } {
+priv fn handle_http(raw: http.Request, cfg: Config, reg: Registry, keys: SigningKeys, client: Visitor) -> http.Response needs { Sessions, LoginAttempts, PhpPrograms, PluginTransport, std.sys.Stdio, std.sys.Net, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { DbError, PhpError } {
     let path = std.text.from_utf8_slice(raw.path()) ?? return http.Response.status(400)
     if path=="/healthz" && !health_request(raw) { return http.Response.wrong_method("GET, HEAD") }
     if static_asset(path,cfg.assets) is .Some(response) { return response }
@@ -126,7 +129,7 @@ priv fn handle_http(raw: http.Request, cfg: Config, reg: Registry, keys: Signing
     provide { MySQL(cfg) } { dispatch(raw, cfg, reg, keys,client)? }
 }
 
-priv layer Server(cfg: Config, reg: Registry, keys: SigningKeys, proxy: u32): http.WorkerHandler needs { Sessions, LoginAttempts, PluginTransport, std.sys.Net, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Stdio } {
+priv layer Server(cfg: Config, reg: Registry, keys: SigningKeys, proxy: u32): http.WorkerHandler needs { Sessions, LoginAttempts, PhpPrograms, PluginTransport, std.sys.Net, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Stdio } {
     fn handle(meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
         let client=connection(req,meta.conn_id.peer_ipv4,proxy)
         let page=handle_http(req, cfg, reg, keys,client) catch {
@@ -205,7 +208,10 @@ pub fn main() -> u8 {
                     }
                     let idle=std.sync.Channel.new<std.os.Fd>(workers)
                     defer idle.close_drain(|move fd: std.os.Fd| { std.sys.Net.close(move fd) ?? () })
-                    provide { Sessions.Pool(idle), Server(cfg,reg,keys,listener.proxy) } {
+                    let reuse=toggle_setting("BP_PHP_CACHE",true)?
+                    let programs=std.sync.Channel.new<Program>(std.num.min(workers,4u64))
+                    defer programs.close_drain(|move _program: Program| {})
+                    provide { Sessions.Pool(idle), PhpPrograms.Pool(programs,reuse), Server(cfg,reg,keys,listener.proxy) } {
                         let served=serve_site(listener,workers,signals) ?? {
                             std.sys.Stdio.eprintln("Cannot listen on ${listener.host()}:$port. Check BP_HOST or choose another BP_PORT.")
                             return 1

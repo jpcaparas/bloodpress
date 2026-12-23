@@ -82,6 +82,8 @@ Compose secrets directory private.
   lives in `src/admin/collection_editor.blood`. Post hooks and cache invalidation
   live in `post_write.blood` and `post_delete.blood`. Update `src/php/introspection.blood` when adding a native function.
   Keep interpreter state scoped to a single request or CLI invocation.
+  Only compiled instructions and source metadata travel between workers
+  through the program pool in `src/php/compiled.blood`.
 - `src/extensions/http.blood` handles extension HTTP requests. Same-site
   requests run locally. To allow remote calls set `BP_HTTP_ORIGINS` to a
   comma-separated list of trusted origins, including scheme and port.

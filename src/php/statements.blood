@@ -189,6 +189,10 @@ pub fn Reader.statement(mut r: Reader) -> u64 fails { PhpError } {
 }
 
 pub struct Program {
+    // Only instructions and source metadata survive an HTTP request.
+    reusable: bool = false
+    units: Map<str,CompiledFile> = Map.new<str,CompiledFile>()
+    used: u64 = 0
     code: Vec<Instruction> = []
     files: Vec<str> = []
 }
@@ -198,7 +202,8 @@ pub fn Program.parse(mut p: Program, source: str, path: str) -> u64 fails { PhpE
     let r = Reader { tokens:php_tokens(source,path)?, file:path.clone(), index:p.files.len(), base:p.code.len() }
     let root = r.until([])?
     r.code[root-r.base].data="file"
-    if p.code.len() + r.code.len() > 1000000 { fail r.error("Instruction limit exceeded") }
+    if p.used + r.code.len() >= 1000000 { fail r.error("Instruction limit exceeded") }
+    p.used += r.code.len()
     p.files.push(path.clone())
     let code = std.mem.replace(mut r.code,[])
     for instruction in move code { p.code.push(instruction) }

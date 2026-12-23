@@ -89,7 +89,7 @@ priv fn Machine.local_fetch(vm: Machine, url: std.url.Url, verb: http.Method, he
     let site=vm.site.clone()
     site.loopback=true
     let cfg=Config {content:vm.content.clone(),writable:Db.writable(),prefix:Db.prefix(),skip_plugins:vm.skip_plugins,skip_themes:vm.theme.is_empty()}
-    let response=provide { std.sys.Stdio.Null, std.sys.Env.Empty, LoginAttempts.Internal } {
+    let response=provide { std.sys.Stdio.Null, std.sys.Env.Empty, LoginAttempts.Internal, PhpPrograms.None } {
         if static_asset(url.path,vm.site.assets) is .Some(asset) { asset }
         else {
             let keys=vm.signing ?? (signing_keys() ?? return .None)

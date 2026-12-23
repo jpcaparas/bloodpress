@@ -1,6 +1,8 @@
 namespace bloodpress
 
 pub fn Machine.run_source(mut vm: Machine, source: str, file: str) -> Val needs { PhpHost } fails { PhpError } {
+    // Synthetic sources have no filesystem identity.
+    vm.program.reusable=false
     let root = vm.program.parse(source,file)?
     vm.included.insert(file.clone(),root)
     vm.execute_file(root)?
@@ -25,7 +27,9 @@ pub fn Machine.run_file(mut vm: Machine, path: str, once: bool) -> Val needs { P
         if once { return boolean(true) }
         return vm.execute_file(root)?
     }
-    vm.run_source(read_php(name)?,name)?
+    let root=vm.program.load_file(name)?
+    vm.included.insert(name,root)
+    vm.execute_file(root)?
 }
 
 pub fn Machine.include_path(mut vm: Machine, path: str, operation: str) -> Val needs { PhpHost } fails { PhpError } {

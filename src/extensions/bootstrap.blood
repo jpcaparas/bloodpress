@@ -255,11 +255,12 @@ pub fn Machine.switch_theme(mut vm: Machine, selected: Extension) needs { PhpHos
     let _ = vm.apply("switch_theme",arr([text(selected.name),text(selected.key),text(old)]),false)?
 }
 
-pub fn web_machine(site: Site, req: Request, cfg: Config, keys: Option<SigningKeys>) -> Machine needs { PhpHost } fails { PhpError } {
+pub fn web_machine(site: Site, req: Request, cfg: Config, keys: Option<SigningKeys>) -> Machine needs { PhpHost, PhpPrograms } fails { PhpError } {
     let manage = req.path == "/wp-admin/plugins.php" || req.path == "/wp-admin/themes.php" || extension_route(req.route() ?? "")
     if !manage && (cfg.content.is_empty() || !(std.sys.Fs.exists(cfg.content) ?? false)) { return Machine {} }
     let vm = Machine.for_site(site,req,cfg)
     vm.signing = keys.clone()
+    vm.borrow_program()
     vm.constants.put("PHP_SAPI",text("cli-server"))
     vm.load_extensions()?
     vm

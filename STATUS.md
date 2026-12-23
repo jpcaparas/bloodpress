@@ -45,6 +45,7 @@ bin/bloodpress serve
 | BP_LOGIN_ATTEMPTS, BP_LOGIN_WINDOW | Five failed or outstanding sign-ins per address per 300 seconds, shared by the workers in this process. |
 | BP_ENVIRONMENT_TYPE | Extension environment. Defaults to local. The Ubuntu example uses staging. |
 | BP_WEB_CRON | Set to 0 to keep requests and wp-cron.php from running scheduled jobs. CLI runs still work. |
+| BP_PHP_CACHE | Reuse compiled PHP files across web requests. Defaults to 1. Set to 0 and restart to measure parsing on every request. |
 | BP_WORKERS | HTTP workers for MariaDB. Defaults to `auto` for the available CPU count up to the runtime limit. Set to 1 to run inline. SQLite always runs inline. |
 | BP_URL | Override canonical site and home URLs in memory for preview |
 | BP_WRITE | Set to 1 for a writable copy. Existing sites default to read-only, which prevents login. |
@@ -224,6 +225,12 @@ inspect user-defined parameters and invoke callbacks. Native function
 parameter metadata and return types are incomplete.
 The memory counters report Linux process RSS and the high-water mark.
 The PHP environment is per request and does not inherit server secrets.
+Workers borrow compiled instructions from a shared pool of up to four idle
+programs. A busy worker can compile its own copy. Each first include in a
+request checks the normalized path, size, modification and change timestamps
+and inode. A changed file is recompiled and the old program retired.
+Globals, statics, objects, hooks and the include-once list start fresh.
+Autoloaded database options are read per request.
 All ten extensions in the plugin checks activated and started on SQLite
 from the CLI and the Plugins screen. All forty public home, overview,
 Plugins and Posts checks returned 200. Yoast’s eleven local menu

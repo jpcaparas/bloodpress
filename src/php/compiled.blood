@@ -1,0 +1,108 @@
+namespace bloodpress
+
+@derive(Copy, Eq)
+pub struct SourceStamp {
+    size: u64
+    modified: i64
+    changed: i64
+    inode: u64
+}
+
+@derive(Copy)
+pub struct CompiledFile {
+    stamp: SourceStamp
+    root: u64
+    count: u64
+}
+
+pub fn source_stamp(path: str) -> Option<SourceStamp> needs { std.sys.Fs } {
+    let stat=std.sys.Fs.stat(path) ?? return .None
+    if !(stat.kind is .File) { return .None }
+    .Some(SourceStamp {size:stat.len,modified:stat.modified.ns,changed:stat.changed.ns,inode:stat.inode})
+}
+
+/// Move one code arena between requests. A worker owns it exclusively
+/// while it runs, so lazy includes need no lock and no deep copy. A busy
+/// server can compile in parallel instead of blocking on a borrowed arena.
+pub shareable service PhpPrograms {
+    fn borrow_code() -> Program
+    fn store_code(move program: Program)
+}
+
+pub layer PhpPrograms.None: PhpPrograms {
+    fn borrow_code() -> Program { Program {} }
+    fn store_code(move _program: Program) {}
+}
+
+pub layer PhpPrograms.Pool(idle: std.sync.Channel<Program>, enabled: bool): PhpPrograms {
+    fn borrow_code() -> Program {
+        if !enabled { return Program {} }
+        if idle.try_recv() is .Ok(program) { return program }
+        Program {reusable:true}
+    }
+    fn store_code(move program: Program) {
+        let _=idle.try_send(move program)
+    }
+}
+
+pub fn Machine.borrow_program(mut vm: Machine) needs { PhpPrograms } {
+    let program=PhpPrograms.borrow_code()
+    if program.reusable {
+        if program.code.is_empty() { program.code.push(Instruction {}) }
+        vm.program=program
+    }
+}
+
+pub fn Machine.recycle_program(mut vm: Machine) needs { PhpPrograms } {
+    if !vm.program.reusable || vm.program.code.len()>1000000 || vm.program.units.is_empty() { return }
+    let program=std.mem.replace(mut vm.program,Program {})
+    program.used=0
+    PhpPrograms.store_code(move program)
+}
+
+test "compiled PHP reuses code and resets request state, includes and budgets" {
+    provide { std.sys.Host, NoSite } {
+        let tmp=std.r#test.TempDir.with_prefix("bp-compiled")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let path="${tmp.path()}/module.php"
+        std.sys.write_text(path,r#"<?php function counter(){ static $n=0; return ++$n; } return counter();"#)?
+        let idle=std.sync.Channel.new<Program>(1)
+        defer idle.close_drain(|move _program: Program| {})
+        provide { PhpPrograms.Pool(idle,true) } {
+            let vm=Machine.new()
+            vm.borrow_program()
+            assert vm.run_file(path,true)?.int()==1
+            let size=vm.program.code.len()
+            assert size>1 && vm.program.used==size-1
+            vm.recycle_program()
+            let next=Machine.new()
+            next.borrow_program()
+            assert next.program.code.len()==size && next.program.used==0
+            assert next.run_file(path,true)?.int()==1
+            assert next.run_file(path,true)?.truth()
+            assert next.program.code.len()==size && next.program.used==size-1
+            assert next.included.len()==1 && next.program.files.len()==1
+            next.recycle_program()
+        }
+    }
+}
+
+test "compiled PHP rechecks replaced, broken and deleted source files" {
+    provide { std.sys.Host, NoSite } {
+        let tmp=std.r#test.TempDir.with_prefix("bp-reload")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let path="${tmp.path()}/value.php"
+        std.sys.Fs.write_atomic(path,b"<?php return 42;")?
+        let p=Program {reusable:true}
+        let root=p.load_file(path)?
+        assert p.load_file(path)?==root
+        std.sys.Fs.write_atomic(path,b"<?php return 43;")?
+        assert p.load_file(path)?!=root && !p.reusable
+        let other=Program {reusable:true}
+        let _=other.load_file(path)?
+        std.sys.write_text(path,"<?php if (")?
+        assert (try other.load_file(path)).is_err()
+        std.sys.Fs.remove(path)?
+        assert (try other.load_file(path)).is_err()
+    }
+}

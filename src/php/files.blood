@@ -6,7 +6,27 @@ pub fn read_php(path: str) -> str needs { std.sys.Fs } fails { PhpError } {
 }
 
 pub fn Program.load_file(mut p: Program, path: str) -> u64 needs { std.sys.Fs } fails { PhpError } {
-    p.parse(read_php(path)?,path)?
+    if !p.reusable { return p.parse(read_php(path)?,path)? }
+    let before=source_stamp(path) ?? return p.parse(read_php(path)?,path)?
+    if p.units.lookup_str(path) is .Some(unit) {
+        if unit.stamp==before {
+            if p.used+unit.count>=1000000 { fail PhpError {file:path.clone(),line:0,detail:"Instruction limit exceeded"} }
+            p.used+=unit.count
+            return unit.root
+        }
+        // Earlier instructions can still be live on the stack. Drop the
+        // arena on return instead of changing offsets underneath this VM.
+        p.reusable=false
+        return p.parse(read_php(path)?,path)?
+    }
+    let start=p.code.len()
+    let source=read_php(path)?
+    let stable=source_stamp(path)
+    let root=p.parse(source,path)?
+    if stable is .Some(after) && before==after {
+        p.units.insert(path.clone(),CompiledFile {root,count:p.code.len()-start,stamp:before})
+    } else { p.reusable=false }
+    root
 }
 
 pub fn PhpError.message(e: PhpError) -> str { "${e.file}:${e.line}: ${e.detail}" }

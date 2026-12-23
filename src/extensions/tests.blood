@@ -1,7 +1,7 @@
 namespace bloodpress
 
 test "a plugin activation and a theme selection survive new requests" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, PhpPrograms.None } {
         let tmp = std.r#test.TempDir.with_prefix("bp-site")?
         defer std.r#test.TempDir.close_quiet(move tmp)
         let cfg = Config {sqlite:"${tmp.path()}/site.sqlite",writable:true,demo_password:"example for tests",
