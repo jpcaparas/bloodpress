@@ -1,0 +1,131 @@
+namespace bloodpress
+
+/// Global settings are stored together in a marked JSON document. Leave
+/// unrelated fields alone during a partial update, including newer keys.
+priv fn style_parts(post: Post) -> Val {
+    let settings=parse_json(post.content) ?? return object()
+    if !(settings.kind is .Object) || !settings.flag("isGlobalStylesUserThemeJSON") { return object() }
+    settings
+}
+
+pub fn style_document(post: Post, req: Request) -> Val {
+    let fields=obj([("id",uint(post.id))])
+    if !req.is_embed() {
+        let parts=style_parts(post)
+        for key in ["settings","styles"] {
+            let value=parts.get(key)
+            fields.put(key,if value.kind is .Object { value } else { object() })
+        }
+    }
+    if post.kind=="revision" {
+        fields.put("parent",uint(post.parent))
+        fields.put("author",uint(post.author))
+        fields.put("date",api_date(post.date))
+        if !req.is_embed() {
+            fields.put("date_gmt",api_date(post.gmt))
+            fields.put("modified",api_date(post.modified))
+            fields.put("modified_gmt",api_date(post.modified_gmt))
+        }
+    } else {
+        fields.put("title",obj([("raw",text(post.title)),("rendered",text(texturize(post.title)))]))
+    }
+    fields
+}
+
+priv fn has_custom_css(value: Val) -> bool {
+    if value.has("css") { return true }
+    for child in value.items { if has_custom_css(child) { return true } }
+    false
+}
+
+pub fn rest_global_styles(req: Request, site: Site, id: u64) -> Rest needs { Db } fails { DbError } {
+    let missing=rest_error(404,"rest_global_styles_not_found","No global styles config exists with that ID.")
+    let post=get_post(id)? ?? return missing
+    if post.kind!="wp_global_styles" { return missing }
+    if !req.can("edit_theme_options") {
+        if req.is_read() && !req.editing() { return rest_error(req.auth_status(),"rest_cannot_view","Sorry, you are not allowed to view this global style.") }
+        let code=if req.is_read() { "rest_forbidden_context" } else { "rest_cannot_edit" }
+        return rest_error(req.auth_status(),code,"Sorry, you are not allowed to edit this global style.")
+    }
+    let verbs="GET, POST, PUT, PATCH"
+    if !req.is_read() {
+        if req.bad_body { return bad_json().allowed(verbs) }
+        if !Db.writable() { return rest_error(403,"rest_forbidden","This site is open for reading only.") }
+        let args=req.payload()
+        let issues=Issues {}
+        let parts=style_parts(post)
+        for key in ["styles","settings"] {
+            if !args.has(key) { continue }
+            let input=args.get(key)
+            if input.kind is .Array && input.items.is_empty() { input=object() }
+            if !(input.kind is .Object) { issues.type_error(key,key,"object"); continue }
+            if !req.can("edit_css") && has_custom_css(input) {
+                return rest_error(403,"rest_cannot_edit","This account cannot change custom CSS.")
+            }
+            parts.put(key,input)
+        }
+        if args.has("title") {
+            let title=args.get("title")
+            if title.kind is .Text | .Object { post.title=args.raw_field("title") }
+            else { issues.type_error("title","title","object, string") }
+        }
+        if issues.any() { return issues.response().allowed(verbs) }
+        parts.put("isGlobalStylesUserThemeJSON",boolean(true))
+        parts.put("version",uint(3))
+        post.content=parts.json()
+        post.modified=site.local_time(req.now)
+        post.modified_gmt=sql_date(req.now)
+        post=save_post(post,site,object(),req.user_id)?
+    }
+    let data=style_document(post,req)
+    let url=post.api_link(site)
+    let links=object()
+    links.put("self",self_link(url,verbs.split(", ")))
+    links.put("about",arr([rest_link("${site.api()}/wp/v2/types/wp_global_styles")]))
+    let n=number(scalar("SELECT COUNT(*) FROM ${Db.prefix()}posts WHERE post_parent=$id AND post_type='revision' AND post_status='inherit'",[])?)
+    links.put("version-history",arr([obj([("count",uint(n)),("href",text("$url/revisions"))])]))
+    links.put("wp:action-publish",arr([rest_link(url)]))
+    if req.can("edit_css") { links.put("wp:action-edit-css",arr([rest_link(url)])) }
+    links.put("curies",curies())
+    data.put("_links",links)
+    rest_ok(data).allowed(verbs)
+}
+
+test "global styles keep settings on a partial update and require theme permissions" {
+    provide { std.sys.Host } {
+        let tmp=std.r#test.TempDir.with_prefix("bp-style")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let cfg=Config {sqlite:"${tmp.path()}/db",writable:true,url:"https://local.test",demo_password:"example"}
+        prepare_demo(cfg)?
+        provide { SQLite(cfg) } {
+            let site=Site.load(cfg)?
+            let now=std.sys.Clock.wall().ns
+            let p=new_post(site,"wp_global_styles",1,now)
+            p.status="publish"
+            p.title="Forest"
+            p.content=r#"{"version":3,"isGlobalStylesUserThemeJSON":true,"settings":{"layout":{}},"styles":{"color":{"text":"navy"}}}"#
+            let saved=save_post(p,site,object(),1)?
+            let id=saved.id
+            let guest=Request {now}
+            assert rest_global_styles(guest,site,1)?.status==404
+            assert rest_global_styles(guest,site,id)?.status==401
+            let req=Request {now,method:.Patch,user_id:2,caps:["edit_posts","edit_others_posts","edit_published_posts"]}
+            req.json=parse_json(r#"{"styles":{"color":{"text":"teal"}}}"#) ?? fail DbError.Missing
+            assert rest_global_styles(req,site,id)?.status==403
+            assert rest_history(req,site,"wp_global_styles",id,"revisions",.None)?.status==403
+            req.caps.push("edit_theme_options")
+            let response=rest_global_styles(req,site,id)?
+            assert response.status==200 && response.data.get("settings").has("layout")
+            assert response.data.get("styles").get("color").str_at("text")=="teal"
+            req.json=parse_json(r#"{"styles":{"blocks":{"core/quote":{"css":"p{color:red}"}}}}"#) ?? fail DbError.Missing
+            assert rest_global_styles(req,site,id)?.status==403
+            req.method=.Get
+            req.json=null()
+            let previous=rest_history(req,site,"wp_global_styles",id,"revisions",.None)?
+            assert previous.data.items.len()==2 && previous.data.at(0).has("settings")
+            assert !previous.data.at(0).has("content")
+            let persisted=get_post(id)? ?? fail DbError.Missing
+            assert persisted.guid==saved.guid && persisted.content.contains("teal")
+        }
+    }
+}

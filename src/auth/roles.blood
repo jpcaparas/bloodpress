@@ -119,6 +119,7 @@ test "Site setup is an administrative capability while network management is dis
 
 pub fn Request.can_post(req: Request, action: str, post: Post) -> bool {
     let noun = if post.kind == "page" { "pages" } else { "posts" }
+    if post.kind=="wp_global_styles" { return req.can("edit_theme_options") }
     if action == "read" && post.status == "publish" { return true }
     if post.kind == "nav_menu_item" || post.kind == "wp_navigation" || post.kind == "wp_template" || post.kind == "wp_template_part" { return req.can("edit_theme_options") }
     if action == "read" {

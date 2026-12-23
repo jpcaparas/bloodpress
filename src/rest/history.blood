@@ -7,6 +7,7 @@ priv fn snapshot_text(raw: str, html: str, edit: bool) -> Val {
 }
 
 priv fn revision_document(p: Post, post: Post, req: Request, site: Site, group: str) -> Val {
+    if post.kind=="wp_global_styles" { return style_document(p,req) }
     let edit = req.editing()
     let data = obj([
         ("id",uint(p.id)), ("parent",uint(p.parent)), ("author",uint(p.author)),
@@ -84,6 +85,7 @@ pub fn rest_history(req: Request, site: Site, kind: str, parent: u64, history: s
             erase_post(p)?
             return rest_ok(obj([("deleted",boolean(true)),("previous",previous)])).allowed("")
         }
+        if kind=="wp_global_styles" { return rest_ok(style_document(p,req)) }
         return rest_ok(revision_document(p,post,req,site,history)).allowed(if auto { "GET" } else { "GET, DELETE" })
     }
     if !req.has("per_page") { sel.limit = 10000 }

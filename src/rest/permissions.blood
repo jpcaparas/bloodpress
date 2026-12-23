@@ -95,6 +95,12 @@ pub fn ApiRoute.read_allow(route: ApiRoute, req: Request, path: Vec<str>) -> str
     let base=path[2]
     if path.len()==3 { return if base=="comments" { "" } else { "GET" } }
     let id=number(path[3])
+    if base=="global-styles" && path[3]!="themes" {
+        if !req.can("edit_theme_options") { return "" }
+        let parent=get_post(id)? ?? return ""
+        if parent.kind!="wp_global_styles" { return "" }
+        if path.len()==4 { return "GET, POST, PUT, PATCH" }
+    }
     if path.len()>4 {
         if path[4]=="application-passwords" && !req.can_edit_user(if path[3]=="me" { req.user_id } else { id }) { return "" }
         if path[4]=="revisions" || path[4]=="autosaves" {

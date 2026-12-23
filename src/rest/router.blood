@@ -43,6 +43,7 @@ pub fn api_request(reg: Registry, site: Site, req: Request, route: str, mut vm: 
                 "posts" => "post"
                 "pages" => "page"
                 "blocks" => "wp_block"
+                "global-styles" => "wp_global_styles"
                 "navigation" => "wp_navigation"
                 _ => return no_route()
             }
@@ -68,6 +69,7 @@ pub fn api_request(reg: Registry, site: Site, req: Request, route: str, mut vm: 
                     if !req.is_read() { return mutate_media(req,site,id)? }
                     return rest_posts(req,site,"attachment",id)?
                 }
+                "global-styles" => return rest_global_styles(req,site,id ?? return no_route())?
                 "navigation" => return rest_posts(req,site,"wp_navigation",id)?
                 "blocks" => return rest_posts(req,site,"wp_block",id)?
                 "wp_pattern_category" => return rest_terms(req,site,"wp_pattern_category",id)?

@@ -13,6 +13,7 @@ pub fn posts_base(kind: str) -> str {
         "wp_navigation" => "navigation"
         "nav_menu_item" => "menu-items"
         "wp_block" => "blocks"
+        "wp_global_styles" => "global-styles"
         _ => kind.clone()
     }
 }
