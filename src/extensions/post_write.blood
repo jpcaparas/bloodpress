@@ -124,6 +124,15 @@ priv fn Machine.write_php_post(mut vm: Machine, args: Val, require_id: bool) -> 
 pub fn Machine.post_write_api(mut vm: Machine, name: str, args: Val) -> Option<Val> needs { PhpHost } fails { PhpError } {
     let result=match name {
         "wp_insert_post" | "wp_update_post" => vm.write_php_post(args,name=="wp_update_post")?
+        "get_delete_post_link" => vm.remove_link(args)?
+        "wp_delete_post" | "wp_trash_post" | "wp_untrash_post" | "wp_delete_attachment" => {
+            let id=if args.items.is_empty() { vm.post.id } else { number(args.at(0).php_string()) }
+            if id==0 { return .Some(boolean(false)) }
+            let p=(get_post(id) ?? fail vm.error("Could not read the entry")) ?? return .Some(null())
+            if name=="wp_delete_attachment" && p.kind!="attachment" { return .Some(boolean(false)) }
+            if name=="wp_trash_post" || name=="wp_untrash_post" { vm.recycle_entry(p,name=="wp_untrash_post")? }
+            else { vm.delete_entry(p,args.at(1).truth())? }
+        }
         "wp_transition_post_status" => {
             vm.post_transition(args.at(2),args.at(0).data,args.at(1).data)?
             null()

@@ -1,0 +1,113 @@
+namespace bloodpress
+
+/// Link creation and desk actions check the stored type, including its
+/// registered capability names. A trashed post retains the restrictions of
+/// the status from which it was removed.
+pub fn Machine.may_remove_post(mut vm: Machine, p: Post) -> bool needs { PhpHost } fails { PhpError } {
+    if p.id==0 || vm.req.user_id==0 || !Db.writable() { return false }
+    let current=p.clone()
+    if current.status=="trash" {
+        current.status=post_meta(current.id,"_wp_trash_meta_status") ?? return false
+    }
+    if p.kind=="post" || p.kind=="page" || p.kind=="attachment" {
+        return vm.req.can_post("delete",current) && vm.allowed(arr([text("delete_post"),uint(p.id)]))?
+    }
+    vm.ensure_catalog()
+    let type=vm.deref(vm.get_global("wp_post_types").get(p.kind))
+    if !type.get("show_ui").truth() || type.get("_builtin").truth() { return false }
+    let caps=vm.deref(type.get("cap"))
+    if !vm.allowed(arr([caps.get("delete_posts")]))? { return false }
+    if p.author!=vm.req.user_id && !vm.allowed(arr([caps.get("delete_others_posts")]))? { return false }
+    if current.status=="publish" || current.status=="future" { return vm.allowed(arr([caps.get("delete_published_posts")]))? }
+    if current.status=="private" && p.author!=vm.req.user_id { return vm.allowed(arr([caps.get("delete_private_posts")]))? }
+    true
+}
+
+pub fn Machine.remove_link(mut vm: Machine, args: Val) -> Val needs { PhpHost } fails { PhpError } {
+    let p=vm.post_arg(args.at(0))?
+    if !vm.may_remove_post(p)? { return null() }
+    let force=args.at(2).truth() || p.kind=="attachment"
+    let action=if force { "delete" } else { "trash" }
+    let context=if args.items.len()>1 { args.at(1).php_string() } else { "display" }
+    let token=vm.nonce_api("wp_create_nonce",arr([text("$action-post_${p.id}")]))?
+    if !token.truth() { return null() }
+    let link="${vm.site.base}/wp-admin/post.php?post=${p.id}&action=$action&_wpnonce=${token.data}"
+    if context=="display" { link=link.replace("&","&amp;") }
+    vm.apply("get_delete_post_link",arr([text(link),uint(p.id),text(context),boolean(force)]),true)?
+}
+
+pub fn Machine.recycle_entry(mut vm: Machine, p: Post, restore: bool) -> Val needs { PhpHost } fails { PhpError } {
+    if !Db.writable() || restore!=(p.status=="trash") { return boolean(false) }
+    let post=vm.instance("WP_Post",p.php_fields())
+    let status=if restore { post_meta(p.id,"_wp_trash_meta_status") ?? return boolean(false) } else { p.status.clone() }
+    let op=if restore { "untrash" } else { "trash" }
+    let pre=vm.apply("pre_${op}_post",arr([null(),post.clone(),text(status)]),true)?
+    if !(pre.kind is .Null) { return pre }
+    let _=vm.apply(if restore { "untrash_post" } else { "wp_trash_post" },arr([uint(p.id),text(status)]),false)?
+    if !(vm.flow is .Normal) { return boolean(false) }
+    let saved=if restore {
+        let current=p.clone()
+        let target=vm.apply("wp_untrash_post_status",arr([text("draft"),uint(p.id),text(status)]),true)?
+        current.status=sanitize_key(target.php_string())
+        if current.status.is_empty() || current.status.len()>20 { return boolean(false) }
+        current.modified=vm.site.local_time(vm.req.now)
+        current.modified_gmt=sql_date(vm.req.now)
+        save_post(current,vm.site,array(),vm.req.user_id) ?? return boolean(false)
+    } else { trash_post(p.clone(),vm.site,vm.req.now) ?? return boolean(false) }
+    vm.post_saved(saved,p,true)?
+    let _=vm.apply("${op}ed_post",arr([uint(p.id),text(status)]),false)?
+    post
+}
+
+pub fn Machine.delete_entry(mut vm: Machine, p: Post, force: bool) -> Val needs { PhpHost } fails { PhpError } {
+    if !Db.writable() { return boolean(false) }
+    let file=p.kind=="attachment"
+    if !force && (p.kind=="post" || p.kind=="page") && p.status!="trash" { return vm.recycle_entry(p,false)? }
+    let subject=vm.instance("WP_Post",p.php_fields())
+    let hook=if file { "pre_delete_attachment" } else { "pre_delete_post" }
+    let pre=vm.apply(hook,arr([null(),subject.clone(),boolean(force)]),true)?
+    if !(pre.kind is .Null) { return pre }
+    let args=arr([uint(p.id),subject.clone()])
+    let _=vm.apply(if file { "delete_attachment" } else { "before_delete_post" },args,false)?
+    if !file { let _=vm.apply("delete_post_${p.kind}",args,false)? }
+    let _=vm.apply("delete_post",args,false)?
+    if !(vm.flow is .Normal) { return boolean(false) }
+    if file { delete_attachment(vm.site,p) ?? return boolean(false) }
+    else { erase_post(p) ?? return boolean(false) }
+    if p.id==vm.post.id { vm.post=Post {} }
+    vm.forget_cache("posts","${p.id}")
+    vm.forget_cache("post_meta","${p.id}")
+    vm.clear_relationships("${p.id}")
+    let _=vm.cache_touch("posts")
+    if !file { let _=vm.apply("deleted_post_${p.kind}",args,false)? }
+    let _=vm.apply("deleted_post",args,false)?
+    if !file { let _=vm.apply("after_delete_post",args,false)? }
+    subject
+}
+
+test "trash and restore callbacks keep the original status until a permanent deletion" {
+    provide { std.sys.Host } {
+        let tmp=std.r#test.TempDir.with_prefix("bp-trash")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let cfg=Config {sqlite:"${tmp.path()}/site.sqlite",prefix:"desk_",writable:true,demo_password:"example for tests",url:"http://journal.test"}
+        prepare_demo(cfg)?
+        provide { PluginTransport.Offline, SQLite(cfg) } {
+            let req=Request {user_id:1,now:std.sys.Clock.wall().ns,caps:["delete_posts","delete_published_posts","delete_others_posts"]}
+            let vm=Machine.for_site(Site.load(cfg)?,req,cfg)
+            vm.signing=.Some(SigningKeys {auth:"a",secure:"b",front:"c",nonce:"d"})
+            let saved=vm.run_source(r#"<?php
+                $id=wp_insert_post(['post_title'=>'Estuary','post_status'=>'publish']);
+                $url=get_delete_post_link($id,'raw');
+                $trashed=wp_trash_post($id);
+                $prior=get_post_meta($id,'_wp_trash_meta_status',true);
+                $repeated=wp_trash_post($id);
+                $restored=wp_untrash_post($id);
+                $removed=wp_delete_post($id,true);
+                return [strpos($url,'&action=trash&_wpnonce=')!==false,$trashed->post_status,$prior,$repeated,
+                    $restored->post_status,$removed->post_status,(bool)get_post($id),
+                    did_action('trashed_post'),did_action('untrashed_post'),did_action('after_delete_post')];
+            "#,"remove.php")?
+            assert saved.json()==r#"[true,"publish","publish",false,"trash","draft",false,1,1,1]"#
+        }
+    }
+}

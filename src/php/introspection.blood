@@ -140,6 +140,7 @@ pub fn intrinsic(name: str) -> bool {
         "wp_get_object_terms" | "wp_get_post_terms" | "wp_set_object_terms" | "wp_set_post_terms" => true
         "wp_get_post_tags" | "wp_set_post_tags" | "wp_get_post_categories" | "wp_set_post_categories" => true
         "wp_add_object_terms" | "wp_remove_object_terms" => true
+        "wp_trash_post" | "wp_untrash_post" | "wp_delete_post" | "wp_delete_attachment" | "get_delete_post_link" => true
         "wp_insert_post" | "wp_update_post" | "wp_after_insert_post" | "wp_transition_post_status" => true
         "do_action_deprecated" | "apply_filters_deprecated" | "get_post_custom" | "get_post_custom_keys" => true
         "get_post_custom_values" => true
