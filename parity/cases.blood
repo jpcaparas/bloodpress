@@ -8,7 +8,9 @@ priv fn public_cases(mut cases: Vec<Case>, base: str, kind: str) needs { http.Cl
     let heading = first.field("title") ?? return
     let marker = heading.str_or("rendered", "") ?? return
     cases.push(Case { path: url.path.clone(), check: .Document, contains: marker.clone() })
-    cases.push(Case {path:"${no_slash(url.path)}/feed/",check:.Feed})
+    for suffix in ["/feed/", "/feed/atom/"] {
+        cases.push(Case {path:"${no_slash(url.path)}$suffix",check:.Feed})
+    }
     if kind != "posts" { return }
     let date = first.str_or("date","") ?? return
     if date.len() < 10 || !date.is_ascii() { return }
@@ -61,7 +63,8 @@ pub fn cases_for(base: str) -> Vec<Case> needs { http.Client } {
         cases.push(Case {path:path.clone(),check:.Transport})
     }
     for path in ["/feed/", "/comments/feed/", "/?feed=rss2", "/?feed=comments-rss2", "/feed/rss2/", "/feed/rss/",
-        "/feed/atom/", "/comments/feed/atom/", "/feed/rdf/", "/category/uncategorized/feed/", "/author/admin/feed/",
+        "/feed/atom/", "/comments/feed/atom/", "/?feed=atom", "/?feed=comments-atom",
+        "/category/uncategorized/feed/atom/", "/author/admin/feed/atom/", "/?s=missing-92768&feed=atom", "/feed/rdf/", "/category/uncategorized/feed/", "/author/admin/feed/",
         "/?s=hello&feed=rss2"] {
         cases.push(Case {path:path.clone(),check:.Feed})
     }

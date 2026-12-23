@@ -1,6 +1,6 @@
 # Bloodpress parity
 
-**386 passed, 10 failed** across 396 paired requests.
+**393 passed, 10 failed** across 403 paired requests.
 
 Both servers receive the same method, path, query, supplied headers and body. Redirects stay visible. Each row compares status, Content-Type and Location. Transport ends there. Title compares the HTML title, with a content marker when indicated. Exact compares the UTF-8 body. Feed headers include Last-Modified, ETag and Link. Conditional requests reuse the reference validators. REST checks Allow, pagination, robots, nosniff, Link, Vary and CORS headers. JSON compares the entire decoded body, including error messages, ignoring object order. HEAD checks for empty bodies. Differences show reference first and the first divergent JSON path where applicable.
 
@@ -17,6 +17,7 @@ These rows are a sample. They do not certify complete route or schema coverage, 
 | pass | `GET /` | title |  |
 | pass | `GET /2026/12/23/hello-world/` | title + marker |  |
 | pass | `GET /2026/12/23/hello-world/feed/` | exact + feed headers |  |
+| pass | `GET /2026/12/23/hello-world/feed/atom/` | exact + feed headers |  |
 | pass | `GET /2026/` | title + marker |  |
 | pass | `GET /2026/12/` | title + marker |  |
 | pass | `GET /2026/12/23/` | title + marker |  |
@@ -25,6 +26,7 @@ These rows are a sample. They do not certify complete route or schema coverage, 
 | pass | `GET /2026/12/23/page/999/` | transport |  |
 | pass | `GET /sample-page/` | title + marker |  |
 | pass | `GET /sample-page/feed/` | exact + feed headers |  |
+| pass | `GET /sample-page/feed/atom/` | exact + feed headers |  |
 | pass | `GET /?p=1` | transport |  |
 | pass | `GET /?page_id=2` | transport |  |
 | pass | `GET /?page_id=3` | transport |  |
@@ -107,6 +109,11 @@ These rows are a sample. They do not certify complete route or schema coverage, 
 | pass | `GET /feed/rss/` | exact + feed headers |  |
 | pass | `GET /feed/atom/` | exact + feed headers |  |
 | pass | `GET /comments/feed/atom/` | exact + feed headers |  |
+| pass | `GET /?feed=atom` | exact + feed headers |  |
+| pass | `GET /?feed=comments-atom` | exact + feed headers |  |
+| pass | `GET /category/uncategorized/feed/atom/` | exact + feed headers |  |
+| pass | `GET /author/admin/feed/atom/` | exact + feed headers |  |
+| pass | `GET /?s=missing-92768&feed=atom` | exact + feed headers |  |
 | pass | `GET /feed/rdf/` | exact + feed headers |  |
 | pass | `GET /category/uncategorized/feed/` | exact + feed headers |  |
 | pass | `GET /author/admin/feed/` | exact + feed headers |  |
