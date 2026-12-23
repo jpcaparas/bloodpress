@@ -1,0 +1,139 @@
+namespace bloodpress
+
+pub fn Request.admin(req: Request) -> bool { req.path == "/wp-admin" || req.path.starts_with("/wp-admin/") }
+
+pub fn desk_start(site: Site, req: Request, section: str, title: str) -> str needs { Db } fails { DbError } {
+    let base = "${esc(site.base)}/wp-admin"
+    let who = get_user(req.user_id)? ?? fail DbError.Missing
+    let out = desk_head(site,title,req.rest_nonce)
+    out.push("<body class=\"desk\"><aside class=\"sidebar\" id=\"sidebar\"><a class=\"brand\" href=\"$base/\"><img src=\"/bp-assets/brand/bloodpress-logo-dark.svg\" alt=\"Bloodpress\"></a>")
+    out.push("<nav aria-label=\"Admin\">")
+    for (name,label,href,cap) in [
+        ("home","Overview","","read"),
+        ("posts","Posts","edit.php","edit_posts"),
+        ("pages","Pages","edit.php?post_type=page","edit_pages")
+    ] {
+        if !req.can(cap) { continue }
+        let attr = if name == section { " aria-current=\"page\"" } else { "" }
+        out.push("<a href=\"$base/$href\"$attr>${icon(name)}$label</a>")
+    }
+    out.push("</nav><div class=\"session\"><span class=\"avatar\">${icon("users")}</span><div><strong>${esc(who.name)}</strong><a href=\"${esc(site.base)}/wp-login.php?action=logout&amp;_wpnonce=${req.logout_nonce}\">Sign out</a></div></div></aside>")
+    out.push("<div class=\"work\"><header class=\"bar\"><button type=\"button\" data-menu aria-label=\"Toggle navigation\" aria-controls=\"sidebar\" aria-expanded=\"false\">${icon("menu")}</button>")
+    out.push("<a href=\"${esc(site.home)}/\" class=\"visit\">${esc(site.name)} ${icon("open")}</a><a class=\"new\" href=\"$base/post-new.php\">${icon("plus")} New post</a></header><main class=\"workspace\">")
+    out
+}
+
+pub fn desk_finish(move out: str) -> http.Response {
+    out.push("</main></div></body></html>")
+    html(200,out)
+}
+
+priv fn list_selection(req: Request, kind: str) -> Selection {
+    let sel = Selection { order: "p.post_modified DESC,p.ID DESC", limit: 20 }
+    sel.filter("p.post_type=?",kind)
+    sel.add("p.post_status NOT IN ('auto-draft','inherit')")
+    if !req.can(if kind == "post" { "edit_others_posts" } else { "edit_others_pages" }) { sel.add("p.post_author=${req.user_id}") }
+    sel
+}
+
+priv fn status_name(status: str) -> str {
+    match status {
+        "draft" => "Draft"
+        "publish" => "Published"
+        "future" => "Scheduled"
+        "private" => "Private"
+        "pending" => "In review"
+        "trash" => "Trash"
+        _ => status.clone()
+    }
+}
+
+priv fn entry_table(posts: Vec<Post>, site: Site, req: Request) -> str needs { Db } fails { DbError } {
+    if posts.is_empty() { return "<p class=\"empty\">No entries to show here.</p>" }
+    let out = "<div class=\"listing\"><table><thead><tr><th>Title</th><th>Status</th><th>Author</th><th>Last edited</th></tr></thead><tbody>"
+    let names: Map<u64,str> = []
+    for p in posts {
+        if !names.contains(p.author) {
+            let user = get_user(p.author)? ?? User {}
+            names.insert(p.author,user.name.clone())
+        }
+        let title = if p.title.is_empty() { "Untitled" } else { esc(p.title) }
+        let href = if req.can_post("edit",p) { "${esc(site.base)}/wp-admin/post.php?post=${p.id}&amp;action=edit" } else { esc(p.link(site)) }
+        let date = if p.modified.len() >= 10 && p.modified.is_ascii() { p.modified[0..10].clone() } else { "" }
+        out.push("<tr><td><a href=\"$href\">$title</a></td><td><span class=\"status ${esc(p.status)}\">${esc(status_name(p.status))}</span></td>")
+        out.push("<td>${esc(names.get(p.author) ?? "")}</td><td>${esc(date)}</td></tr>")
+    }
+    out.push("</tbody></table></div>")
+    out
+}
+
+priv fn dashboard(site: Site, req: Request) -> http.Response needs { Db } fails { DbError } {
+    let out = desk_start(site,req,"home","Overview")?
+    let base = "${esc(site.base)}/wp-admin"
+    out.push("<p class=\"kicker\">Workspace</p><h1>${esc(site.name)}</h1>")
+    if req.can("edit_posts") {
+        out.push("<section class=\"tallies\" aria-label=\"Publishing totals\">")
+        for (kind,label,status,target) in [
+            ("post","Published posts","publish","edit.php?post_status=publish"),
+            ("post","Post drafts","draft","edit.php?post_status=draft"),
+            ("page","Published pages","publish","edit.php?post_type=page&amp;post_status=publish")
+        ] {
+            if kind == "page" && !req.can("edit_pages") { continue }
+            let sel = list_selection(req,kind)
+            sel.filter("p.post_status=?",status)
+            out.push("<a href=\"$base/$target\"><span>$label ${icon("open")}</span><strong>${sel.count()?}</strong></a>")
+        }
+        out.push("</section><div class=\"row\"><h2>Recent posts</h2><a class=\"link\" href=\"$base/edit.php\">All posts ${icon("right")}</a></div>")
+        let sel = list_selection(req,"post")
+        sel.add("p.post_status!='trash'")
+        sel.limit = 6
+        out.push(entry_table(sel.posts()?,site,req)?)
+    } else { out.push("<p><a href=\"${esc(site.home)}/\">Visit the site</a></p>") }
+    desk_finish(out)
+}
+
+priv fn admin_entries(site: Site, req: Request) -> http.Response needs { Db } fails { DbError } {
+    let page = req.get("post_type") == "page"
+    let kind = if page { "page" } else { "post" }
+    let title = if page { "Pages" } else { "Posts" }
+    if !req.can("edit_${kind}s") { return html(403,"You can’t open this collection.") }
+    let out = desk_start(site,req,"${kind}s",title)?
+    let status = req.get("post_status")
+    let sel = list_selection(req,kind)
+    if status.is_empty() || status == "all" { sel.add("p.post_status!='trash'") }
+    else { sel.filter("p.post_status=?",status) }
+    let q = req.get("s")
+    sel.search(q)
+    let index = std.num.clamp(number(req.get("paged")),1,1000000000)
+    sel.offset = (index - 1) * sel.limit
+    let base = "${esc(site.base)}/wp-admin"
+    let url = "$base/edit.php?post_type=$kind"
+    out.push("<div class=\"row\"><h1>$title</h1><a class=\"button primary\" href=\"$base/post-new.php?post_type=$kind\">${icon("plus")} Add $kind</a></div>")
+    out.push("<div class=\"tools\"><nav class=\"filters\">")
+    for (key,label) in [("all","All"),("publish","Published"),("draft","Drafts"),("trash","Trash")] {
+        let attr = if status == key || (status.is_empty() && key == "all") { " aria-current=\"page\"" } else { "" }
+        out.push("<a href=\"$url&amp;post_status=$key\"$attr>$label</a>")
+    }
+    out.push("</nav><form class=\"find\" role=\"search\"><input type=\"hidden\" name=\"post_type\" value=\"$kind\"><input type=\"hidden\" name=\"post_status\" value=\"${esc(status)}\">")
+    out.push("<input type=\"search\" name=\"s\" aria-label=\"Search $title\" placeholder=\"Search ${kind}s\" value=\"${esc(q)}\"><button aria-label=\"Search\">${icon("search")}</button></form></div>")
+    out.push(entry_table(sel.posts()?,site,req)?)
+    let pages = (sel.count()? + sel.limit - 1) / sel.limit
+    if pages > 1 {
+        let href = "$url&amp;post_status=${encode(status)}&amp;s=${encode(q)}&amp;paged="
+        out.push("<nav class=\"row\">")
+        if index > 1 { out.push("<a href=\"$href${index - 1}\">Previous</a>") }
+        out.push("<span>Page $index of $pages</span>")
+        if index < pages { out.push("<a href=\"$href${index + 1}\">Next</a>") }
+        out.push("</nav>")
+    }
+    desk_finish(out)
+}
+
+pub fn admin_page(site: Site, req: Request) -> http.Response needs { Db } fails { DbError } {
+    if !req.can("read") { return html(403,"Your account does not have access to this site.") }
+    match req.path {
+        "/wp-admin" | "/wp-admin/" | "/wp-admin/index.php" => dashboard(site,req)?
+        "/wp-admin/edit.php" => admin_entries(site,req)?
+        _ => html(404,"This admin page is unavailable.")
+    }
+}

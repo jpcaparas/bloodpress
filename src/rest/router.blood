@@ -26,7 +26,9 @@ pub fn api_request(reg: Registry, site: Site, req: Request, route: str) -> Rest 
     if path.len() >= 3 && path[0] == "wp" && path[1] == "v2" {
         let id: Option<u64> = if path.len() == 4 && digits(path[3]) { .Some(number(path[3])) } else { .None }
         if path.len() <= 4 && req.is_read() && (path[2] == "taxonomies" || path[2] == "types" || path[2] == "statuses") { return catalog(site,req,path[2],path.get_cloned(3) ?? "") }
-        if path.len() == 4 && path[2] == "users" && path[3] == "me" { return rest_error(401,"rest_not_logged_in","You are not currently logged in.").allowed("GET") }
+        if path.len() == 4 && path[2] == "users" && path[3] == "me" {
+            if req.user_id > 0 && req.is_read() { return rest_users(req,site,.Some(req.user_id))? }
+            return rest_error(401,"rest_not_logged_in","You are not currently logged in.").allowed("GET") }
         if path.len() == 5 && path[2] == "users" && path[4] == "application-passwords" { return rest_error(501,"application_passwords_disabled","Application passwords are not available.") }
         if path.len() == 5 && (path[2] == "posts" || path[2] == "pages") && digits(path[3]) && (path[4] == "revisions" || path[4] == "autosaves") {
             let kind = if path[2] == "posts" { "post" } else { "page" }

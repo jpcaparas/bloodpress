@@ -1,0 +1,84 @@
+namespace bloodpress
+
+pub fn Site.origin(site: Site) -> str {
+    let url = std.url.parse(site.base) ?? return site.base.clone()
+    url.origin()
+}
+
+pub fn Site.login_target(site: Site, to: str) -> str {
+    let fallback = "${site.base}/wp-admin/"
+    if to.is_empty() || to.contains("\\") || to.contains("\n") || to.contains("\r") { return fallback }
+    let target = if to.starts_with("/") && !to.starts_with("//") { "${site.origin()}$to" } else { to.clone() }
+    let url = std.url.parse(target) ?? return fallback
+    if !url.userinfo.is_empty() || url.origin() != site.origin() { return fallback }
+    url.text.clone()
+}
+
+pub fn sign_in_redirect(raw: http.Request, site: Site) -> http.Response {
+    let path = std.text.from_utf8_slice(raw.path()) ?? "/wp-admin/"
+    let query_string = std.text.from_utf8_slice(raw.query()) ?? ""
+    let address = "${site.origin()}$path"
+    if !query_string.is_empty() { address.push("?$query_string") }
+    redirect(302,"${site.base}/wp-login.php?redirect_to=${encode(address)}&reauth=1")
+}
+
+pub fn desk_head(site: Site, title: str, nonce: str) -> str {
+    let out = "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">"
+    out.push("<title>${esc(title)} · ${esc(site.name)} · Bloodpress</title><link rel=\"icon\" href=\"/bp-assets/brand/favicon.svg\">")
+    out.push("<link rel=\"stylesheet\" href=\"/bp-assets/desk.css\"><script src=\"/bp-assets/desk.js\" defer></script>")
+    if !nonce.is_empty() { out.push("<meta name=\"bp-nonce\" content=\"${esc(nonce)}\"><meta name=\"bp-api\" content=\"${esc(site.api())}\">") }
+    out.push("</head>")
+    out
+}
+
+priv fn login_form(req: Request, site: Site, message: str, logging_out: bool) -> http.Response needs { Db } {
+    let base = esc(site.base)
+    let next = esc(site.login_target(req.get("redirect_to")))
+    let title = if logging_out { "Sign out" } else { "Sign in" }
+    let out = desk_head(site,title,"")
+    out.push("<body class=\"sign-in\"><main class=\"access\"><a class=\"brand\" href=\"${esc(site.home)}/\"><img src=\"/bp-assets/brand/bloodpress-logo-light.svg\" alt=\"Bloodpress\"></a>")
+    out.push("<div class=\"access-form\"><p class=\"kicker\">${esc(site.name)}</p><h1>$title</h1>")
+    if !message.is_empty() { out.push("<p class=\"alert\" role=\"alert\">${esc(message)}</p>") }
+    if logging_out {
+        out.push("<form method=\"post\" action=\"$base/wp-login.php?action=logout\"><input type=\"hidden\" name=\"_wpnonce\" value=\"${req.logout_nonce}\"><button class=\"button primary\">End this session</button></form>")
+    } else if !Db.writable() {
+        out.push("<p>This site is open for reading only. Sign-in needs a writable copy to save your session.</p>")
+    } else {
+        if req.has("loggedout") { out.push("<p class=\"notice\" role=\"status\">You’re signed out.</p>") }
+        out.push("<form method=\"post\" action=\"$base/wp-login.php\"><input type=\"hidden\" name=\"redirect_to\" value=\"$next\">")
+        out.push("<label for=\"user_login\">Email or username</label><input name=\"log\" id=\"user_login\" autocomplete=\"username\" required value=\"${esc(req.get("log"))}\">")
+        out.push("<label for=\"user_pass\">Password</label><div class=\"password-field\"><input type=\"password\" name=\"pwd\" id=\"user_pass\" autocomplete=\"current-password\" required><button type=\"button\" data-reveal hidden>Show</button></div>")
+        out.push("<label class=\"check\"><input type=\"checkbox\" name=\"rememberme\" value=\"forever\">Stay signed in for two weeks</label><button class=\"button primary\" type=\"submit\" id=\"wp-submit\">Sign in ${icon("right")}</button></form>")
+    }
+    out.push("</div><a class=\"back\" href=\"${esc(site.home)}/\">${icon("left")} Return to ${esc(site.name)}</a></main>")
+    out.push("<aside class=\"print\" aria-hidden=\"true\"><div class=\"impression\"><img src=\"/bp-assets/brand/bloodpress-mark-dark.svg\" alt=\"\"></div></aside></body></html>")
+    html(200,out).with_added_header("Set-Cookie","wordpress_test_cookie=BP%20Cookie%20check; Path=${site.mount}/; HttpOnly; SameSite=Lax")
+}
+
+pub fn login_page(raw: http.Request, req: Request, site: Site, keys: SigningKeys) -> http.Response needs { Db, std.sys.Clock, std.sys.Random } fails { DbError } {
+    if req.get("action") == "logout" {
+        if req.user_id == 0 { return redirect(302,"${site.base}/wp-login.php?loggedout=true") }
+        if keys.valid_nonce(req,"log-out",req.get("_wpnonce"),unix_now()) { return log_out(req,site)? }
+        return login_form(req,site,"",true)
+    }
+    if req.method is .Post && Db.writable() {
+        if !req.origin.is_empty() && req.origin != site.origin() { return html(403,"Sign in from this site.") }
+        let fields = http.Form.parse(std.text.from_utf8_slice(raw.body_bytes()) ?? "")
+        let form = Request { params: fields }
+        if authenticate(form.get("log"),form.get("pwd"))? is .Some(account) {
+            let to = site.login_target(req.get("redirect_to"))
+            return log_in(site,keys,account,to,req.has("rememberme"),raw.header("User-Agent") ?? "")?
+        }
+        return login_form(req,site,"We couldn’t match that username and password. Try again.",false)
+    }
+    if req.user_id > 0 && !req.has("reauth") { return redirect(302,site.login_target(req.get("redirect_to"))) }
+    login_form(req,site,"",false)
+}
+
+test "login redirects stay on the configured origin" {
+    let s = Site { base: "http://localhost:8100/blog" }
+    assert s.login_target("/blog/wp-admin/edit.php?a=42") == "http://localhost:8100/blog/wp-admin/edit.php?a=42"
+    for other in ["//example.com/", "https://localhost:8100/", "http://localhost:8100@other.example/", "/\\other.example/"] {
+        assert s.login_target(other) == "http://localhost:8100/blog/wp-admin/"
+    }
+}

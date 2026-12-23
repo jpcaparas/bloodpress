@@ -1,6 +1,6 @@
 # Bloodpress parity
 
-**160 passed, 22 failed** across 182 paired requests.
+**162 passed, 20 failed** across 182 paired requests.
 
 Both servers receive the same method, path, query, supplied headers and body. Redirects stay visible. Each row compares status, Content-Type and Location. Transport ends there. Title compares the HTML title, with a content marker when indicated. Exact compares the UTF-8 body. REST checks Allow, pagination, robots, nosniff, Link, Vary and CORS headers. JSON compares the entire decoded body, including error messages, ignoring object order. HEAD checks for empty bodies. Differences show reference first and the first divergent JSON path where applicable.
 
@@ -30,8 +30,8 @@ These rows are a sample. They do not certify complete route or schema coverage, 
 | FAIL | `GET /category/uncategorized/` | transport | HTTP 200 vs 404 |
 | FAIL | `GET /author/admin/` | transport | HTTP 200 vs 404 |
 | pass | `GET /page/999/` | transport |  |
-| FAIL | `GET /wp-admin/` | transport | HTTP 302 vs 404, Location |
-| FAIL | `GET /wp-login.php` | transport | HTTP 200 vs 404 |
+| pass | `GET /wp-admin/` | transport |  |
+| pass | `GET /wp-login.php` | transport |  |
 | FAIL | `GET /xmlrpc.php` | transport | HTTP 405 vs 404, Content-Type |
 | FAIL | `GET /robots.txt` | exact | body |
 | FAIL | `GET /feed/` | exact | HTTP 200 vs 404, Content-Type, body |
