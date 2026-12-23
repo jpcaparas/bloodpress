@@ -1,6 +1,6 @@
 namespace bloodpress
 
-priv fn dispatch(raw: http.Request, cfg: Config, reg: Registry, keys: SigningKeys, client: Visitor) -> http.Response needs { std.sys.Stdio, PhpHost, LoginAttempts, PhpPrograms } fails { DbError, PhpError } {
+priv fn dispatch(raw: http.Request, cfg: Config, reg: Registry, keys: SigningKeys, client: Visitor, mut visit: PageVisit) -> http.Response needs { std.sys.Stdio, PhpHost, LoginAttempts, PhpPrograms } fails { DbError, PhpError } {
     if health_request(raw) {
         let ready=scalar("SELECT option_value FROM ${Db.prefix()}options WHERE option_name='siteurl' LIMIT 1",[])?
         return health_status(!ready.is_empty())
@@ -8,7 +8,12 @@ priv fn dispatch(raw: http.Request, cfg: Config, reg: Registry, keys: SigningKey
     if cfg.setup {
         if setup_request(raw,cfg,keys,client)? is .Some(screen) { return private_page(screen) }
     }
-    site_request(raw,Site.load(cfg)?,cfg,reg,keys,client)?
+    let site=Site.load(cfg)?
+    if visit.expires>0 && cfg.web_cron && cfg.writable {
+        let next=site.next_cron()
+        if next>0 { visit.expires=std.num.min(next,visit.expires) }
+    }
+    site_request(raw,site,cfg,reg,keys,client)?
 }
 
 pub fn site_request(raw: http.Request, move site: Site, cfg: Config, reg: Registry, keys: SigningKeys, client: Visitor = Visitor {}) -> http.Response needs { std.sys.Stdio, PhpHost, LoginAttempts, PhpPrograms } fails { DbError, PhpError } {
@@ -121,18 +126,30 @@ priv fn browser_request(raw: http.Request, site: Site, req: Request, keys: Signi
     page
 }
 
-priv fn handle_http(raw: http.Request, cfg: Config, reg: Registry, keys: SigningKeys, client: Visitor) -> http.Response needs { Sessions, LoginAttempts, PhpPrograms, PluginTransport, std.sys.Stdio, std.sys.Net, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { DbError, PhpError } {
+priv fn handle_http(raw: http.Request, cfg: Config, reg: Registry, keys: SigningKeys, client: Visitor,
+        store: std.sync.Shared<std.sync.Mutex<PageStore>>, marker: str) -> http.Response needs { Sessions, LoginAttempts, PhpPrograms, PluginTransport, std.sys.Stdio, std.sys.Net, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { DbError, PhpError } {
     let path = std.text.from_utf8_slice(raw.path()) ?? return http.Response.status(400)
     if path=="/healthz" && !health_request(raw) { return http.Response.wrong_method("GET, HEAD") }
     if static_asset(path,cfg.assets) is .Some(response) { return response }
-    if !cfg.sqlite.is_empty() { return provide { SQLite(cfg) } { dispatch(raw, cfg, reg, keys,client)? } }
-    provide { MySQL(cfg) } { dispatch(raw, cfg, reg, keys,client)? }
+    let visit=lookup_page(store,raw,path,cfg,marker,client)
+    if std.mem.replace(mut visit.hit,.None) is .Some(hit) { return hit.with_header("X-Bloodpress-Cache","HIT") }
+    let page=if !cfg.sqlite.is_empty() { provide { SQLite(cfg) } {
+            defer finish_writes(store)
+            dispatch(raw,cfg,reg,keys,client,mut visit)?
+        } }
+        else { provide { MySQL(cfg) } {
+            defer finish_writes(store)
+            dispatch(raw,cfg,reg,keys,client,mut visit)?
+        } }
+    if cfg.page_ttl==0 { return page }
+    finish_visit(store,visit,move page)
 }
 
-priv layer Server(cfg: Config, reg: Registry, keys: SigningKeys, proxy: u32): http.WorkerHandler needs { Sessions, LoginAttempts, PhpPrograms, PluginTransport, std.sys.Net, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Stdio } {
+priv layer Server(cfg: Config, reg: Registry, keys: SigningKeys, proxy: u32,
+        store: std.sync.Shared<std.sync.Mutex<PageStore>>, marker: str): http.WorkerHandler needs { Sessions, LoginAttempts, PhpPrograms, PluginTransport, std.sys.Net, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Stdio } {
     fn handle(meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
         let client=connection(req,meta.conn_id.peer_ipv4,proxy)
-        let page=handle_http(req, cfg, reg, keys,client) catch {
+        let page=handle_http(req,cfg,reg,keys,client,store,marker) catch {
             PhpError { file, line, detail } => {
                 std.sys.Stdio.eprintln("$file:$line: $detail")
                 http.Response.text(500, "Bloodpress could not run an extension.")
@@ -167,6 +184,13 @@ pub fn main() -> u8 {
                 return 1
             }
             cfg.assets=asset_directory()
+            let marker=cfg.page_marker()
+            cfg.epoch=marker.clone()
+            if action=="cache" && args.get_cloned(start+1)==.Some("flush") {
+                if (try std.sys.Fs.write_atomic(marker,b"")).is_err() { std.sys.Stdio.eprintln("Cannot update the page cache marker."); return 1 }
+                std.sys.Stdio.eprintln("Page cache flush requested.")
+                return 0
+            }
             if action=="doctor" { return provide { std.tasks.Tasks = std.tasks.PoolTasks } { doctor(cfg)? } }
             if command=="site" && args.get_cloned(1)==.Some("create") {
                 return try {
@@ -195,6 +219,9 @@ pub fn main() -> u8 {
                     prepare_demo(cfg)?
                     cfg.demo_password = ""
                 }
+                cfg.prepare_pages(marker)?
+                let pages=std.sync.Shared.new_mutex<PageStore>(PageStore {})
+                defer std.sync.Shared.release_mutex<PageStore>(move pages)
                 let reg = core_routes()?
                 // Open the watcher before the worker threads inherit signal masks.
                 let signals=std.sys.Signals.open([std.sys.Signal.Int,std.sys.Signal.Term])?
@@ -211,7 +238,7 @@ pub fn main() -> u8 {
                     let reuse=toggle_setting("BP_PHP_CACHE",true)?
                     let programs=std.sync.Channel.new<Program>(std.num.min(workers,4u64))
                     defer programs.close_drain(|move _program: Program| {})
-                    provide { Sessions.Pool(idle), PhpPrograms.Pool(programs,reuse), Server(cfg,reg,keys,listener.proxy) } {
+                    provide { Sessions.Pool(idle), PhpPrograms.Pool(programs,reuse), Server(cfg,reg,keys,listener.proxy,pages,marker) } {
                         let served=serve_site(listener,workers,signals) ?? {
                             std.sys.Stdio.eprintln("Cannot listen on ${listener.host()}:$port. Check BP_HOST or choose another BP_PORT.")
                             return 1
@@ -222,9 +249,9 @@ pub fn main() -> u8 {
             } else {
                 if !cfg.sqlite.is_empty() {
                     if !(std.sys.Fs.exists(cfg.sqlite) ?? false) { fail DbError.Missing }
-                    return provide { SQLite(cfg) } { site_cli(cfg,args,start)? }
+                    return provide { SQLite(cfg) } { defer report_page_error(); site_cli(cfg,args,start)? }
                 }
-                return provide { Sessions.Direct, MySQL(cfg) } { site_cli(cfg,args,start)? }
+                return provide { Sessions.Direct, MySQL(cfg) } { defer report_page_error(); site_cli(cfg,args,start)? }
             }
             0
         } catch {

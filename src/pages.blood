@@ -1,0 +1,251 @@
+namespace bloodpress
+
+/// Only completed public representations enter this store. A render keeps
+/// the generation it started in, never the one it happens to finish in.
+priv struct PageEntry {
+    expires: u64
+    page: http.Response
+}
+
+pub struct PageStore {
+    priv generation: u64 = 1
+    priv disabled: bool = false
+    priv stamp: str = ""
+    priv entries: Map<str,PageEntry> = Map.new<str,PageEntry>()
+    priv sizes: Map<str,u64> = Map.new<str,u64>()
+    priv queue: Vec<str> = []
+    priv head: u64 = 0
+    priv bytes: u64 = 0
+}
+
+pub struct PageVisit {
+    key: str = ""
+    expires: u64 = 0
+    generation: u64 = 0
+    hit: Option<http.Response> = .None
+}
+
+priv fn PageStore.purge(mut store: PageStore) {
+    store.generation+=1
+    store.entries.clear()
+    store.sizes.clear()
+    store.queue.clear()
+    store.head=0
+    store.bytes=0
+}
+
+priv fn PageStore.lookup(mut store: PageStore, key: str, stamp: str, now: u64, ttl: u64) -> PageVisit {
+    if store.disabled { return PageVisit {} }
+    if store.stamp!=stamp {
+        store.purge()
+        store.stamp=stamp.clone()
+    }
+    if store.entries.lookup_str(key) is .Some(entry) && now<entry.expires {
+        return PageVisit {hit:.Some(entry.page)}
+    }
+    PageVisit {key:key.clone(),generation:store.generation,expires:now+ttl}
+}
+
+priv fn PageStore.remember(mut store: PageStore, visit: PageVisit, page: http.Response, now: u64) -> bool {
+    if visit.generation!=store.generation || now>=visit.expires || visit.key.is_empty() { return false }
+    let size=page.body.len()+page.headers.len()+visit.key.len()
+    if size>1048576 { return false }
+    let existing=store.sizes.lookup_str(visit.key)
+    if existing is .Some(old) { store.bytes-=old }
+    else { store.queue.push(visit.key.clone()) }
+    store.entries.insert(visit.key.clone(),PageEntry {expires:visit.expires,page:page.clone()})
+    store.sizes.insert(visit.key.clone(),size)
+    store.bytes+=size
+    while store.bytes>67108864 || store.entries.len()>2048 {
+        let first=store.queue[store.head]
+        store.bytes-=store.sizes.lookup_str(first) ?? 0
+        let _=store.entries.remove(first)
+        let _=store.sizes.remove(first)
+        store.head+=1
+    }
+    if store.head>=2048 {
+        let remaining: Vec<str>=[]
+        for i in store.head..store.queue.len() { remaining.push(store.queue[i].clone()) }
+        store.queue=remaining
+        store.head=0
+    }
+    true
+}
+
+priv fn cacheable_path(path: str) -> bool {
+    if path.is_empty() || path.contains("%") || path.len()>2048 || path=="/healthz" || path.contains(".php") || path.contains("/wp-admin") ||
+            path.contains("/wp-content/") || path.contains("/bp-assets/") || path.contains("/wp-includes/") ||
+            path.ends_with("/wp-json") || path.contains("//") || path.contains("/.") { return false }
+    if (try path.find("/wp-json/")) is .Ok(at) {
+        let route=std.text.trim_matches(path[at+9..].clone(),"/")
+        let parts=route.split("/")
+        if parts.len()<3 || parts[0]!="wp" || parts[1]!="v2" { return false }
+        if parts[2]!="posts" && parts[2]!="pages" && parts[2]!="categories" && parts[2]!="tags" && parts[2]!="media" { return false }
+        return parts.len()==3 || parts.len()==4 && digits(parts[3])
+    }
+    true
+}
+
+priv fn page_key(raw: http.Request, path: str, https: bool) -> str {
+    if !(raw.method() is .Get) || !raw.query().is_empty() || !raw.body_bytes().is_empty() || !cacheable_path(path) { return "" }
+    for name in ["Cookie","Authorization","Proxy-Authorization","X-WP-Nonce","X-HTTP-Method-Override",
+            "Range","Origin","If-None-Match","If-Modified-Since","If-Match","If-Unmodified-Since","Cache-Control","Pragma"] {
+        if raw.header(name).is_some() { return "" }
+    }
+    let host=raw.header("Host") ?? ""
+    if host.len()>255 { return "" }
+    let scheme=if https { "https" } else { "http" }
+    "$scheme\n$host\n$path"
+}
+
+priv fn guest_page(page: http.Response) -> bool {
+    if page.status!=200 || page.body.is_empty() || page.body.len()>1048576 { return false }
+    let mime=std.text.lower(page.content_type)
+    if !mime.starts_with("text/html") && !mime.starts_with("application/json") { return false }
+    for line in page.headers.split("\r\n") {
+        let index=line.find(":") ?? continue
+        let key=std.text.lower(line[0..index].trim())
+        match key {
+            "set-cookie" | "set-cookie2" | "x-wp-nonce" | "location" | "content-range" | "content-encoding" |
+            "www-authenticate" | "access-control-allow-credentials" | "expires" | "pragma" => return false
+            "vary" => if !line[index+1..].trim().eq_ignore_ascii_case("origin") { return false }
+            "cache-control" | "cdn-cache-control" | "surrogate-control" => {
+                // Never extend a response's explicit freshness lifetime.
+                let controls=line[index+1..].clone()
+                for directive in controls.split(",") {
+                    if !directive.trim().eq_ignore_ascii_case("public") { return false }
+                }
+            }
+            _ => ()
+        }
+    }
+    true
+}
+
+/// Updating a tiny marker also reaches other Bloodpress processes (CLI
+/// commands, a cron timer or a second HTTP instance). No page is stored
+/// there. A changed inode invalidates responses even on coarse timestamps.
+pub fn Config.page_marker(cfg: Config) -> str needs { std.sys.Fs } {
+    if !cfg.sqlite.is_empty() { return "${cfg.sqlite}.pages" }
+    if !cfg.content.is_empty() && (std.sys.Fs.exists(cfg.content) ?? false) {
+        return std.path.join(cfg.content,".bloodpress-epoch")
+    }
+    ".bloodpress-epoch"
+}
+
+pub fn Config.prepare_pages(cfg: Config, marker: str) needs { std.sys.Fs, std.sys.Stdio } fails { DbError } {
+    if cfg.page_ttl==0 { return }
+    std.sys.Fs.write_atomic(marker,b"") ?? {
+        std.sys.Stdio.eprintln("BP_PAGE_CACHE needs permission to update the cache marker beside the database or in the content directory.")
+        fail DbError.Configuration
+    }
+}
+
+priv fn page_stamp(marker: str) -> str needs { std.sys.Fs } {
+    let current=std.sys.Fs.stat(marker) ?? return ""
+    "${current.inode}:${current.changed.ns}:${current.modified.ns}"
+}
+
+pub fn signal_pages(marker: str) -> bool needs { std.sys.Fs } {
+    if !(std.sys.Fs.exists(marker) ?? return false) { return true }
+    std.sys.Fs.write_atomic(marker,b"") ?? {
+        // Losing the marker disables reads until the next server starts.
+        std.sys.Fs.remove(marker) ?? ()
+        return false
+    }
+    true
+}
+
+/// All CMS and extension queries use the same database layer. Notify other
+/// processes on each write, including COMMIT when the data becomes visible.
+/// Also purge in memory when the request ends, even after an exception.
+pub fn notify_statement(sql: str, marker: str, changed: Atomic<bool>, broken: Atomic<bool>) needs { std.sys.Fs } {
+    if marker.is_empty() || sql.starts_with("SELECT ") || sql=="BEGIN" || sql=="BEGIN IMMEDIATE" || sql=="ROLLBACK" { return }
+    Atomic.store(changed,true,.Relaxed)
+    if !signal_pages(marker) { Atomic.store(broken,true,.Relaxed) }
+}
+
+pub fn report_page_error() needs { Db, std.sys.Stdio } {
+    let (_,broken)=Db.page_writes()
+    if broken { std.sys.Stdio.eprintln("Cannot signal the page cache. Check directory permissions and restart the web service.") }
+}
+
+pub fn finish_writes(store: std.sync.Shared<std.sync.Mutex<PageStore>>) needs { Db, std.sys.Stdio } {
+    let (changed,broken)=Db.page_writes()
+    if !changed { return }
+    std.sync.Shared.with_mutex<PageStore,()>(store,|mut state: PageStore| {
+        state.purge()
+        if broken { state.disabled=true }
+    })
+    if broken { report_page_error() }
+}
+
+pub fn lookup_page(store: std.sync.Shared<std.sync.Mutex<PageStore>>, raw: http.Request, path: str,
+        cfg: Config, marker: str, client: Visitor) -> PageVisit needs { std.sys.Clock, std.sys.Fs } {
+    if cfg.page_ttl==0 || cfg.setup { return PageVisit {} }
+    let key=page_key(raw,path,client.https)
+    if key.is_empty() { return PageVisit {} }
+    let now=(std.sys.Clock.wall().ns/1000000000).to_u64()
+    let stamp=page_stamp(marker)
+    if stamp.is_empty() { return PageVisit {} }
+    let seconds=cfg.page_ttl
+    std.sync.Shared.with_mutex<PageStore,PageVisit>(store,|mut state: PageStore| -> PageVisit {
+        state.lookup(key,stamp,now,seconds)
+    })
+}
+
+pub fn finish_visit(store: std.sync.Shared<std.sync.Mutex<PageStore>>, visit: PageVisit, move page: http.Response) -> http.Response needs { std.sys.Clock } {
+    if !visit.key.is_empty() && guest_page(page) {
+        let now=(std.sys.Clock.wall().ns/1000000000).to_u64()
+        let saved=std.sync.Shared.with_mutex<PageStore,bool>(store,|mut state: PageStore| -> bool {
+            state.remember(visit,page,now)
+        })
+        if saved { return page.with_header("X-Bloodpress-Cache","MISS") }
+    }
+    page.with_header("X-Bloodpress-Cache","BYPASS")
+}
+
+priv fn guest_key(verb: str, path: str, headers: str, https: bool) -> str {
+    let wire=std.bytes.Bytes.new()
+    wire.push_str("$verb $path HTTP/1.1\r\nHost: journal.test\r\n${headers}\r\n")
+    let at=0u64
+    let raw=match http.next_request(wire.view_of(),mut at,wire.len()) {
+        .Whole { req } => http.Request.from_wire(req,move wire)
+        _ => return "invalid"
+    }
+    page_key(raw,path,https)
+}
+
+test "guest cache excludes authenticated, conditional and non-public requests" {
+    assert guest_key("GET","/","",true)=="https\njournal.test\n/"
+    assert guest_key("GET","/wp-json/wp/v2/posts/42","",false)=="http\njournal.test\n/wp-json/wp/v2/posts/42"
+    for key in ["Cookie","authorization","X-WP-Nonce","Origin","Range","If-Modified-Since","Cache-Control","X-HTTP-Method-Override"] {
+        assert guest_key("GET","/","$key: x\r\n",false)==""
+    }
+    for path in ["/?preview=1","/wp-admin/","/wp-login.php","/healthz","/wp-json/","/wp-json/wp/v2/users","/sub/wp-json/foo/v1/api","/wp-content/uploads/book","/wp-json/wp/v2/posts/42/revisions"] {
+        assert guest_key("GET",path,"",false)==""
+    }
+    assert guest_key("POST","/","Content-Length: 0\r\n",false)==""
+    assert guest_key("HEAD","/","",false)==""
+}
+
+test "guest cache rejects private responses and expires or discards late renders" {
+    let page=html(200,"guest")
+    assert guest_page(page) && !guest_page(html(404,"gone"))
+    assert !guest_page(private_page(html(200,"mine")))
+    for name in ["Set-Cookie","Vary","Cache-Control","X-WP-Nonce","Expires","Content-Encoding"] {
+        assert !guest_page(html(200,"secret").with_header(name,"private"))
+    }
+    let store=PageStore {}
+    let initial=store.lookup("/","one",100,3)
+    assert initial.hit.is_none() && store.remember(initial,page,100)
+    assert store.lookup("/","one",102,3).hit.is_some()
+    let refresh=store.lookup("/","one",103,3)
+    assert refresh.hit.is_none() && !store.remember(initial,page,104)
+    assert store.lookup("/","two",104,3).hit.is_none()
+    assert !store.remember(refresh,page,104)
+    let rendering=store.lookup("/","two",105,3)
+    store.purge()
+    assert !store.remember(rendering,page,106)
+    assert store.lookup("/","two",107,3).hit.is_none()
+}

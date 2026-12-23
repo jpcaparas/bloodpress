@@ -55,6 +55,9 @@ Compose secrets directory private.
   HTTP worker pool. Keep request state local to the worker handling it.
   HTTP requests borrow one MariaDB connection at a time through `Sessions.Pool`
   in `mysql.blood`. CLI commands use `Sessions.Direct`.
+  `src/pages.blood` handles the optional signed-out cache, expiry and write
+  notifications. Database writes in both adapters must invalidate pages.
+  Flush with `bin/bloodpress cache flush` after external changes.
   `listener.blood`, `visitor.blood` and `auth/attempts.blood` handle bind
   settings, trusted forwarding and the shared failed sign-in limit.
 - `src/storage.blood` defines the database service. Its implementations live in

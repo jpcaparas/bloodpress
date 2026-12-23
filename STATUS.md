@@ -45,6 +45,8 @@ bin/bloodpress serve
 | BP_LOGIN_ATTEMPTS, BP_LOGIN_WINDOW | Five failed or outstanding sign-ins per address per 300 seconds, shared by the workers in this process. |
 | BP_ENVIRONMENT_TYPE | Extension environment. Defaults to local. The Ubuntu example uses staging. |
 | BP_WEB_CRON | Set to 0 to keep requests and wp-cron.php from running scheduled jobs. CLI runs still work. |
+| BP_PAGE_CACHE | Set to 1 to share public pages between signed-out visitors. Defaults to 0. Restart after changing it. |
+| BP_PAGE_CACHE_TTL | Maximum page lifetime in seconds, 1 to 3600. Defaults to 60. |
 | BP_PHP_CACHE | Reuse compiled PHP files across web requests. Defaults to 1. Set to 0 and restart to measure parsing on every request. |
 | BP_WORKERS | HTTP workers for MariaDB. Defaults to `auto` for the available CPU count up to the runtime limit. Set to 1 to run inline. SQLite always runs inline. |
 | BP_URL | Override canonical site and home URLs in memory for preview |
@@ -59,6 +61,33 @@ bin/bloodpress serve
 | BP_CONTENT | Extension and upload directory, wp-content for existing sites or data/demo-content in the demo |
 | BP_SKIP_PLUGINS | Set to 1 to skip startup of installed plugins, including mu-plugins. |
 | BP_SKIP_THEMES | Set to 1 to skip installed theme code and fall back to Folio. |
+
+### Guest page cache
+
+Use `BP_PAGE_CACHE=1 bin/bloodpress demo` to try it. Request the same URL
+twice without cookies, for example with `curl -i http://127.0.0.1:8080/`.
+Look for `X-Bloodpress-Cache`. A `MISS` stores the completed page, a `HIT`
+serves it from memory and `BYPASS` skips the cache. With caching off the
+header is absent. A hit runs neither PHP nor database queries.
+
+Eligible requests are plain GETs for public HTML and selected REST lists
+and individual resources under `wp/v2`. Cookies, credentials, nonces, query
+strings, conditional requests, private responses and responses setting
+cookies bypass the cache. Leave it off if an extension varies guest output
+by visitor address, device or language without sending a private cache
+policy. PHP can define `DONOTCACHEPAGE` to opt out. The process keeps up to
+2,048 entries, 64 MiB in total and 1 MiB per response. Expiry respects
+the next scheduled job when web cron runs on a writable site.
+
+Bloodpress database writes invalidate all pages. The web process and CLI
+must share a writable marker location. SQLite uses `.pages` appended to the
+database filename. MariaDB uses `.bloodpress-epoch` in the content directory
+or the working directory if the content directory does not exist. After
+changing files or writing directly to the database, run `bin/bloodpress cache
+flush` with the same settings, or `bin/bloodpress --demo cache flush` on the
+demo. A restart also empties memory.
+
+### Site setup and checks
 
 For a fresh MariaDB install configure an existing database with an unused
 table prefix and set BP_WRITE to 1. Replace `serve` in the last command

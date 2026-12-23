@@ -51,6 +51,9 @@ priv fn sqlite_query(mut db: bsqlite.Database, sql: str, params: Vec<str>, writa
 pub layer SQLite(cfg: Config): Db needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { DbError } {
     let file: Mutex<bsqlite.Database> = open_file(cfg)?
     defer close_file(move file)
+    let changed: Atomic<bool> = Atomic.new(false)
+    let broken: Atomic<bool> = Atomic.new(false)
+    fn page_writes() -> (bool,bool) { (Atomic.load(changed,.Relaxed),Atomic.load(broken,.Relaxed)) }
     let logging: Atomic<bool> = Atomic.new(false)
     let counter: Atomic<u64> = Atomic.new(0u64)
     let samples: Mutex<Vec<StatementTime>> = Mutex.new<Vec<StatementTime>>([])
@@ -63,7 +66,7 @@ pub layer SQLite(cfg: Config): Db needs { std.sys.Fs, std.sys.Clock, std.sys.Ran
         let start=if Atomic.load(logging,.Relaxed) { std.sys.Clock.wall().ns } else { 0i64 }
         defer record_statement(samples,sql,start)
         let result = Mutex.with(file, { mut db => try sqlite_query(mut db, sql, params, cfg.writable) })
-        match result { .Ok(data) => data, .Err(e) => fail e }
+        match result { .Ok(data) => { notify_statement(sql,cfg.epoch,changed,broken); data }, .Err(e) => fail e }
     }
     fn prefix() -> str { cfg.prefix.clone() }
     fn writable() -> bool { cfg.writable }

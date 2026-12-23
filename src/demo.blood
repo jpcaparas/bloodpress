@@ -9,6 +9,7 @@ pub fn demo_config(port: u64) -> Config needs { std.sys.Env, std.sys.Fs, std.sys
         skip_themes: env("BP_SKIP_THEMES","") == "1"
         writable: true
         web_cron: toggle_setting("BP_WEB_CRON",true)?
+        page_ttl: page_settings()?
         environment: site_environment()?
         relay: relay_settings()?
         mail_dir: env("BP_MAIL_DIR","data/demo-mail")

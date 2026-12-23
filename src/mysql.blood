@@ -216,11 +216,14 @@ priv fn finish_session(move fd: std.os.Fd, failed: Atomic<bool>, transaction: At
     if !Atomic.load(failed,.Relaxed) && !Atomic.load(transaction,.Relaxed) { Sessions.recycle(move fd) } else { mysql_close(move fd) }
 }
 
-pub layer MySQL(cfg: Config): Db needs { std.sys.Net, std.sys.Clock, Sessions } fails { DbError } {
+pub layer MySQL(cfg: Config): Db needs { std.sys.Net, std.sys.Clock, Sessions, std.sys.Fs } fails { DbError } {
     let fd: std.os.Fd = start_session(cfg)?
     let failed: Atomic<bool> = Atomic.new(false)
     let transaction: Atomic<bool> = Atomic.new(false)
     defer finish_session(move fd,failed,transaction)
+    let changed: Atomic<bool> = Atomic.new(false)
+    let broken: Atomic<bool> = Atomic.new(false)
+    fn page_writes() -> (bool,bool) { (Atomic.load(changed,.Relaxed),Atomic.load(broken,.Relaxed)) }
     let logging: Atomic<bool> = Atomic.new(false)
     let counter: Atomic<u64> = Atomic.new(0u64)
     let samples: Mutex<Vec<StatementTime>> = Mutex.new<Vec<StatementTime>>([])
@@ -238,6 +241,7 @@ pub layer MySQL(cfg: Config): Db needs { std.sys.Net, std.sys.Clock, Sessions } 
         // request ends. An idle connection must never hold row locks.
         errdefer Atomic.store(failed,true,.Relaxed)
         let result=mysql_execute(fd,statement)?
+        notify_statement(sql,cfg.epoch,changed,broken)
         if sql=="BEGIN" || sql=="START TRANSACTION" { Atomic.store(transaction,true,.Relaxed) }
         if sql=="COMMIT" || sql=="ROLLBACK" { Atomic.store(transaction,false,.Relaxed) }
         result

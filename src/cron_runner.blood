@@ -78,11 +78,15 @@ pub fn Machine.run_due(mut vm: Machine, now: u64) -> u64 needs { PhpHost } fails
 
 /// Avoid booting a second PHP request when no job could be due. The cron
 /// option is sorted numerically and the final version key is a string.
+pub fn Site.next_cron(site: Site) -> u64 {
+    let raw=site.options.lookup("cron") ?? return 0
+    let at=raw.find(":{i:") ?? return 0
+    let end=raw.find_from(";",at+4) ?? return 0
+    number(raw[at+4..end])
+}
+
 pub fn Site.cron_due(site: Site, now: u64) -> bool {
-    let raw=site.options.lookup("cron") ?? return false
-    let at=raw.find(":{i:") ?? return false
-    let end=raw.find_from(";",at+4) ?? return false
-    let stamp=number(raw[at+4..end])
+    let stamp=site.next_cron()
     stamp>0 && stamp<=now
 }
 

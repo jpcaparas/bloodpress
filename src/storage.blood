@@ -11,6 +11,8 @@ pub struct Config {
     writable: bool = false
     setup: bool = false
     web_cron: bool = true
+    page_ttl: u64 = 0
+    epoch: str = ""
     environment: str = "local"
     local_app_passwords: bool = false
     mail_dir: str = ""
@@ -44,6 +46,12 @@ pub fn toggle_setting(name: str, fallback: bool) -> bool needs { std.sys.Env, st
     if value=="1" || value=="0" { return value=="1" }
     std.sys.Stdio.eprintln("Set $name to 1 to enable it or 0 to disable it.")
     fail .Configuration
+}
+
+pub fn page_settings() -> u64 needs { std.sys.Env, std.sys.Stdio } fails { DbError } {
+    let enabled=toggle_setting("BP_PAGE_CACHE",false)?
+    let lifetime=limit_setting("BP_PAGE_CACHE_TTL",60,3600)?
+    if enabled { lifetime } else { 0 }
 }
 
 pub fn site_environment() -> str needs { std.sys.Env, std.sys.Stdio } fails { DbError } {
@@ -82,6 +90,7 @@ pub fn config() -> Config needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sy
         sqlite
         writable: toggle_setting("BP_WRITE",false)?
         web_cron: toggle_setting("BP_WEB_CRON",true)?
+        page_ttl: page_settings()?
         environment: site_environment()?
         relay: relay_settings()?
         mail_dir: env("BP_MAIL_DIR","data/mail")
@@ -136,6 +145,7 @@ pub fn record_statement(output: view Mutex<Vec<StatementTime>>, sql: str, start:
 }
 
 pub service Db {
+    fn page_writes() -> (bool,bool)
     fn profile(enabled: bool)
     fn statements() -> u64
     fn take_profile() -> Vec<StatementTime>

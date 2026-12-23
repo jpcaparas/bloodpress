@@ -4,6 +4,7 @@ namespace bloodpress
 pub layer NoSite = { NoDatabase, PluginTransport.Offline }
 
 pub layer NoDatabase: Db {
+    fn page_writes() -> (bool,bool) { (false,false) }
     fn profile(_enabled: bool) {}
     fn statements() -> u64 { 0 }
     fn take_profile() -> Vec<StatementTime> { [] }

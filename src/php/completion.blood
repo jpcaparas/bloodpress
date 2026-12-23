@@ -102,7 +102,9 @@ pub fn Machine.finish_page(mut vm: Machine, move page: http.Response) -> http.Re
             page.body=.Text(body)
         }
     }
-    vm.with_php_headers(move page)
+    let response=vm.with_php_headers(move page)
+    if vm.constants.get("DONOTCACHEPAGE").truth() { return response.with_header("Cache-Control","private, no-store") }
+    response
 }
 
 test "shutdown callbacks run after exit, observe a nested buffer and may enqueue another callback" {
