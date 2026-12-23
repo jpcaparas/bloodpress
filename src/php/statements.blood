@@ -162,6 +162,7 @@ pub fn Reader.statement(mut r: Reader) -> u64 fails { PhpError } {
     if r.take("namespace") {
         let name = if r.at("{") { "" } else { r.identifier()? }
         let body = if r.take(";") { 0u64 } else { r.block()? }
+        if body!=0 { r.code[body-r.base].data="file" }
         return r.emit(.Namespace,line,name,[body])
     }
     if r.take("use") { return r.use_names()? }
@@ -196,6 +197,7 @@ pub fn Program.parse(mut p: Program, source: str, path: str) -> u64 fails { PhpE
     if p.code.is_empty() { p.code.push(Instruction {}) }
     let r = Reader { tokens:php_tokens(source,path)?, file:path.clone(), index:p.files.len(), base:p.code.len() }
     let root = r.until([])?
+    r.code[root-r.base].data="file"
     if p.code.len() + r.code.len() > 1000000 { fail r.error("Instruction limit exceeded") }
     p.files.push(path.clone())
     let code = std.mem.replace(mut r.code,[])

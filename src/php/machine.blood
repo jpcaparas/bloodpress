@@ -63,6 +63,7 @@ pub struct Machine {
     statics: Map<str,u64> = Map.new<str,u64>()
     constants: Val = array()
     functions: Map<str,PhpFunction> = Map.new<str,PhpFunction>()
+    pending_classes: Map<str,(u64,str)> = Map.new<str,(u64,str)>()
     classes: Map<str,PhpClass> = Map.new<str,PhpClass>()
     loaders: Vec<Val> = []
     loading: Vec<str> = []

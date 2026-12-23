@@ -1,18 +1,32 @@
 namespace bloodpress
 
+pub fn Machine.load_declared(mut vm: Machine, key: str) -> bool needs { Db, std.sys.Fs, std.sys.Random, std.sys.Clock } fails { PhpError } {
+    let (id,scope)=vm.pending_classes.lookup(key) ?? return false
+    let _=vm.pending_classes.remove(key)
+    let frame=vm.frame()
+    let previous=std.mem.replace(mut vm.frames[frame].scope,scope)
+    let active=std.mem.replace(mut vm.active,id)
+    let declaration=vm.program.code[id].clone()
+    vm.declare_class(declaration)?
+    vm.active=active
+    vm.frames[frame].scope=previous
+    true
+}
+
 /// Each invocation sees the loaders that were registered at its start.
 /// A loader can include code or request a different class recursively.
 pub fn Machine.load_class(mut vm: Machine, raw: str) -> bool needs { Db, std.sys.Fs, std.sys.Random, std.sys.Clock } fails { PhpError } {
     let name = std.text.strip_prefix(raw,"\\") ?? raw.clone()
     let key = std.text.lower(name)
     if vm.classes.contains(key) || native_class(name) { return true }
+    if vm.load_declared(key)? { return true }
     if key.is_empty() || vm.loaders.is_empty() || vm.loading.contains(key) { return false }
     if vm.loading.len()>=64 { fail vm.error("Class loader depth exceeded") }
     vm.loading.push(key.clone())
     let loaders = vm.loaders.clone()
     for cb in loaders {
         let _ = vm.invoke(cb,arr([text(name)]))?
-        if vm.classes.contains(key) || !(vm.flow is .Normal) { break }
+        if vm.classes.contains(key) || !(vm.flow is .Normal) || vm.load_declared(key)? { break }
     }
     let _ = vm.loading.pop() ?? fail vm.error("Class loader stack is empty")
     vm.classes.contains(key)
@@ -128,5 +142,20 @@ test "class aliases share methods, identity and static property slots" {
             return [$ok,get_class($r),$r instanceof Paths,$r instanceof Route,$r->add(),Paths::$count,Route::$count,is_subclass_of('Route','Paths'),method_exists('Route','add')];
         "#,"autoload.php")?
         assert output.json()==r#"[true,"Paths",true,true,7,7,7,false,true]"#
+    }
+}
+
+test "file-level classes survive early return while conditional definitions wait for execution" {
+    provide { std.sys.Host, NoSite } {
+        let vm=Machine.new()
+        let output=vm.run_source(r#"<?php
+            namespace Dock;
+            $known=class_exists(Notice::class,false);
+            $instance=new Notice();
+            return [$known,$instance->text(),class_exists(Hidden::class,false)];
+            class Notice { function text(){return __CLASS__;} }
+            if(true){ class Hidden {} }
+        "#,"autoload.php")?
+        assert output.json()==r#"[true,"Dock\\Notice",false]"#
     }
 }

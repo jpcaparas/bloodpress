@@ -216,19 +216,33 @@ priv fn Machine.try_statement(mut vm: Machine, ins: Instruction) -> Val needs { 
 pub fn Machine.control(mut vm: Machine, ins: Instruction) -> Val needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
     match ins.op {
         .Sequence => {
-            // Unconditional named functions are visible to earlier callers.
+            // File-level declarations exist before the first statement.
+            // Keep class initializers lazy so a guard can return early.
+            let early: Vec<u64>=[]
             let scope = vm.scope()
             let f = vm.frame()
             for id in ins.kids {
                 let op = vm.program.code[id].op
                 if op is .Namespace && vm.program.code[id].kids[0] == 0 { vm.frames[f].scope = vm.program.code[id].data.clone() }
                 if op is .Func && !vm.program.code[id].data.is_empty() { let _ = vm.declare_function(id,"")? }
+                if op is .ClassDef && ins.data=="file" {
+                    let declaration=vm.program.code[id].clone()
+                    if declaration.kids[0]!=0 || !vm.program.code[declaration.kids[1]].kids.is_empty() { continue }
+                    let simple=true
+                    for child in declaration.kids { if vm.program.code[child].op is .Import { simple=false; break } }
+                    if !simple { continue }
+                    let key=std.text.lower(vm.qualified(declaration.data))
+                    if vm.classes.contains(key) || vm.pending_classes.contains(key) { continue }
+                    vm.pending_classes.insert(key,(id,vm.scope()))
+                    early.push(id)
+                }
             }
             vm.frames[f].scope = scope
             let value = null()
             for id in ins.kids {
                 if !(vm.flow is .Normal) { break }
                 if vm.program.code[id].op is .Func && !vm.program.code[id].data.is_empty() { continue }
+                if vm.program.code[id].op is .ClassDef && early.contains(id) { continue }
                 value = vm.eval(id)?
             }
             value
