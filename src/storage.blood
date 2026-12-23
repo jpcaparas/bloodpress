@@ -45,7 +45,7 @@ pub fn config() -> Config needs { std.sys.Env } fails { DbError } {
     }
 }
 
-@derive(Show)
+@derive(Copy, Show)
 pub enum DbError {
     Configuration
     Transport

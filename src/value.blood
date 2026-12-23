@@ -1,0 +1,172 @@
+namespace bloodpress
+
+/// Request values. Objects and arrays stay distinct even when empty. Numeric
+/// array keys use their canonical decimal spelling. Keys preserve insertion
+/// order for the PHP codec, JSON encoder and hook argument lists.
+@derive(Copy, Eq, Show)
+pub enum Kind { Null, Bool, Int, Real, Text, Array, Object, Callback, Handle, Reference }
+
+pub struct Val {
+    kind: Kind = .Null
+    data: str = ""
+    keys: Vec<str> = []
+    items: Vec<Val> = []
+}
+
+pub fn text(s: str) -> Val { Val { kind: .Text, data: s.clone() } }
+pub fn uint(n: u64) -> Val { Val { kind: .Int, data: "$n" } }
+pub fn integer(n: i64) -> Val { Val { kind: .Int, data: "$n" } }
+pub fn boolean(b: bool) -> Val { Val { kind: .Bool, data: if b { "1" } else { "" } } }
+pub fn null() -> Val { Val {} }
+pub fn array() -> Val { Val { kind: .Array } }
+pub fn object() -> Val { Val { kind: .Object, data: "stdClass" } }
+
+pub fn Val.index(v: Val, key: str) -> Option<u64> {
+    for i in 0..v.keys.len() {
+        if v.keys[i] == key { return .Some(i) }
+    }
+    .None
+}
+
+pub fn Val.has(v: Val, key: str) -> bool { v.index(key).is_some() }
+
+pub fn Val.at(v: Val, i: u64) -> Val { v.items.get_cloned(i) ?? null() }
+
+pub fn Val.get(v: Val, key: str) -> Val {
+    let i = v.index(key) ?? return null()
+    v.at(i)
+}
+
+pub fn Val.str_at(v: Val, key: str) -> str {
+    let i = v.index(key) ?? return ""
+    v.items[i].data.clone()
+}
+
+pub fn Val.put(mut v: Val, key: str, move value: Val) {
+    if v.kind is .Null { v.kind = .Array }
+    if v.index(key) is .Some(i) {
+        v.items[i] = value
+        return
+    }
+    v.keys.push(key.clone())
+    v.items.push(value)
+}
+
+pub fn Val.drop_key(mut v: Val, key: str) {
+    let i = v.index(key) ?? return
+    let _ = v.keys.remove(i) ?? return
+    let _ = v.items.remove(i) ?? return
+}
+
+pub fn Val.push(mut v: Val, move value: Val) {
+    let i = v.items.len()
+    v.keys.push("$i")
+    v.items.push(value)
+}
+
+pub fn arr(move entries: Vec<Val>) -> Val {
+    let v = array()
+    for entry in move entries { v.push(entry) }
+    v
+}
+
+pub fn strings(entries: Vec<str>) -> Val {
+    let v = array()
+    for item in entries { v.push(text(item)) }
+    v
+}
+
+pub fn obj(move pairs: Vec<(str, Val)>) -> Val {
+    let v = object()
+    for (k, value) in move pairs { v.put(k, value) }
+    v
+}
+
+pub fn Val.is_list(v: Val) -> bool {
+    if !(v.kind is .Array) { return false }
+    for i in 0..v.keys.len() {
+        if v.keys[i] != "$i" { return false }
+    }
+    true
+}
+
+priv fn json_into(v: Val, mut s: str) {
+    match v.kind {
+        .Null | .Reference | .Handle | .Callback => s.push("null")
+        .Bool => s.push(if v.data.is_empty() { "false" } else { "true" })
+        .Int | .Real => s.push(v.data)
+        .Text => s.push(std.json.encode(v.data))
+        .Array | .Object => {
+            let list = v.is_list()
+            s.push(if list { "[" } else { "{" })
+            for i in 0..v.items.len() {
+                if i > 0 { s.push(",") }
+                if !list {
+                    s.push(std.json.encode(v.keys[i]))
+                    s.push(":")
+                }
+                json_into(v.items[i], mut s)
+            }
+            s.push(if list { "]" } else { "}" })
+        }
+    }
+}
+
+pub fn Val.json(v: Val) -> str {
+    let out = ""
+    json_into(v, mut out)
+    out
+}
+
+priv fn decode_cursor(cursor: std.json.Cursor) -> Val fails { std.json.Bad } {
+    let c = cursor
+    match c.kind()? {
+        .Null => null()
+        .Bool => boolean(c.as_bool()?)
+        .Number => {
+            let data = std.text.from_utf8_slice(c.raw()?) ?? "0"
+            let real = data.contains(".") || data.contains("E") || data.contains("e")
+            Val { kind: if real { .Real } else { .Int }, data }
+        }
+        .Str => text(c.as_str()?)
+        .Array => {
+            let result = array()
+            while c.next_elem()? is .Some(item) { result.push(decode_cursor(item)?) }
+            result
+        }
+        .Object => {
+            let result = object()
+            while c.next_field()? is .Some(field) {
+                result.put(field.key_str()?, decode_cursor(field.value)?)
+            }
+            result
+        }
+    }
+}
+
+pub fn parse_json(source: str) -> Option<Val> {
+    let c = std.json.Cursor.new(source)
+    c.skip_value() ?? return .None
+    if !c.at_end() { return .None }
+    .Some(decode_cursor(std.json.Cursor.new(source)) ?? return .None)
+}
+
+test "JSON distinguishes empty arrays, records, zero, false and missing" {
+    let raw = r#"{"n":0,"ok":false,"a":[],"obj":{},"k":["ü",null,"x\n\"y"]}"#
+    let value = parse_json(raw) ?? fail NotFound {}
+    assert value.json() == raw
+    assert value.get("a").is_list()
+    assert !value.get("obj").is_list()
+    assert value.get("ok").kind is .Bool
+    assert !value.has("missing")
+    assert parse_json("{}{}").is_none()
+    assert parse_json("[1,]").is_none()
+}
+
+test "record updates preserve key order" {
+    let value = obj([("one", uint(1)), ("two", arr([integer(-1)]))])
+    value.put("one", text("first"))
+    assert value.json() == r#"{"one":"first","two":[-1]}"#
+    value.drop_key("one")
+    assert value.json() == r#"{"two":[-1]}"#
+}
