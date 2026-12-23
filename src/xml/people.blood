@@ -1,0 +1,43 @@
+namespace bloodpress
+
+priv fn rpc_profile(site: Site, u: User, fields: Val) -> Val needs { Db } fails { DbError } {
+    let member = user_membership(site,u.id)?
+    let data = obj([("user_id",text("${u.id}")),("username",text(u.login)),("first_name",text(user_meta(u.id,"first_name")?)),
+        ("last_name",text(user_meta(u.id,"last_name")?)),("registered",rpc_date(u.registered)),("bio",text(u.bio)),
+        ("email",text(u.email)),("nickname",text(user_meta(u.id,"nickname")?)),("nicename",text(u.slug)),
+        ("url",text(u.url)),("display_name",text(u.name)),("roles",strings(member.roles))])
+    rpc_fields(data,fields,"user_id")
+}
+
+pub fn rpc_people(site: Site, req: Request, name: str, args: Val) -> RpcReply needs { Db } fails { DbError } {
+    if name == "wp.getUsers" || name == "wp.getAuthors" {
+        if !req.can("list_users") { return rpc_denied() }
+        let filter = args.at(3)
+        let limit = if filter.has("number") { std.num.min(number(filter.str_at("number")),1000u64) } else { 1000u64 }
+        let skip = number(filter.str_at("offset"))
+        let users = query("SELECT ID FROM ${Db.prefix()}users ORDER BY user_login LIMIT $limit OFFSET $skip",[])?
+        let out = array()
+        for row in users {
+            let id = number(row[0])
+            let u = get_user(id)? ?? continue
+            if name == "wp.getAuthors" {
+                if !user_membership(site,id)?.grants.get("edit_posts").truth() { continue }
+                out.push(obj([("user_id",text("$id")),("user_login",text(u.login)),("display_name",text(u.name))]))
+            } else {
+                let data = rpc_profile(site,u,args.at(4))?
+                if filter.has("role") && !user_membership(site,id)?.roles.contains(filter.str_at("role")) { continue }
+                out.push(data)
+            }
+        }
+        return result_rpc(out)
+    }
+    if name == "wp.getUser" && args.items.len() < 4 { return rpc_invalid() }
+    let id = if name == "wp.getUser" { number(args.at(3).data) } else { req.user_id }
+    if id != req.user_id && !req.can("edit_users") { return rpc_denied() }
+    let u = get_user(id)? ?? return fault_rpc(404,"Invalid user ID.")
+    if name == "blogger.getUserInfo" {
+        return result_rpc(obj([("nickname",text(user_meta(id,"nickname")?)),("userid",uint(id)),("url",text(u.url)),
+            ("lastname",text(user_meta(id,"last_name")?)),("firstname",text(user_meta(id,"first_name")?))]))
+    }
+    result_rpc(rpc_profile(site,u,args.at(if name == "wp.getUser" { 4 } else { 3 }))?)
+}

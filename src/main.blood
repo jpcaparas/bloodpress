@@ -6,6 +6,7 @@ priv fn dispatch(raw: http.Request, cfg: Config, reg: Registry, keys: SigningKey
     if req.path.starts_with("/wp-content/") { return content_asset(req.path,cfg.content) }
     req.now = std.sys.Clock.wall().ns
     let now = (req.now / 1000000000).to_u64()
+    if req.path == "/xmlrpc.php" { return xml_rpc(raw,site,req)? }
     let cookies = raw.header("Cookie") ?? ""
     if req.route() is .Some(route) {
         let nonce = raw.header("X-WP-Nonce") ?? req.get("_wpnonce")

@@ -1,0 +1,112 @@
+namespace bloodpress
+
+priv fn rpc_methods() -> Vec<str> {
+    ["system.multicall","system.listMethods","system.getCapabilities","demo.addTwoNumbers","demo.sayHello",
+        "mt.supportedTextFilters","mt.supportedMethods","metaWeblog.getUsersBlogs","blogger.getUserInfo","blogger.getUsersBlogs",
+        "wp.getAuthors","wp.getProfile","wp.getUsers","wp.getUser","wp.getUsersBlogs"]
+}
+
+priv fn rpc_specs() -> Val {
+    let out = object()
+    for (name,url,version) in [
+        ("xmlrpc","https://xmlrpc.com/spec.md",1u64),
+        ("faults_interop","https://web.archive.org/web/20240416231938/https://xmlrpc-epi.sourceforge.net/specs/rfc.fault_codes.php",20010516u64),
+        ("system.multicall",r#"https://web.archive.org/web/20060624230303/http://www.xmlrpc.com/discuss/msgReader$1208?mode=topic"#,1u64)
+    ] {
+        out.put(name,obj([("specUrl",text(url)),("specVersion",uint(version))]))
+    }
+    out
+}
+
+pub fn rpc_invalid() -> RpcReply {
+    fault_rpc(400,"Insufficient arguments passed to this XML-RPC method.")
+}
+
+pub fn rpc_denied() -> RpcReply { fault_rpc(403,"You cannot perform this operation.") }
+
+pub fn rpc_fields(record: Val, fields: Val, required: str) -> Val {
+    if !(fields.kind is .Array) { return record.clone() }
+    let result = object()
+    for i in 0..record.keys.len() {
+        let key = record.keys[i]
+        let wanted = key == required
+        for item in fields.items { if item.data == key { wanted = true; break } }
+        if wanted { result.put(key,record.items[i].clone()) }
+    }
+    result
+}
+
+priv fn rpc_operation(site: Site, req: Request, name: str, args: Val) -> RpcReply needs { Db } fails { DbError } {
+    if name.ends_with(".getUsersBlogs") {
+        let blog = obj([("isAdmin",boolean(req.can("manage_options"))),("url",text("${site.home}/")),
+            ("blogid",text("1")),("blogName",text(site.name)),("xmlrpc",text("${site.base}/xmlrpc.php"))])
+        return result_rpc(arr([blog]))
+    }
+    rpc_people(site,req,name,args)?
+}
+
+/// A multicall authenticates each subrequest independently. Once an
+/// authentication fails the remaining operations cannot sign in.
+priv fn rpc_dispatch(site: Site, now: i64, name: str, args: Val, nested: bool, mut rejected: bool) -> RpcReply needs { Db } fails { DbError } {
+    if name == "system.multicall" {
+        if nested { return fault_rpc(-32600,"Recursive calls to system.multicall are forbidden") }
+        let calls = args.at(0)
+        if !(calls.kind is .Array) || calls.items.len() > 64 { return fault_rpc(-32600,"Invalid multicall request.") }
+        let out = array()
+        for item in calls.items {
+            let reply = rpc_dispatch(site,now,item.str_at("methodName"),item.get("params"),true,mut rejected)?
+            out.push(if reply.fault { reply.value } else { arr([reply.value]) })
+        }
+        return result_rpc(out)
+    }
+    if name == "system.listMethods" || name == "mt.supportedMethods" { return result_rpc(strings(rpc_methods())) }
+    if name == "system.getCapabilities" { return result_rpc(rpc_specs()) }
+    if name == "mt.supportedTextFilters" { return result_rpc(array()) }
+    if name == "demo.sayHello" { return result_rpc(text("Hello!")) }
+    if name == "demo.addTwoNumbers" {
+        let a = args.at(0)
+        let b = args.at(1)
+        if args.items.len() != 2 || !(a.kind is .Int) || !(b.kind is .Int) {
+            return fault_rpc(400,"Invalid arguments passed to this XML-RPC method. Requires two integers.")
+        }
+        let sum = a.int().checked_add(b.int()) ?? return result_rpc(real(a.float()+b.float()))
+        return result_rpc(integer(sum))
+    }
+    if !rpc_methods().contains(name) { return fault_rpc(-32601,"server error. requested method $name does not exist.") }
+    let i = if name == "wp.getUsersBlogs" { 0u64 } else { 1u64 }
+    if args.items.len() < i + 2 { return rpc_invalid() }
+    let bad = fault_rpc(403,"Incorrect username or password.")
+    if rejected { return bad }
+    let account = authenticate(args.at(i).php_string(),args.at(i+1).php_string())? ?? {
+        rejected = true
+        return bad
+    }
+    let req = Request { path:"/xmlrpc.php",method:.Post,now }
+    req.identify(site,account.id)?
+    rpc_operation(site,req,name,args)?
+}
+
+priv fn rsd(site: Site) -> str {
+    let out = "<?xml version=\"1.0\" encoding=\"UTF-8\"?><rsd version=\"1.0\" xmlns=\"http://archipelago.phrasewise.com/rsd\">\n<service>\n"
+    out.push("<engineName>Bloodpress</engineName><engineLink>${xml_text(site.base)}</engineLink><homePageLink>${xml_text(site.home)}</homePageLink>\n<apis>\n")
+    for label in ["WordPress","Movable Type","MetaWeblog","Blogger","WP-API"] {
+        let preferred = if label == "WordPress" { "true" } else { "false" }
+        let link = if label == "WP-API" { "${site.api()}/" } else { "${site.base}/xmlrpc.php" }
+        out.push("<api name=\"$label\" blogID=\"1\" preferred=\"$preferred\" apiLink=\"${esc(link)}\" />\n")
+    }
+    out.push("</apis>\n</service>\n</rsd>\n")
+    out
+}
+
+pub fn xml_rpc(raw: http.Request, site: Site, req: Request) -> http.Response needs { Db } fails { DbError } {
+    let mime = "text/xml; charset=UTF-8"
+    if req.has("rsd") { return http.Response.text(200,rsd(site)).with_content_type(mime) }
+    if !(req.method is .Post) {
+        return http.Response.text(405,"XML-RPC server accepts POST requests only.").with_content_type("text/plain;charset=UTF-8").with_header("Allow","POST")
+    }
+    let rejected = false
+    let reply = if rpc_request(raw.body_bytes()) is .Some(call) {
+        rpc_dispatch(site,req.now,call.name,call.args,false,mut rejected)?
+    } else { fault_rpc(-32700,"parse error. not well formed") }
+    http.Response.text(200,reply.xml()).with_content_type(mime)
+}
