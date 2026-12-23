@@ -1,0 +1,119 @@
+namespace bloodpress
+
+pub const MAX_UPLOAD: u64 = 8388608
+
+pub struct Upload {
+    name: str = ""
+    mime: str = ""
+    digest: str = ""
+    disposition: str = ""
+    bytes: Vec<u8> = []
+    form: bool = false
+}
+
+/// Split an HTTP parameter list without splitting semicolons in quoted names.
+priv fn header_parameter(value: str, key: str) -> str {
+    let quoted = false
+    let slash = false
+    let part = ""
+    let input = "$value;"
+    for c in input.chars() {
+        if c < 32 && c != 9 || c == 127 { return "" }
+        if slash { part.push(std.text.from_scalar(c)); slash = false; continue }
+        if c == '\\' && quoted { slash = true; continue }
+        if c == '"' { quoted = !quoted; continue }
+        if c == ';' && !quoted {
+            if (try part.find("=")) is .Ok(i) && std.text.lower(part[0..i].trim())==key {
+                return part[i+1..part.len()].trim()
+            }
+            part = ""
+        } else { part.push(std.text.from_scalar(c)) }
+    }
+    ""
+}
+
+pub fn upload_header(disposition: str, mime: str, digest: str) -> Upload {
+    let name = header_parameter(disposition,"filename")
+    let extended = header_parameter(disposition,"filename*")
+    if std.text.lower(extended).starts_with("utf-8''") {
+        let decoded = ""
+        if (try std.url.decode_component(extended[7..extended.len()],mut decoded)).is_ok() { name = decoded }
+    }
+    Upload {name,mime:std.text.lower(mime.split(";")[0].trim()),digest:digest.trim(),disposition:disposition.clone()}
+}
+
+priv fn append_field(mut req: Request, headers: str, data: [u8]) -> bool {
+    let disposition = ""
+    let content_type = ""
+    for line in headers.split("\r\n") {
+        let i = line.find(":") ?? return false
+        let key = std.text.lower(line[0..i].trim())
+        if key=="content-disposition" { disposition = line[i+1..line.len()].trim() }
+        if key=="content-type" { content_type = line[i+1..line.len()].trim() }
+    }
+    if !std.text.lower(disposition).starts_with("form-data;") { return false }
+    let name = header_parameter(disposition,"name")
+    if name.is_empty() || name.len() > 256 { return false }
+    let file = upload_header(disposition,content_type,req.upload.digest)
+    if !file.name.is_empty() {
+        if !req.upload.name.is_empty() || !(name=="file" || name=="async-upload") { return false }
+        file.bytes.push_bytes(data)
+        file.form = true
+        req.upload = file
+    } else {
+        if data.len > 65536 { return false }
+        let field = std.text.from_utf8_slice(data) ?? return false
+        req.params.push((name,field))
+    }
+    true
+}
+
+pub fn parse_multipart(mut req: Request, header: str, body: [u8]) -> bool {
+    let boundary = header_parameter(header,"boundary")
+    if boundary.is_empty() || boundary.len() > 70 || !boundary.is_ascii() { return false }
+    let start = "--$boundary"
+    let sep = "\r\n$start"
+    if !std.bytes.starts_with(body,start) { return false }
+    let pos = start.len()
+    req.upload.form = true
+    for _ in 0..128 {
+        if pos+2 > body.len { return false }
+        if body[pos]=='-' && body[pos+1]=='-' { return true }
+        if body[pos]!=13 || body[pos+1]!=10 { return false }
+        pos += 2
+        let limit = std.num.min(pos+8192,body.len)
+        let end = std.bytes.find(body,pos,limit,"\r\n\r\n")
+        if end==limit { return false }
+        let headers = std.text.from_utf8_slice(body[pos..end]) ?? return false
+        let from = end+4
+        let scan = from
+        loop {
+            let next = std.bytes.find(body,scan,body.len,sep)
+            if next==body.len { return false }
+            pos = next+sep.len()
+            if pos+2 > body.len { return false }
+            if (body[pos]==13 && body[pos+1]==10) || (body[pos]=='-' && body[pos+1]=='-') {
+                if !append_field(mut req,headers,body[from..next]) { return false }
+                break
+            }
+            scan = pos
+        }
+    }
+    false
+}
+
+test "multipart form values and binary bytes stay distinct" {
+    let req = Request {}
+    let raw: Vec<u8> = []
+    raw.push_bytes("--AbC\r\nContent-Disposition: form-data; name=\"title\"\r\n\r\nTest & 2\r\n--AbC\r\n")
+    raw.push_bytes("Content-Disposition: form-data; name=\"file\"; filename=\"test;2.png\"\r\nContent-Type: image/png\r\n\r\n")
+    raw.push(0)
+    raw.push(255)
+    raw.push_bytes("\r\n--AbCextra\r\n--AbC--\r\n")
+    assert parse_multipart(mut req,"multipart/form-data; boundary=\"AbC\"",raw.view_of())
+    assert req.get("title")=="Test & 2"
+    assert req.upload.bytes.len()==14 && req.upload.bytes[1]==255
+    assert req.upload.name=="test;2.png" && req.upload.mime=="image/png"
+    assert !parse_multipart(mut req,"multipart/form-data; boundary=AbC","--AbC\r\n")
+    assert upload_header("attachment; filename*=UTF-8''r%C3%A9sum%C3%A9.pdf","","").name=="résumé.pdf"
+}

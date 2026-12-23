@@ -114,7 +114,8 @@ pub fn main() -> u8 {
                 let keys = signing_keys()?
                 provide { Server(cfg,reg,keys) } {
                     std.sys.Stdio.eprintln("Bloodpress on http://127.0.0.1:$port")
-                    http.serve(port.to_u16()) ?? return 1
+                    let options = http.ServeOptions {config:http.Config {max_body:MAX_UPLOAD+131072}}
+                    http.serve_with(port.to_u16(),options,|_ms:u64| -> http.TickAction { .Continue }) ?? return 1
                 }
             } else {
                 let start = if command == "--demo" { 1u64 } else { 0u64 }

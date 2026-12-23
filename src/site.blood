@@ -17,6 +17,7 @@ pub struct Site {
     pattern: str = ""
     application_passwords: bool = false
     mail_dir: str = ""
+    content_dir: str = ""
 }
 
 pub fn Site.option(site: Site, key: str) -> str { site.options.get(key) ?? "" }
@@ -24,7 +25,7 @@ pub fn Site.option(site: Site, key: str) -> str { site.options.get(key) ?? "" }
 pub fn Site.load(cfg: Config) -> Site needs { Db } fails { DbError } {
     let t = Db.prefix()
     let rows = query("SELECT option_name,option_value FROM ${t}options WHERE autoload IN ('yes','on','auto','auto-on') OR option_name IN ('siteurl','home','blogname','permalink_structure','active_plugins','${t}user_roles')", [])?
-    let site = Site {mail_dir: no_slash(cfg.mail_dir)}
+    let site = Site {mail_dir:no_slash(cfg.mail_dir),content_dir:no_slash(cfg.content)}
     for row in rows { site.options.insert(row[0].clone(), row[1].clone()) }
     site.base = no_slash(site.option("siteurl"))
     site.home = no_slash(site.option("home"))
@@ -59,6 +60,7 @@ pub struct Request {
     origin: str = ""
     json: Val = Val {}
     bad_body: bool = false
+    upload: Upload = Upload {}
     user_id: u64 = 0
     roles: Vec<str> = []
     caps: Vec<str> = []
@@ -88,8 +90,18 @@ pub fn request(raw: http.Request, site: Site) -> Request fails { std.Malformed }
     let params = http.Form.parse(query_string)
     let req = Request { path: site.local(path), original_path:path, query_string, params, method: raw.method(), origin: raw.header("Origin") ?? "" }
     if !raw.body_bytes().is_empty() {
-        let content = std.text.lower(raw.header("Content-Type") ?? "")
-        if content.contains("application/json") || content.contains("+json") {
+        let header = raw.header("Content-Type") ?? ""
+        let content = std.text.lower(header)
+        let target = req.route() ?? ""
+        let media = target == "/wp/v2/media" || req.path == "/wp-admin/async-upload.php"
+        let disposition = raw.header("Content-Disposition") ?? ""
+        if content.starts_with("multipart/form-data") {
+            req.upload.digest = raw.header("Content-MD5") ?? ""
+            if !parse_multipart(mut req,header,raw.body_bytes()) { fail std.Malformed {at:0} }
+        } else if media && (!disposition.is_empty() || (!content.contains("json") && !content.contains("application/x-www-form-urlencoded"))) {
+            req.upload = upload_header(disposition,header,raw.header("Content-MD5") ?? "")
+            req.upload.bytes.push_bytes(raw.body_bytes())
+        } else if content.contains("application/json") || content.contains("+json") {
             if parse_json(std.text.from_utf8_slice(raw.body_bytes())?) is .Some(value) { req.json = value }
             else { req.bad_body = true }
         } else if content.contains("application/x-www-form-urlencoded") {
