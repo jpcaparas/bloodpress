@@ -1,6 +1,6 @@
 # Bloodpress parity
 
-**330 passed, 16 failed** across 346 paired requests.
+**354 passed, 16 failed** across 370 paired requests.
 
 Both servers receive the same method, path, query, supplied headers and body. Redirects stay visible. Each row compares status, Content-Type and Location. Transport ends there. Title compares the HTML title, with a content marker when indicated. Exact compares the UTF-8 body. REST checks Allow, pagination, robots, nosniff, Link, Vary and CORS headers. JSON compares the entire decoded body, including error messages, ignoring object order. HEAD checks for empty bodies. Differences show reference first and the first divergent JSON path where applicable.
 
@@ -157,6 +157,17 @@ These rows are a sample. They do not certify complete route or schema coverage, 
 | pass | `GET /wp-json/wp/v2/pages?parent=0` | REST JSON |  |
 | pass | `GET /wp-json/wp/v2/media` | REST JSON |  |
 | pass | `GET /wp-json/wp/v2/media/1` | REST JSON |  |
+| pass | `GET /wp-json/wp/v2/media?media_type=document` | REST JSON |  |
+| pass | `GET /wp-json/wp/v2/media?media_type=image,video` | REST JSON |  |
+| pass | `GET /wp-json/wp/v2/media?media_type=image,invalid` | REST JSON |  |
+| pass | `GET /wp-json/wp/v2/media?mime_type=image%2Fjpeg` | REST JSON |  |
+| pass | `GET /wp-json/wp/v2/media?context=edit` | REST JSON |  |
+| pass | `GET /wp-json/wp/v2/media?status=inherit` | REST JSON |  |
+| pass | `GET /wp-json/wp/v2/media?status=publish` | REST JSON |  |
+| pass | `GET /wp-json/wp/v2/media?status=any` | REST JSON |  |
+| pass | `GET /wp-json/wp/v2/media?parent=bad` | REST JSON |  |
+| pass | `GET /wp-json/wp/v2/media?parent=1&orderby=menu_order` | REST JSON |  |
+| pass | `GET /wp-json/wp/v2/media/99999999?context=edit` | REST JSON |  |
 | pass | `GET /wp-json/wp/v2/categories` | REST JSON |  |
 | pass | `GET /wp-json/wp/v2/categories/1` | REST JSON |  |
 | pass | `GET /wp-json/wp/v2/tags` | REST JSON |  |
@@ -321,6 +332,17 @@ These rows are a sample. They do not certify complete route or schema coverage, 
 | pass | `POST /wp-json/wp/v2/posts {"slug":4}` | REST JSON |  |
 | pass | `POST /wp-json/wp/v2/posts {"sticky":"yes"}` | REST JSON |  |
 | pass | `POST /wp-json/wp/v2/posts {"comment_status":"bad","ping_status":"bad"}` | REST JSON |  |
+| pass | `POST /wp-json/wp/v2/media {}` | REST JSON |  |
+| pass | `POST /wp-json/wp/v2/media {"id":2}` | REST JSON |  |
+| pass | `POST /wp-json/wp/v2/media {"status":"inherit"}` | REST JSON |  |
+| pass | `POST /wp-json/wp/v2/media {"post":9999999}` | REST JSON |  |
+| pass | `POST /wp-json/wp/v2/media {"title":42,"alt_text":false,"post":"abc"}` | REST JSON |  |
+| pass | `POST /wp-json/wp/v2/media/1 {}` | REST JSON |  |
+| pass | `POST /wp-json/wp/v2/media/9999999/edit {}` | REST JSON |  |
+| pass | `POST /wp-json/wp/v2/media/9999999/edit {"src":"https://example.test/image.jpg"}` | REST JSON |  |
+| pass | `POST /wp-json/wp/v2/media/9999999/post-process {}` | REST JSON |  |
+| pass | `POST /wp-json/wp/v2/media/9999999/post-process {"action":"other"}` | REST JSON |  |
+| pass | `POST /wp-json/wp/v2/media/9999999/post-process {"action":"create-image-subsizes"}` | REST JSON |  |
 | pass | `POST /wp-json/wp/v2/users {}` | REST JSON |  |
 | pass | `POST /wp-json/wp/v2/users {"email":"invalid"}` | REST JSON |  |
 | pass | `POST /wp-json/wp/v2/users/1 {}` | REST JSON |  |
@@ -349,6 +371,8 @@ These rows are a sample. They do not certify complete route or schema coverage, 
 | pass | `POST /wp-json/wp/v2/categories/99999999 {}` | REST JSON |  |
 | pass | `PATCH /wp-json/wp/v2/users/1/application-passwords/abc {}` | REST JSON |  |
 | pass | `PATCH /wp-json/wp/v2/settings {"posts_per_page":"none"}` | REST JSON |  |
+| pass | `DELETE /wp-json/wp/v2/media/9999999` | REST JSON |  |
+| pass | `DELETE /wp-json/wp/v2/media/9999999?force=wrong` | REST JSON |  |
 | pass | `DELETE /wp-json/wp/v2/users/me` | REST JSON |  |
 | pass | `DELETE /wp-json/wp/v2/users/99999` | REST JSON |  |
 | pass | `DELETE /wp-json/wp/v2/users/99999?reassign=1&force=true` | REST JSON |  |

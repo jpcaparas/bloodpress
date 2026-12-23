@@ -74,7 +74,10 @@ pub fn cases_for(base: str) -> Vec<Case> needs { http.Client } {
         "posts?order=sideways", "posts?orderby=bogus", "posts?before=nope", "posts?per_page=1&per_page=2",
         "posts?_fields=id,title.rendered,content", "posts?_fields=id,link,slug", "posts?_embed=author", "posts/1?_embed",
         "posts/1/revisions", "posts/1/autosaves", "posts/1/revisions/3", "posts/1/autosaves/3", "pages/2/revisions", "pages/3/autosaves", "pages", "pages/2", "pages/3", "pages?parent=0",
-        "media", "media/1", "categories", "categories/1", "tags", "tags/1", "comments", "comments/1",
+        "media", "media/1", "media?media_type=document","media?media_type=image,video","media?media_type=image,invalid",
+        "media?mime_type=image%2Fjpeg","media?context=edit","media?status=inherit","media?status=publish","media?status=any",
+        "media?parent=bad","media?parent=1&orderby=menu_order","media/99999999?context=edit",
+        "categories", "categories/1", "tags", "tags/1", "comments", "comments/1",
         "comments?post=1", "comments?status=hold", "search", "search?search=hello", "search?type=term",
         "users", "users/1", "users/me", "users/1/application-passwords",
         "users/me/application-passwords","users/99999999/application-passwords",
@@ -122,6 +125,11 @@ pub fn cases_for(base: str) -> Vec<Case> needs { http.Client } {
         cases.push(Case { path: "/wp-json/wp/v2/posts", method: .Post, body: body.clone() })
     }
     for (route,body) in [
+        ("media","{}"),("media",r#"{"id":2}"#),("media",r#"{"status":"inherit"}"#),("media",r#"{"post":9999999}"#),
+        ("media",r#"{"title":42,"alt_text":false,"post":"abc"}"#),("media/1","{}"),
+        ("media/9999999/edit","{}"),("media/9999999/edit",r#"{"src":"https://example.test/image.jpg"}"#),
+        ("media/9999999/post-process","{}"),("media/9999999/post-process",r#"{"action":"other"}"#),
+        ("media/9999999/post-process",r#"{"action":"create-image-subsizes"}"#),
         ("users","{}"),("users",r#"{"email":"invalid"}"#),("users/1","{}"),("users/99999999","{}"),("users/me","{}"),
         ("users/1",r#"{"email":"not-valid"}"#),("users/1",r#"{"description":123,"name":1}"#),("users/1",r#"{"locale":"unknown"}"#),
         ("users/1",r#"{"roles":"invalid"}"#),("users/99999",r#"{"email":"invalid"}"#),
@@ -138,7 +146,7 @@ pub fn cases_for(base: str) -> Vec<Case> needs { http.Client } {
     }
     cases.push(Case {path:"/wp-json/wp/v2/users/1/application-passwords/abc",method:.Patch,body:"{}"})
     cases.push(Case {path:"/wp-json/wp/v2/settings",method:.Patch,body:r#"{"posts_per_page":"none"}"#})
-    for route in ["users/me","users/99999","users/99999?reassign=1&force=true","users/99999?reassign=bad",
+    for route in ["media/9999999","media/9999999?force=wrong","users/me","users/99999","users/99999?reassign=1&force=true","users/99999?reassign=bad",
         "categories/1?force=bad","tags/9999999","categories/9999999"] {
         cases.push(Case {path:"/wp-json/wp/v2/$route",method:.Delete})
     }
