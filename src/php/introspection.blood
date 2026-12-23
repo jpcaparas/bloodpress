@@ -17,6 +17,7 @@ pub fn native_class(name: str) -> bool {
 /// Keep in sync with the native PHP and site dispatchers.
 pub fn intrinsic(name: str) -> bool {
     match name {
+        "map_deep" | "getenv" | "putenv" => true
         "register_widget" | "unregister_widget" | "the_widget" | "wp_get_sidebars_widgets" => true
         "wp_set_sidebars_widgets" | "is_active_widget" => true
         "wp_is_site_protected_by_basic_auth" => true

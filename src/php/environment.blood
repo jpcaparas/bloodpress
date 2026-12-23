@@ -65,6 +65,23 @@ pub fn Machine.runtime_api(mut vm: Machine, name: str, args: Val) -> Option<Val>
         // interpreter shares the CMS heap and has no separate allocator.
         "memory_get_usage" => uint(process_memory(false))
         "memory_get_peak_usage" => uint(process_memory(true))
+        // Each embedded interpreter owns its environment. Host settings
+        // include database credentials that must stay outside this map.
+        "getenv" => {
+            let env=vm.data.get("environment").php_array()
+            if args.at(0).kind is .Null { env }
+            else if env.has(key) { env.get(key) }
+            else { boolean(false) }
+        }
+        "putenv" => {
+            let i=key.find("=") ?? key.len()
+            if i==0 || key.contains("\u{0}") { return .Some(boolean(false)) }
+            let env=vm.data.get("environment").php_array()
+            if i==key.len() { env.drop_key(key) }
+            else { env.put(key[0..i].clone(),text(key[i+1..key.len()].clone())) }
+            vm.data.put("environment",env)
+            boolean(true)
+        }
         "phpversion" => {
             if key.is_empty() || php_extension(key) { vm.constants.get("PHP_VERSION") } else { boolean(false) }
         }
@@ -107,5 +124,20 @@ pub fn php_extension(name: str) -> bool {
     match std.text.lower(name) {
         "core" | "standard" | "date" | "json" | "filter" | "pcre" | "hash" => true
         _ => false
+    }
+}
+
+test "PHP environment changes remain scoped to the machine" {
+    provide { std.sys.Host, NoSite } {
+        let vm=Machine.new()
+        let output=vm.run_source(r#"<?php
+            $old=getenv('PHPTEMP_UNUSUAL_425');
+            putenv('PHPTEMP_UNUSUAL_425=map=sky');
+            $val=getenv('PHPTEMP_UNUSUAL_425',true);
+            $all=getenv();
+            putenv('PHPTEMP_UNUSUAL_425');
+            return [$old,$val,$all['PHPTEMP_UNUSUAL_425'],getenv('PHPTEMP_UNUSUAL_425')];
+        "#,"environment.php")?
+        assert output.json()==r#"[false,"map=sky","map=sky",false]"#
     }
 }

@@ -143,6 +143,7 @@ pub fn Machine.sanitize_api(mut vm: Machine, name: str, args: Val) -> Option<Val
             return .Some(vm.apply(name,arr([value,text(raw),null()]),true)?)
         }
         "wp_specialchars_decode" => return .Some(html_string("htmlspecialchars_decode",arr([args.at(0),if args.items.len()>1 { args.at(1) } else { uint(0) }])))
+        "map_deep" => return .Some(vm.map_fields(args.at(0),args.at(1),0)?)
         "wp_kses_no_null" => return .Some(text(args.at(0).php_string().replace("\u{0}","")))
         "wp_kses_normalize_entities" => return .Some(text(kses_text(args.at(0).php_string())))
         "esc_sql" => return .Some(sql_escape_fields(args.at(0)))
@@ -174,5 +175,30 @@ test "PHP markup policy handles stripped URLs and form attributes" {
             return [$form,wp_kses('<b>/catalog</b>?open=1&list=4','strip'),wp_kses('Book &amp; sky',[])];
         "#,"forms.php")?
         assert result.json()==r#"["<label for=\"book\">Book</label><input name=\"book\" disabled>","/catalog?open=1&amp;list=4","Book &amp; sky"]"#
+    }
+}
+
+priv fn Machine.map_fields(mut vm: Machine, value: Val, callback: Val, depth: u64) -> Val needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+    if depth>=96 { fail vm.error("Value is recursive or nested too deeply") }
+    if !(value.kind is .Handle | .Array | .Object) { return vm.invoke(callback,arr([value.clone()]))? }
+    let out=vm.deref(value)
+    for i in 0..out.items.len() {
+        let item=out.at(i)
+        out.items[i]=vm.map_fields(item,callback,depth+1)?
+        if value.kind is .Handle { vm.cells[number(value.data)].put(out.keys[i],out.at(i)) }
+    }
+    if value.kind is .Handle { value.clone() } else { out }
+}
+
+test "mapping a nested value preserves array keys and object identity" {
+    provide { std.sys.Host, NoSite } {
+        let vm=Machine.new()
+        let result=vm.run_source(r#"<?php
+            $o=(object)['title'=>' Sky '];
+            $in=['main'=>[$o,' sea '],'tail'=>' room '];
+            $out=map_deep($in,'trim');
+            return [$out['main'][0]===$o,$o->title,$in['main'][1],$out['main'][1],$out['tail']];
+        "#,"deep.php")?
+        assert result.json()==r#"[true,"Sky"," sea ","sea","room"]"#
     }
 }
