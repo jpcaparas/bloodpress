@@ -33,6 +33,8 @@ bin/bloodpress serve
 | BP_DEMO_PASSWORD | Optional initial or reset password. Restarting preserves the stored hash. |
 | BP_SESSION_SECRET | Private random value of 32+ bytes for persistent cookie signing. Defaults to a new key per process. |
 | BP_CONTENT | Extension and upload directory, wp-content for existing sites or data/demo-content in the demo |
+| BP_SKIP_PLUGINS | Set to 1 to skip startup of installed plugins, including mu-plugins. |
+| BP_SKIP_THEMES | Set to 1 to skip installed theme code and fall back to Folio. |
 
 To share WordPress signatures configure both `BP_<SCHEME>_KEY` and
 `BP_<SCHEME>_SALT` per scheme (AUTH, SECURE_AUTH, LOGGED_IN, NONCE).
@@ -53,6 +55,10 @@ is still unverified.
   revisions, autosaves and edit-context fields. Schema discovery, validation
   and authenticated responses still have gaps. The route registry
   advertises methods separately from which handlers are complete.
+- Visitors can submit comments on open posts. The Comments desk supports
+  search, status filters, approval, editing, replies, spam, trash and permanent
+  deletion. REST includes permission checks and edit-context fields. Comment
+  paging inside PHP themes, notifications and spam filtering are incomplete.
 - The block editor saves drafts and publishes posts and pages through REST.
   It edits paragraphs, headings, quotes, simple lists, images by URL, code,
   dividers and HTML. Source view preserves unfamiliar blocks for manual
@@ -66,9 +72,31 @@ is still unverified.
   [report](parity/PARITY.md) identifies differences and check scopes.
   Exit status 1 means at least one comparison failed.
 
+## PHP and extensions
+
+The Blood interpreter executes PHP directly. It handles mixed templates,
+functions, closures, classes, hooks, options, theme setup and the main loop.
+Use `bin/bloodpress php-lint FILE` to parse, `bin/bloodpress php-run FILE`
+for a standalone script or `bin/bloodpress --demo eval-file FILE` to run
+a trusted script after site startup. `bin/bloodpress --demo plugin list`
+and `bin/bloodpress --demo theme list` show installed files. Omit `--demo`
+for a configured site. Stop the development server before CLI writes to SQLite.
+
+[Write a plugin](.agents/skills/write-plugin/SKILL.md) and
+[write a theme](.agents/skills/write-theme/SKILL.md) are runnable examples.
+The interpreter has executed unmodified Classic Widgets 0.3 and Disable
+Emojis 1.9.3 together. Filter checks covered the widget editor preference,
+editor plugins and resource hints. BlankSlate 2026 rendered a home page,
+single post, page, search and 404 on SQLite and MariaDB with both plugins
+enabled. The browser check included a comment submitted through the theme.
+These checks cover specific paths. PHP syntax, standard functions, CMS
+callbacks, bundled script dependencies and template selection are partial.
+Missing calls can end a request with a server-side diagnostic. Use trusted
+local code only.
+
 ## Next
 
-Interpreted PHP plugins and themes, more admin screens, REST resources,
-authenticated mutations, validation and schema parity. Public rewrites, block rendering,
+Broaden the PHP and CMS APIs, admin screens, REST resources, authenticated
+mutations, validation and schema coverage. Public rewrites, block rendering,
 feeds, XML-RPC, imports, multisite and site operations remain incomplete.
 Use local development data. The toolchain's crypto and TLS are pre-alpha.

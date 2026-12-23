@@ -21,6 +21,11 @@ password shown once in the terminal. Create a post, try the block editor,
 save a draft and publish it to the journal. If you lose the password, stop the demo, run
 `bin/bloodpress demo-password` and start the demo again.
 
+Try the [plugin](.agents/skills/write-plugin/SKILL.md) and
+[classic theme](.agents/skills/write-theme/SKILL.md) guides to run small
+PHP extensions on the interpreter written in Blood. The supported language
+and CMS APIs are still growing.
+
 For an existing site see [configuration and current limits](STATUS.md).
 The [repository guide](AGENTS.md) covers development and the
 [parity report](parity/PARITY.md) records comparisons with another server.

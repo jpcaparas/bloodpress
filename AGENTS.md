@@ -22,6 +22,13 @@ Use an isolated copy for development. The default connection is read-only.
 Keep secrets in the environment, uploads and database files outside source
 control, and run the binary from the repository root so it can find assets.
 
+To try installed code, use the [plugin](.agents/skills/write-plugin/SKILL.md)
+or [classic theme](.agents/skills/write-theme/SKILL.md) walkthrough.
+Use `bin/bloodpress --help` for available commands. Prefix site commands
+with `--demo` to use demo settings. Install only trusted extensions.
+They run in the same process as the CMS. If an extension stops the site
+from loading, set `BP_SKIP_PLUGINS=1` or `BP_SKIP_THEMES=1` while recovering.
+
 ## Where to work
 
 - `src/main.blood` wires the HTTP application and commands. `site.blood`
@@ -32,10 +39,16 @@ control, and run the binary from the repository root so it can find assets.
 - `src/posts.blood` owns shared post queries. `content.blood` handles block
   markup and excerpts. `public.blood` and `assets/folio.css` implement Folio.
 - `src/auth/` handles passwords, capabilities, cookie signatures and sessions.
-  `src/php/serialize.blood` is the shared codec for stored PHP values.
+- `src/php/` owns the PHP lexer, parser, evaluator, callable dispatch, hooks,
+  output buffers and serialization. `src/extensions/` connects that interpreter
+  to the CMS. Update `src/php/introspection.blood` when adding a native function.
+  Keep interpreter state scoped to a single request or CLI invocation.
+- `src/content/` contains transactional post, revision and comment writes.
+  Public forms, the desk and REST share the same persisted records.
 - `src/rest/` holds route definitions, input validation and resource handlers.
   Check permissions on every action. The registry alone only advertises a route.
 - `src/admin/` serves the desk using `assets/desk.css` and `assets/desk.js`.
+  Small forms use the authenticated REST helper in `desk.js`.
   The editor keeps its block codec in `assets/block-codec.js` and its controls
   in `assets/editor.js`. The logo, marks and tab icon live under `assets/brand/`.
 - `parity/` is an independent Blood package. Keep its HTTP client, cases and
