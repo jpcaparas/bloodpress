@@ -1,5 +1,9 @@
 namespace bloodpress
 
+priv layer SocketPeer: http.PeerAddress needs { std.os.Libc } {
+    fn ipv4(socket: std.os.Fd) -> u32 { std.os.peer_addr(socket) ?? 0u32 }
+}
+
 /// One reactor owns the sockets and keeps replies in order per connection.
 /// Database work and PHP run on independent tasks with request-local state.
 priv layer SiteRoutes: http.Exchange needs { http.WorkerHandler } {
@@ -28,28 +32,39 @@ priv fn select_workers(embedded: bool, setting: str, width: u64, max_workers: u6
     .Some(if embedded { 1u64 } else { count })
 }
 
-priv fn serve_requests(port: u16, options: http.ServeOptions) -> bool needs { http.Exchange, http.WorkerLane, http.Ticker, http.SseHub, http.PipeLane, std.sys.Net, std.sys.Poll, std.sys.Clock } {
-    http.serve_exchange(port,options) ?? return false
+priv fn serve_requests(move server: http.BoundServer, signals: std.sys.SignalWatcher) -> bool needs { http.Exchange, http.WorkerLane, http.Ticker, http.SseHub, http.PipeLane, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Signals, std.sys.Stdio, http.PeerAddress } {
+    server.run_with_peers(signals) ?? {
+        std.sys.Stdio.eprintln("The HTTP listener stopped unexpectedly.")
+        return false
+    }
     true
 }
 
-pub fn serve_site(port: u16, workers: u64) -> bool needs { std.tasks.Tasks, http.WorkerHandler, std.sys.Net, std.sys.Poll, std.sys.Clock } {
-    let options=http.ServeOptions {config:http.Config {max_body:MAX_UPLOAD+131072}}
+pub fn serve_site(listener: Listener, workers: u64, signals: std.sys.SignalWatcher) -> bool needs { std.tasks.Tasks, http.WorkerHandler, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Signals, std.sys.Stdio, http.PeerAddress } fails { std.sys.IoError } {
+    let options=http.ServerConfig {addr:listener.address,port:listener.port,drain_ms:listener.drain_ms,
+        config:http.Config {max_body:listener.body_limit,idle_ms:listener.timeout_ms,
+            read_progress_ms:std.num.min(10000u64,listener.timeout_ms),write_ms:listener.timeout_ms,
+            linger_max_bytes:65536,max_requests:1000}}
+    let host=listener.host()
+    let (server,handle)=http.BoundServer.bind(move options)?
+    defer handle.release()
+    let unit=if workers==1 { "worker" } else { "workers" }
+    std.sys.Stdio.eprintln("Bloodpress on http://$host:${listener.port} ($workers $unit)")
     provide { SiteRoutes, http.Ticker.None, http.SseHub.None, http.PipeLane.None } {
         if workers==1 {
             return provide { http.WorkerLane.None } {
-                serve_requests(port,options)
+                serve_requests(move server,signals)
             }
         }
         let cfg=http.WorkerConfig {workers,offload:http.OffloadOptions {max_in_flight:std.num.max(32u64,workers*4),retry_after_secs:.Some(1u64)},
             max_response_bytes:67108864}
-        let pool=http.WorkerPool.new(cfg) ?? return false
+        let pool=http.WorkerPool.new(cfg) ?? { server.close(); return false }
         defer pool.release()
         let success: bool=scope {
             let worker=fork { pool.run() }
             defer pool.close()
             let result=provide { http.WorkerLane.FromPool(pool) } {
-                serve_requests(port,options)
+                serve_requests(move server,signals)
             }
             pool.close()
             std.tasks.Task.join_ok<()>(move worker)

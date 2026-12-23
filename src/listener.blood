@@ -1,0 +1,89 @@
+namespace bloodpress
+
+@derive(Copy)
+pub struct Listener {
+    address: u32 = 2130706433u32
+    port: u16 = 8080u16
+    proxy: u32 = 0u32
+    body_limit: u64 = 8519680
+    timeout_ms: u64 = 30000
+    drain_ms: u64 = 30000
+}
+
+pub fn Listener.local(listener: Listener) -> bool { (listener.address >> 24) == 127u32 }
+
+pub fn Listener.host(listener: Listener) -> str { std.sys.Ipv4Addr.from_bits(listener.address).text() }
+
+priv fn address(input: str) -> Option<u32> {
+    if input=="localhost" { return .Some(2130706433u32) }
+    let ip=std.sys.Ipv4Addr.parse(input) ?? return .None
+    .Some(ip.bits())
+}
+
+pub fn limit_setting(key: str, fallback: u64, maximum: u64) -> u64 needs { std.sys.Env, std.sys.Stdio } fails { DbError } {
+    let value=number(env(key,"$fallback"))
+    if value==0 || value>maximum {
+        std.sys.Stdio.eprintln("$key must be a whole number from 1 to $maximum.")
+        fail .Configuration
+    }
+    value
+}
+
+pub fn listener_settings(port: u64) -> Listener needs { std.sys.Env, std.sys.Stdio } fails { DbError } {
+    if port==0 || port>65535 {
+        std.sys.Stdio.eprintln("Choose a listening port from 1 to 65535 with BP_PORT.")
+        fail .Configuration
+    }
+    let host=address(env("BP_HOST","127.0.0.1")) ?? {
+        std.sys.Stdio.eprintln("BP_HOST must be an IPv4 address. Use 127.0.0.1 for this machine.")
+        fail .Configuration
+    }
+    let trusted=env("BP_TRUSTED_PROXY","")
+    let proxy=address(trusted) ?? 0u32
+    if !trusted.is_empty() && proxy==0 {
+        std.sys.Stdio.eprintln("Set BP_TRUSTED_PROXY to the exact IPv4 address of your reverse proxy or leave it unset.")
+        fail .Configuration
+    }
+    Listener {address:host,port:port.to_u16(),proxy,
+        body_limit:limit_setting("BP_MAX_REQUEST_BYTES",MAX_UPLOAD+131072,67108864)?,
+        timeout_ms:limit_setting("BP_REQUEST_TIMEOUT",30,900)?*1000,
+        drain_ms:limit_setting("BP_DRAIN_TIMEOUT",30,900)?*1000}
+}
+
+pub fn startup_keys(listener: Listener, writable: bool) -> SigningKeys needs { std.sys.Env, std.sys.Fs, std.sys.Random, std.sys.Stdio } fails { DbError } {
+    let root=secret("BP_SESSION_SECRET") ?? {
+        std.sys.Stdio.eprintln("Check BP_SESSION_SECRET and BP_SESSION_SECRET_FILE. Use only one and make the file readable.")
+        fail .Configuration
+    }
+    if !listener.local() && writable && root.is_empty() {
+        std.sys.Stdio.eprintln("Refusing to listen outside loopback with writes enabled. Set BP_SESSION_SECRET or BP_SESSION_SECRET_FILE to a random secret of at least 32 bytes.")
+        fail .Configuration
+    }
+    if !root.is_empty() && root.len()<32 {
+        std.sys.Stdio.eprintln("BP_SESSION_SECRET needs at least 32 bytes. Generate a fresh random secret.")
+        fail .Configuration
+    }
+    keys_from_root(root) ?? {
+        std.sys.Stdio.eprintln("Could not load signing keys. Check that each configured key has a matching salt.")
+        fail .Configuration
+    }
+}
+
+test "Listener defaults stay local and only an exact host is accepted" {
+    let listener=Listener {}
+    assert listener.local() && listener.host()=="127.0.0.1"
+    assert (Listener {address:address("127.12.0.1") ?? 0u32}).local()
+    assert !(Listener {address:address("0.0.0.0") ?? 1u32}).local()
+    assert address("192.0.2.0/24").is_none()
+    assert address("127.0.0.1:8080").is_none()
+    assert address("127.0.0.1,127.0.0.2").is_none()
+}
+
+pub fn health_request(raw: http.Request) -> bool {
+    (raw.method() is .Get || raw.method() is .Head) && (std.text.from_utf8_slice(raw.path()) ?? "")=="/healthz"
+}
+
+pub fn health_status(ready: bool) -> http.Response {
+    let page=if ready { http.Response.text(200,"ok\n") } else { http.Response.text(503,"unavailable\n") }
+    page.with_header("Cache-Control","no-store")
+}

@@ -24,7 +24,7 @@ pub fn store_application_keys(id: u64, keys: Val) needs { Db } fails { DbError }
     else { set_user_meta(id,"_application_passwords",keys.serialized())? }
 }
 
-priv fn record_application_use(id: u64, item: Val, now: u64) -> bool needs { Db } fails { DbError } {
+priv fn record_application_use(id: u64, item: Val, now: u64, ip: str) -> bool needs { Db } fails { DbError } {
     let last = number(item.str_at("last_used"))
     if !Db.writable() || (last > 0 && (now <= last || now-last < 86400)) { return true }
     begin_write()?
@@ -35,7 +35,7 @@ priv fn record_application_use(id: u64, item: Val, now: u64) -> bool needs { Db 
     if all.items[i].str_at("password") != item.str_at("password") { rollback_write(); return false }
     all.items[i].put("last_used",uint(now))
     // The built-in HTTP service binds only to the local loopback interface.
-    all.items[i].put("last_ip",text("127.0.0.1"))
+    all.items[i].put("last_ip",text(ip))
     store_application_keys(id,all)?
     commit_write()?
     true
@@ -55,7 +55,7 @@ pub fn application_login(mut req: Request, site: Site, login: str, password: str
     for item in all.items {
         if !verify_fast_hash(secret,item.str_at("password")) { continue }
         if item.str_at("uuid").is_empty() { continue }
-        if !record_application_use(user.id,item,(req.now/1000000000).to_u64())? { return false }
+        if !record_application_use(user.id,item,(req.now/1000000000).to_u64(),req.ip)? { return false }
         req.identify(site,user.id)?
         req.app_uuid = item.str_at("uuid")
         return true

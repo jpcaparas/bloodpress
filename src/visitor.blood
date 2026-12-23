@@ -1,0 +1,93 @@
+namespace bloodpress
+
+pub struct Visitor {
+    ip: str = ""
+    https: bool = false
+}
+
+/// Trust one adjacent proxy. A proxy appending to a client-supplied
+/// forwarding chain adds its observation on the right. Never take the
+/// unchecked leftmost address, or a forwarded host, as site configuration.
+pub fn visitor(peer: u32, proxy: u32, fields: str) -> Visitor {
+    if peer==0 { return Visitor {} }
+    let result=Visitor {ip:std.sys.Ipv4Addr.from_bits(peer).text()}
+    if peer!=proxy { return result }
+    let seen_for=false
+    let seen_proto=false
+    for line in fields.split("\r\n") {
+        let split=line.find(":") ?? continue
+        let key=std.text.lower(line[0..split])
+        let value=line[split+1..line.len()].trim()
+        if key=="x-forwarded-for" {
+            if seen_for { return Visitor {ip:std.sys.Ipv4Addr.from_bits(peer).text()} }
+            seen_for=true
+            let parts=value.split(",")
+            if !parts.is_empty() {
+                let right=parts[parts.len()-1].trim()
+                if (try std.sys.IpAddr.parse(right)) is .Ok(ip) { result.ip=ip.text() }
+            }
+        } else if key=="x-forwarded-proto" {
+            if seen_proto { return Visitor {ip:std.sys.Ipv4Addr.from_bits(peer).text()} }
+            seen_proto=true
+            result.https=std.text.lower(value)=="https"
+        }
+    }
+    result
+}
+
+pub fn connection(raw: http.Request, peer: u32, proxy: u32) -> Visitor {
+    if peer!=proxy || proxy==0 { return visitor(peer,0u32,"") }
+    let headers=raw.head.headers
+    let start=headers.off.to_u64()
+    let fields=std.text.from_utf8_lossy(raw.rx.view_range(start,start+headers.len.to_u64()))
+    visitor(peer,proxy,fields)
+}
+
+priv fn upgrade_link(url: str) -> str {
+    let tail=std.text.strip_prefix(url,"http://") ?? return url.clone()
+    "https://$tail"
+}
+
+pub fn Site.apply_transport(mut site: Site, client: Visitor) {
+    if client.https {
+        site.home=upgrade_link(site.home)
+        site.base=upgrade_link(site.base)
+        site.application_passwords=site.secure()
+        site.options.insert("home",site.home.clone())
+        site.options.insert("siteurl",site.base.clone())
+    }
+}
+
+pub fn security_headers(move page: http.Response, path: str) -> http.Response {
+    page=page.with_header("X-Content-Type-Options","nosniff")
+    if page.header("Referrer-Policy").is_none() {
+        page=page.with_header("Referrer-Policy","strict-origin-when-cross-origin")
+    }
+    if path.contains("/wp-admin/") || path.ends_with("/wp-admin") || path.ends_with("/wp-login.php") {
+        if page.header("X-Frame-Options").is_none() { page=page.with_header("X-Frame-Options","SAMEORIGIN") }
+        if page.header("Content-Security-Policy").is_none() {
+            page=page.with_header("Content-Security-Policy","frame-ancestors 'self'; base-uri 'self'")
+        }
+    }
+    page
+}
+
+test "Only the configured peer can supply a single forwarding chain" {
+    let trusted=std.sys.Ipv4Addr.parse("127.0.0.1")?.bits()
+    let other=std.sys.Ipv4Addr.parse("127.0.0.2")?.bits()
+    let fields="X-Forwarded-For: 192.0.2.45, 2001:db8::9\r\nx-forwarded-proto: HTTPS\r\n"
+    let direct=visitor(other,trusted,fields)
+    assert direct.ip=="127.0.0.2" && !direct.https
+    assert !visitor(trusted,0u32,fields).https
+    let via=visitor(trusted,trusted,fields)
+    assert via.ip=="2001:db8::9" && via.https
+    let duplicate=visitor(trusted,trusted,"${fields}X-Forwarded-For: 192.0.2.48\r\n")
+    assert duplicate.ip=="127.0.0.1" && !duplicate.https
+    assert visitor(trusted,trusted,"X-Forwarded-For: bad address\r\n").ip=="127.0.0.1"
+    let site=Site {home:"http://journal.test",base:"http://journal.test/cms"}
+    site.apply_transport(via)
+    assert site.home=="https://journal.test" && site.base=="https://journal.test/cms"
+    assert site.application_passwords && site.secure()
+    site.apply_transport(direct)
+    assert site.secure()
+}

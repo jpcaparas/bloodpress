@@ -35,7 +35,7 @@ pub fn identifier(s: str) -> bool {
     true
 }
 
-pub fn config() -> Config needs { std.sys.Env } fails { DbError } {
+pub fn config() -> Config needs { std.sys.Env, std.sys.Fs } fails { DbError } {
     let prefix = env("BP_TABLE_PREFIX", "wp_")
     let port = number(env("BP_DB_PORT", "3306"))
     if !identifier(prefix) || port == 0 || port > 65535 { fail .Configuration }
@@ -44,7 +44,7 @@ pub fn config() -> Config needs { std.sys.Env } fails { DbError } {
         port: port.to_u16()
         database: env("BP_DB_NAME", "wp")
         user: env("BP_DB_USER", "wp")
-        password: env("BP_DB_PASSWORD", "")
+        password: secret("BP_DB_PASSWORD")?
         prefix
         sqlite: env("BP_SQLITE", "")
         writable: env("BP_WRITE", "") == "1"

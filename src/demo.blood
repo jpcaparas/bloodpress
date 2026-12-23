@@ -1,6 +1,6 @@
 namespace bloodpress
 
-pub fn demo_config(port: u64) -> Config needs { std.sys.Env } {
+pub fn demo_config(port: u64) -> Config needs { std.sys.Env, std.sys.Fs } fails { DbError } {
     Config {
         sqlite: env("BP_DEMO_DB", "data/demo.sqlite")
         content: env("BP_CONTENT", "data/demo-content")
@@ -10,8 +10,8 @@ pub fn demo_config(port: u64) -> Config needs { std.sys.Env } {
         writable: true
         mail_dir: env("BP_MAIL_DIR","data/demo-mail")
         local_app_passwords: env("BP_APPLICATION_PASSWORDS","1") == "1"
-        demo_password: env("BP_DEMO_PASSWORD", "")
-        url: "http://127.0.0.1:$port"
+        demo_password: secret("BP_DEMO_PASSWORD")?
+        url: no_slash(env("BP_URL","http://127.0.0.1:$port"))
     }
 }
 

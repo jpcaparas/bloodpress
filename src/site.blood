@@ -35,6 +35,8 @@ pub fn Site.load(cfg: Config) -> Site needs { Db } fails { DbError } {
     if !cfg.url.is_empty() {
         site.home = no_slash(cfg.url)
         site.base = site.home.clone()
+        site.options.insert("home",site.home.clone())
+        site.options.insert("siteurl",site.base.clone())
     }
     if site.home.is_empty() { site.home = site.base.clone() }
     let url = std.url.parse(site.home) ?? fail DbError.Configuration
@@ -60,6 +62,7 @@ pub struct Request {
     accept: str = ""
     content_type: str = ""
     headers: Val = Val {}
+    ip: str = ""
     user_agent: str = ""
     referer: str = ""
     cookies: str = ""

@@ -40,7 +40,7 @@ priv fn expiration(record: Val) -> u64 {
 
 /// Serialize concurrent changes to the same user's session map. With
 /// MariaDB, lock the owning row even when the first metadata row is absent.
-pub fn change_session(id: u64, token: str, expires: u64, now: u64, agent: str) needs { Db } fails { DbError } {
+pub fn change_session(id: u64, token: str, expires: u64, now: u64, agent: str, ip: str = "") needs { Db } fails { DbError } {
     if !Db.writable() { fail .ReadOnly }
     let _ = Db.query(if Db.sqlite() { "BEGIN IMMEDIATE" } else { "BEGIN" },[])?
     if !Db.sqlite() {
@@ -58,7 +58,7 @@ pub fn change_session(id: u64, token: str, expires: u64, now: u64, agent: str) n
     if expires > now {
         let entry = array()
         entry.put("expiration",uint(expires))
-        entry.put("ip",text("127.0.0.1"))
+        entry.put("ip",text(ip))
         entry.put("ua",text(if agent.len() <= 1024 { agent } else { "" }))
         entry.put("login",uint(now))
         fresh.put(key,entry)
@@ -106,11 +106,11 @@ priv fn cookie_line(site: Site, front: bool, value: str, remember: bool) -> str 
     "${site.cookie_name(front)}=${encode(value)}; Path=$path$extra; HttpOnly; SameSite=Lax$secure"
 }
 
-pub fn log_in(site: Site, keys: SigningKeys, user: Account, to: str, remember: bool, agent: str) -> http.Response needs { Db, std.sys.Clock, std.sys.Random } fails { DbError } {
+pub fn log_in(site: Site, keys: SigningKeys, user: Account, to: str, remember: bool, agent: str, ip: str = "") -> http.Response needs { Db, std.sys.Clock, std.sys.Random } fails { DbError } {
     let now = unix_now()
     let expires = now + if remember { 1209600 } else { 172800 }
     let token = random_token(32)?
-    change_session(user.id,token,expires,now,agent)?
+    change_session(user.id,token,expires,now,agent,ip)?
     let response = redirect(302,to)
     for front in [false,true] {
         let tag = keys.cookie_mac(site,front,user.login,user.hash,expires,token)

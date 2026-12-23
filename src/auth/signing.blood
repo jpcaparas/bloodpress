@@ -28,16 +28,19 @@ pub fn legacy_mac(key: [u8], message: [u8]) -> str {
     std.enc.hex_str(std.crypto.md5(right.view_of()))
 }
 
-priv fn scheme_key(root: str, scheme: str) -> str needs { std.sys.Env } fails { DbError } {
-    let key = env("BP_${scheme}_KEY","")
-    let salt = env("BP_${scheme}_SALT","")
+priv fn scheme_key(root: str, scheme: str) -> str needs { std.sys.Env, std.sys.Fs } fails { DbError } {
+    let key = secret("BP_${scheme}_KEY")?
+    let salt = secret("BP_${scheme}_SALT")?
     if key.is_empty() && salt.is_empty() { return std.enc.hex_str(std.crypto.hmac_sha256(root,scheme)) }
     if key.is_empty() || salt.is_empty() { fail .Configuration }
     "$key$salt"
 }
 
-pub fn signing_keys() -> SigningKeys needs { std.sys.Random, std.sys.Env } fails { DbError } {
-    let root = env("BP_SESSION_SECRET","")
+pub fn signing_keys() -> SigningKeys needs { std.sys.Random, std.sys.Env, std.sys.Fs } fails { DbError } {
+    keys_from_root(secret("BP_SESSION_SECRET")?)?
+}
+
+pub fn keys_from_root(move root: str) -> SigningKeys needs { std.sys.Random, std.sys.Env, std.sys.Fs } fails { DbError } {
     if root.is_empty() { root = random_token(48)? }
     if root.len() < 32 { fail .Configuration }
     SigningKeys {

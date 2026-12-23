@@ -20,10 +20,11 @@ priv fn setup_screen(site: Site, form: SiteSetup, token: str, problem: str, stat
     html(status,out)
 }
 
-pub fn setup_request(raw: http.Request, cfg: Config, keys: SigningKeys) -> Option<http.Response> needs { Db, std.sys.Clock, std.sys.Random } fails { DbError } {
+pub fn setup_request(raw: http.Request, cfg: Config, keys: SigningKeys, client: Visitor) -> Option<http.Response> needs { Db, std.sys.Clock, std.sys.Random } fails { DbError } {
     let state = install_state()?
     if state is .Existing { return .None }
     let site = Site {base:cfg.url.clone(),home:cfg.url.clone(),name:"Setup"}
+    site.apply_transport(client)
     let form = SiteSetup {public_site:false}
     if state is .Incomplete {
         return .Some(setup_screen(site,form,"","Some site tables already exist. Check the database and table prefix before continuing.",409))

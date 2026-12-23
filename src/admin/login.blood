@@ -76,7 +76,8 @@ pub fn access_start(site: Site, title: str, message: str) -> str {
 pub fn access_end(site: Site, move out: str) -> http.Response {
     out.push("</div><a class=\"back\" href=\"${esc(site.home)}/\">${icon("left")} Return to ${esc(site.name)}</a></main>")
     out.push("<aside class=\"print\" aria-hidden=\"true\"><div class=\"impression\"><img src=\"/bp-assets/brand/bloodpress-mark-dark.svg\" alt=\"\"></div></aside></body></html>")
-    html(200,out).with_added_header("Set-Cookie","wordpress_test_cookie=BP%20Cookie%20check; Path=${site.mount}/; HttpOnly; SameSite=Lax")
+    let secure=if site.secure() { "; Secure" } else { "" }
+    html(200,out).with_added_header("Set-Cookie","wordpress_test_cookie=BP%20Cookie%20check; Path=${site.mount}/; HttpOnly; SameSite=Lax$secure")
 }
 
 pub fn login_page(raw: http.Request, req: Request, site: Site, keys: SigningKeys) -> http.Response needs { Db, std.sys.Clock, std.sys.Random, std.sys.Fs } fails { DbError } {
@@ -96,7 +97,7 @@ pub fn login_page(raw: http.Request, req: Request, site: Site, keys: SigningKeys
         let form = Request { params: fields }
         if authenticate(form.get("log"),form.get("pwd"))? is .Some(account) {
             let to = site.login_target(req.get("redirect_to"))
-            return log_in(site,keys,account,to,req.has("rememberme"),raw.header("User-Agent") ?? "")?
+            return log_in(site,keys,account,to,req.has("rememberme"),req.user_agent,req.ip)?
         }
         return login_form(req,site,"We couldn’t match that username and password. Try again.",false)
     }

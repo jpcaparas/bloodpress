@@ -153,6 +153,10 @@ pub fn mutate_comment(req: Request, site: Site, id: Option<u64>, form: bool) -> 
         }
         if args.has("post") && number(args.str_at("post")) != item.post.id { return rest_error(400,"rest_comment_invalid_post_id","Cannot change the post of a comment.") }
     } else {
+        item.ip=req.ip.clone()
+        let n=std.num.min(254u64,req.user_agent.len())
+        while !req.user_agent.is_char_boundary(n) { n-=1 }
+        item.agent=req.user_agent[0..n].clone()
         item.post = get_post(number(args.str_at("post")))? ?? return rest_error(403,"rest_comment_invalid_post_id","Invalid post ID.")
     }
     if !Db.writable() { return rest_error(403,"rest_forbidden","This site is open for reading only.") }
@@ -182,7 +186,7 @@ pub fn post_comment_form(site: Site, req: Request, keys: SigningKeys) -> http.Re
     if req.user_id > 0 && !keys.valid_nonce(req,"wp_rest",req.get("_wpnonce"),(req.now/1000000000).to_u64()) {
         return http.Response.text(403,"The form has expired. Reload the post and try again.")
     }
-    let submit = Request { method:.Post, now:req.now, user_id:req.user_id, caps:req.caps.clone(), roles:req.roles.clone(),
+    let submit = Request { method:.Post, ip:req.ip.clone(), user_agent:req.user_agent.clone(), now:req.now, user_id:req.user_id, caps:req.caps.clone(), roles:req.roles.clone(),
         params:[("post",req.get("comment_post_ID")),("parent",req.get("comment_parent")),("author_name",req.get("author")),
             ("author_email",req.get("email")),("author_url",req.get("url")),("content",req.get("comment"))] }
     let result = mutate_comment(submit,site,.None,true)?

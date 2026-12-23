@@ -128,6 +128,7 @@ pub fn Machine.for_site(site: Site, req: Request, cfg: Config) -> Machine {
     server.put("SERVER_SOFTWARE",text("Bloodpress"))
     vm.store_global("timestart",server.get("REQUEST_TIME_FLOAT"))
     server.put("REQUEST_URI",text(uri))
+    server.put("REMOTE_ADDR",text(req.ip))
     server.put("QUERY_STRING",text(req.query_string))
     if !req.cookies.is_empty() { server.put("HTTP_COOKIE",text(req.cookies)) }
     for (header,value) in [("CONTENT_TYPE",req.content_type.clone()),("HTTP_ACCEPT",req.accept.clone()),("HTTP_USER_AGENT",req.user_agent.clone()),("HTTP_REFERER",req.referer.clone())] {

@@ -1,14 +1,20 @@
 namespace bloodpress
 
-priv fn dispatch(raw: http.Request, cfg: Config, reg: Registry, keys: SigningKeys) -> http.Response needs { std.sys.Stdio, PhpHost } fails { DbError, PhpError } {
-    if cfg.setup {
-        if setup_request(raw,cfg,keys)? is .Some(screen) { return private_page(screen) }
+priv fn dispatch(raw: http.Request, cfg: Config, reg: Registry, keys: SigningKeys, client: Visitor) -> http.Response needs { std.sys.Stdio, PhpHost } fails { DbError, PhpError } {
+    if health_request(raw) {
+        let ready=scalar("SELECT option_value FROM ${Db.prefix()}options WHERE option_name='siteurl' LIMIT 1",[])?
+        return health_status(!ready.is_empty())
     }
-    site_request(raw,Site.load(cfg)?,cfg,reg,keys)?
+    if cfg.setup {
+        if setup_request(raw,cfg,keys,client)? is .Some(screen) { return private_page(screen) }
+    }
+    site_request(raw,Site.load(cfg)?,cfg,reg,keys,client)?
 }
 
-pub fn site_request(raw: http.Request, move site: Site, cfg: Config, reg: Registry, keys: SigningKeys) -> http.Response needs { std.sys.Stdio, PhpHost } fails { DbError, PhpError } {
+pub fn site_request(raw: http.Request, move site: Site, cfg: Config, reg: Registry, keys: SigningKeys, client: Visitor = Visitor {}) -> http.Response needs { std.sys.Stdio, PhpHost } fails { DbError, PhpError } {
+    site.apply_transport(client)
     let req = request(raw, site) ?? return http.Response.status(400)
+    req.ip=client.ip.clone()
     if req.path.starts_with("/wp-content/") { return content_asset(req.path,cfg.content) }
     req.now = std.sys.Clock.wall().ns
     let now = (req.now / 1000000000).to_u64()
@@ -19,7 +25,7 @@ pub fn site_request(raw: http.Request, move site: Site, cfg: Config, reg: Regist
     if !site.loopback && cfg.writable && req.is_read() && !req.admin() && req.route().is_none() && site.cron_due(now) {
         // A failing scheduled callback must not break the public request.
         let count=run_cron(site,cfg,req.now) ?? 0
-        if count>0 { site=Site.load(cfg)? }
+        if count>0 { site=Site.load(cfg)?; site.apply_transport(client) }
     }
     if req.path == "/wp-admin/install.php" { return private_page(installed_screen(site)) }
     if req.path == "/xmlrpc.php" { return xml_rpc(raw,site,req)? }
@@ -105,31 +111,34 @@ priv fn browser_request(raw: http.Request, site: Site, req: Request, keys: Signi
     page
 }
 
-priv fn handle_http(raw: http.Request, cfg: Config, reg: Registry, keys: SigningKeys) -> http.Response needs { PluginTransport, std.sys.Stdio, std.sys.Net, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { DbError, PhpError } {
+priv fn handle_http(raw: http.Request, cfg: Config, reg: Registry, keys: SigningKeys, client: Visitor) -> http.Response needs { PluginTransport, std.sys.Stdio, std.sys.Net, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { DbError, PhpError } {
     let path = std.text.from_utf8_slice(raw.path()) ?? return http.Response.status(400)
+    if path=="/healthz" && !health_request(raw) { return http.Response.wrong_method("GET, HEAD") }
     if static_asset(path,cfg.assets) is .Some(response) { return response }
-    if !cfg.sqlite.is_empty() { return provide { SQLite(cfg) } { dispatch(raw, cfg, reg, keys)? } }
-    provide { MySQL(cfg) } { dispatch(raw, cfg, reg, keys)? }
+    if !cfg.sqlite.is_empty() { return provide { SQLite(cfg) } { dispatch(raw, cfg, reg, keys,client)? } }
+    provide { MySQL(cfg) } { dispatch(raw, cfg, reg, keys,client)? }
 }
 
-priv layer Server(cfg: Config, reg: Registry, keys: SigningKeys): http.WorkerHandler needs { PluginTransport, std.sys.Net, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Stdio } {
-    fn handle(_meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
-        let page=handle_http(req, cfg, reg, keys) catch {
+priv layer Server(cfg: Config, reg: Registry, keys: SigningKeys, proxy: u32): http.WorkerHandler needs { PluginTransport, std.sys.Net, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Stdio } {
+    fn handle(meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
+        let client=connection(req,meta.conn_id.peer_ipv4,proxy)
+        let page=handle_http(req, cfg, reg, keys,client) catch {
             PhpError { file, line, detail } => {
                 std.sys.Stdio.eprintln("$file:$line: $detail")
                 http.Response.text(500, "Bloodpress could not run an extension.")
             }
             e => {
                 std.sys.Stdio.eprintln("Bloodpress: $e")
-                http.Response.text(500, "Bloodpress could not load this site.")
+                if health_request(req) { health_status(false) }
+                else { http.Response.text(500, "Bloodpress could not load this site.") }
             }
         }
-        .Reply(page)
+        .Reply(security_headers(move page,std.text.from_utf8_slice(req.path()) ?? ""))
     }
 }
 
 pub fn main() -> u8 {
-    provide { std.sys.Host, PluginTransport.Live } {
+    provide { std.sys.Host, std.os.Libc, SocketPeer, PluginTransport.Live } {
         try {
             let args = std.os.args()
             let command = args.get_cloned(0) ?? "serve"
@@ -138,10 +147,11 @@ pub fn main() -> u8 {
             if command == "help" || command == "--help" { cli_help(); return 0 }
             let cfg = config()?
             if command == "demo-password" {
-                reset_demo_password(demo_config(8080))?
+                reset_demo_password(demo_config(number(env("BP_PORT","8080")))?)?
             } else if command == "serve" || command == "demo" || command == "install" {
                 let port = number(args.get_cloned(1) ?? env("BP_PORT", "8080"))
-                if port == 0 || port > 65535 { fail DbError.Configuration }
+                let listener=listener_settings(port)?
+                let keys=startup_keys(listener,cfg.writable || command=="demo")?
                 if command == "install" {
                     if !cfg.writable {
                         std.sys.Stdio.eprintln("Select a new site database and set BP_WRITE=1 for installation.")
@@ -155,25 +165,29 @@ pub fn main() -> u8 {
                     std.sys.Stdio.eprintln("Site setup at ${cfg.url}/wp-admin/install.php")
                 }
                 if command == "demo" {
-                    cfg = demo_config(port)
+                    cfg = demo_config(port)?
                     prepare_demo(cfg)?
                     cfg.demo_password = ""
                 }
                 cfg.assets=asset_directory()
                 let reg = core_routes()?
-                let keys = signing_keys()?
-                provide { std.tasks.Tasks = std.tasks.PoolTasks, Server(cfg,reg,keys) } {
+                // Open the watcher before the worker threads inherit signal masks.
+                let signals=std.sys.Signals.open([std.sys.Signal.Int,std.sys.Signal.Term])?
+                defer { std.sys.Signals.close(move signals) ?? () }
+                provide { std.tasks.Tasks = std.tasks.PoolTasks, Server(cfg,reg,keys,listener.proxy) } {
                     let workers=worker_count(cfg,env("BP_WORKERS","auto")) ?? {
                         std.sys.Stdio.eprintln("BP_WORKERS must be auto or a positive worker count within the runtime limit.")
                         return 1
                     }
-                    let unit=if workers==1 { "worker" } else { "workers" }
-                    std.sys.Stdio.eprintln("Bloodpress on http://127.0.0.1:$port ($workers $unit)")
-                    if !serve_site(port.to_u16(),workers) { return 1 }
+                    let served=serve_site(listener,workers,signals) ?? {
+                        std.sys.Stdio.eprintln("Cannot listen on ${listener.host()}:$port. Check BP_HOST or choose another BP_PORT.")
+                        return 1
+                    }
+                    if !served { return 1 }
                 }
             } else {
                 let start = if command == "--demo" { 1u64 } else { 0u64 }
-                if start == 1 { cfg = demo_config(number(env("BP_PORT","8080"))) }
+                if start == 1 { cfg = demo_config(number(env("BP_PORT","8080")))? }
                 if !cfg.sqlite.is_empty() {
                     if !(std.sys.Fs.exists(cfg.sqlite) ?? false) { fail DbError.Missing }
                     return provide { SQLite(cfg) } { site_cli(cfg,args,start)? }
