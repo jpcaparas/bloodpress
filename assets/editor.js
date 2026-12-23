@@ -1,7 +1,7 @@
 "use strict";
 
 (() => {
-  const form = document.querySelector("#editor");
+  const form = document.querySelector("form#editor, #editor form#post");
   if (!form) return;
   const $ = selector => form.querySelector(selector);
   const state = JSON.parse($("#initial").value);
@@ -457,6 +457,29 @@
     if ($("#trash")) $("#trash").disabled = value;
   }
 
+  async function saveWithPanels(data) {
+    const url = new URL(state.base + "/post.php",location.href);
+    if (url.origin !== location.origin) throw Error("Use the configured site URL to edit this entry.");
+    // Keep the editor controls and extension fields separate. Include repeated
+    // keys and brackets so PHP plugins receive their original form structure.
+    const fields = new FormData(form);
+    const body = new URLSearchParams();
+    for (const [name,value] of fields) {
+      if (typeof value === "string") body.append(name,value);
+    }
+    body.set("post_title",data.title);
+    body.set("post_status",data.status);
+    body.set("content",data.content);
+    body.set("bp_document",JSON.stringify(data));
+    const response = await fetch(url,{method:"POST",body,credentials:"same-origin"});
+    if (!response.headers.get("Content-Type")?.includes("json")) {
+      throw Error("The editor did not get a save receipt. Check the entry before trying again.");
+    }
+    const result = await response.json();
+    if (!response.ok || result.id !== state.id) throw Error(result.message || "The entry could not be saved.");
+    return result;
+  }
+
   async function save(status) {
     if (pending) return;
     if (state.status === "publish" && status === "draft" && !confirm("Make this published entry a draft?")) return;
@@ -467,7 +490,8 @@
     try {
       indicator.textContent = "Saving…";
       const data = snapshot(status);
-      const result = await request(state.id ? "/" + state.id : "", "POST", data);
+      const result = state.panels ? await saveWithPanels(data) :
+        await request(state.id ? "/" + state.id : "", "POST", data);
       state.id = result.id;
       state.link = result.link;
       state.status = result.status;

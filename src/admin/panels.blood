@@ -1,0 +1,111 @@
+namespace bloodpress
+
+/// Only reserve a parent ID for a new editor when an extension needs
+/// the edit form. Otherwise new posts still start in the browser.
+pub fn Machine.has_edit_form(vm: Machine, kind: str) -> bool {
+    if vm.content.is_empty() { return false }
+    if vm.get_global("wp_meta_boxes").get(kind).truth() { return true }
+    for hook in ["add_meta_boxes","add_meta_boxes_$kind","do_meta_boxes","edit_form_top",
+                 "edit_form_after_title","edit_form_after_editor","edit_form_advanced","post_submitbox_misc_actions"] {
+        if vm.has_hook(hook,null()).truth() { return true }
+    }
+    false
+}
+
+pub fn Machine.edit_form_markup(mut vm: Machine, p: Post, subject: Val, keys: SigningKeys, blocks: bool) -> str needs { PhpHost } fails { PhpError } {
+    vm.register_panels(p,subject)?
+    let nonce=keys.nonce_value(vm.req,"update-post_${p.id}",(vm.req.now/1000000000).to_u64())
+    let out="<div class=\"extension-panels\" id=\"poststuff\">"
+    for (key,value) in [("post_type",p.kind.clone()),("post_ID","${p.id}"),("action","editpost"),("_wpnonce",nonce),
+            ("original_post_status",p.status.clone()),("user_ID","${vm.req.user_id}")] {
+        out.push("<input type=\"hidden\" id=\"$key\" name=\"$key\" value=\"${esc(value)}\">")
+    }
+    if blocks {
+        let visible=vm.apply("filter_block_editor_meta_boxes",arr([vm.get_global("wp_meta_boxes")]),true)?
+        vm.store_global("wp_meta_boxes",visible)
+        let _=vm.apply("block_editor_meta_box_hidden_fields",arr([subject.clone()]),false)?
+    }
+    for tag in ["edit_form_top","edit_form_after_title","edit_form_after_editor"] {
+        let _=vm.apply(tag,arr([subject.clone()]),false)?
+    }
+    out.push(vm.drain())
+    out.push("<div id=\"postbox-container-2\" class=\"postbox-container\">")
+    for context in ["normal","advanced"] { let _=vm.show_boxes(text(p.kind),context,subject)? }
+    let _=vm.apply("edit_form_advanced",arr([subject.clone()]),false)?
+    out.push(vm.drain())
+    out.push("</div><div id=\"postbox-container-1\" class=\"postbox-container\">")
+    let _=vm.show_boxes(text(p.kind),"side",subject)?
+    let _=vm.apply("post_submitbox_misc_actions",arr([subject.clone()]),false)?
+    out.push(vm.drain())
+    out.push("</div></div>")
+    out
+}
+
+/// The desk sends a signed edit form with the document in a separate
+/// JSON field. Plugin controls are visible to the regular PHP save hooks.
+/// Only the document goes through the shared content writer.
+pub fn Machine.panel_write(mut vm: Machine, site: Site, req: Request, p: Post, keys: SigningKeys) -> http.Response needs { PhpHost } fails { DbError, PhpError } {
+    if !(req.method is .Post) || p.id==0 || req.get("action")!="editpost" || req.get("post_type")!=p.kind ||
+            number(req.get("post_ID"))!=p.id || !req.can_post("edit",p) || !Db.writable() ||
+            !req.origin.is_empty() && req.origin!=site.origin() ||
+            !keys.valid_nonce(req,"update-post_${p.id}",req.get("_wpnonce"),(req.now/1000000000).to_u64()) {
+        return rest_error(403,"edit_forbidden","This edit form is no longer valid. Open the entry again.").response(req,site)
+    }
+    let document=parse_json(req.get("bp_document")) ?? return bad_json().response(req,site)
+    if !(document.kind is .Object) { return bad_json().response(req,site) }
+    if vm.content.is_empty() { return rest_error(409,"extensions_unavailable","Reload the editor before saving.").response(req,site) }
+    let _=vm.editor_context(p)
+    let input=req.clone()
+    input.params.clear()
+    input.json=document
+    let reply=vm.mutate_post(input,site,p.kind,.Some(p.id),null())?
+    if vm.flow is .Exit { return vm.web_response() }
+    reply.response(input,site)
+}
+
+test "signed editor panels expose block hidden fields and save only authorized document edits" {
+    provide { std.sys.Host } {
+        let tmp=std.r#test.TempDir.with_prefix("bp-panels")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let cfg=Config {sqlite:"${tmp.path()}/site.sqlite",content:tmp.path().clone(),prefix:"custom_",writable:true,demo_password:"example for tests",url:"http://local.test"}
+        prepare_demo(cfg)?
+        provide { PluginTransport.Offline, SQLite(cfg) } {
+            let site=Site.load(cfg)?
+            let keys=SigningKeys {auth:"a",secure:"b",front:"c",nonce:"d"}
+            let req=Request {path:"/wp-admin/post.php",token:"entry-session",now:std.sys.Clock.wall().ns,params:[("post","1")]}
+            req.identify(site,1)?
+            let vm=Machine.for_site(site,req,cfg)
+            vm.signing=.Some(keys.clone())
+            let _=vm.run_source(r#"<?php
+                add_action('add_meta_boxes',function($type){
+                    add_meta_box('detail','Reading notes',function($post){
+                        echo '<input name="place" value="Wharf">';
+                    },$type,'normal');
+                });
+                add_action('block_editor_meta_box_hidden_fields',function($post){
+                    echo '<input name="subject" type="hidden" value="'.$post->ID.'">';
+                });
+                add_action('save_post',function($id){
+                    update_post_meta($id,'place',$_POST['place']);
+                });
+            "#,"notes.php")?
+            vm.start_admin()?
+            let before=get_post(1)? ?? fail DbError.Missing
+            let page=editor_page(site,req,keys,mut vm)?
+            assert page.status==200
+            if page.body is .Text(body) {
+                assert body.contains("Reading notes") && body.contains("name=\"subject\" type=\"hidden\" value=\"1\"")
+            } else { assert false }
+            req.method=.Post
+            req.params=[("post_ID","1"),("action","editpost"),("post_type","post"),("place","Harbour"),
+                ("bp_document",r#"{"title":"Ferries","status":"publish"}"#)]
+            vm.store_global("_POST",php_form(req.params,0))
+            assert editor_page(site,req,keys,mut vm)?.status==403
+            assert post_meta(1,"place")?.is_empty() && (get_post(1)? ?? fail DbError.Missing).title==before.title
+            let nonce=keys.nonce_value(req,"update-post_1",(req.now/1000000000).to_u64())
+            req.params.push(("_wpnonce",nonce))
+            assert editor_page(site,req,keys,mut vm)?.status==200
+            assert post_meta(1,"place")?=="Harbour" && (get_post(1)? ?? fail DbError.Missing).title=="Ferries"
+        }
+    }
+}

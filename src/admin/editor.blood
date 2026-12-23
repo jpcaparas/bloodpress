@@ -85,27 +85,47 @@ pub fn editor_page(site: Site, req: Request, keys: SigningKeys, mut vm: Machine)
     }
     if !(p.kind == "post" || p.kind == "page") { return vm.collection_editor(p,creating,keys)? }
     if !req.can_post("edit",p) { return html(403,"You can’t change this entry.") }
+    if req.method is .Post {
+        if creating { return http.Response.wrong_method("GET, HEAD") }
+        return vm.panel_write(site,req,p,keys)?
+    }
+    if !req.is_read() { return http.Response.wrong_method("GET, HEAD, POST") }
+    let panels=vm.has_edit_form(p.kind)
+    if creating && panels && req.method is .Get && Db.writable() && req.can_collection(kind) {
+        p.status="auto-draft"
+        begin_write()?
+        errdefer rollback_write()
+        insert_post_row(mut p,site)?
+        commit_write()?
+    }
     let noun = "${p.kind}s"
     let label = if creating { "New ${p.kind}" } else { "Edit ${p.kind}" }
     let out = desk_start(site,req,noun,label)?
     let info = if creating { PostInfo {} } else { post_info([p.clone()])?[0].clone() }
+    let subject=null()
     if !vm.content.is_empty() {
         vm.ensure_catalog()
-        let _=vm.editor_context(p)
+        subject=vm.editor_context(p)
     }
     let classic = !vm.content.is_empty() && !vm.block_editor_for(p)?
     if !classic && !vm.content.is_empty() {
+        let current=vm.get_global("current_screen")
+        if current.kind is .Handle { vm.cells[number(current.data)].put("is_block_editor",boolean(true)) }
         vm.action("enqueue_block_assets")?
         vm.action("enqueue_block_editor_assets")?
     }
     if !vm.content.is_empty() {
         vm.prepare_desk_head()?
     }
-    let state = obj([("classic",boolean(classic)),("id",uint(p.id)),("type",text(p.kind)),("status",text(p.status)),("source",text(p.content)),
+    let controls=if (panels || vm.has_edit_form(p.kind)) && p.id>0 { vm.edit_form_markup(p,subject,keys,!classic)? } else { "" }
+    let status=if p.status=="auto-draft" { "draft" } else { p.status.clone() }
+    let state = obj([("panels",boolean(!controls.is_empty())),("classic",boolean(classic)),("id",uint(p.id)),("type",text(p.kind)),("status",text(status)),("source",text(p.content)),
         ("canUpload",boolean(req.can("upload_files"))),("link",text(p.link(site))),("base",text("${site.base}/wp-admin")),("canPublish",boolean(req.can("publish_$noun")))])
     if classic { out.push("<script src=\"/bp-assets/classic-editor.js\" defer></script>") }
     out.push("<link rel=\"stylesheet\" href=\"/bp-assets/editor.css\"><script src=\"/bp-assets/block-codec.js\" defer></script><script src=\"/bp-assets/media-picker.js\" defer></script><script src=\"/bp-assets/editor.js\" defer></script>")
-    out.push("<form id=\"editor\"><textarea id=\"initial\" hidden>${esc(state.json())}</textarea><div class=\"editbar\">")
+    if controls.is_empty() { out.push("<form id=\"editor\">") }
+    else { out.push("<div id=\"editor\"><form name=\"post\" id=\"post\" method=\"post\" action=\"${esc(site.base)}/wp-admin/post.php\">") }
+    out.push("<textarea id=\"initial\" hidden>${esc(state.json())}</textarea><div class=\"editbar\">")
     out.push("<a href=\"${esc(site.base)}/wp-admin/edit.php?post_type=${p.kind}\" class=\"back\">${icon("left")} ${if p.kind == "page" { "Pages" } else { "Posts" }}</a>")
     out.push("<span id=\"save-state\" role=\"status\" aria-live=\"polite\"></span><div class=\"controls\">")
     out.push("<a class=\"link\" id=\"view-entry\" target=\"_blank\" rel=\"noopener\" hidden>View ${icon("open")}</a>")
@@ -115,8 +135,11 @@ pub fn editor_page(site: Site, req: Request, keys: SigningKeys, mut vm: Machine)
     out.push("<textarea id=\"title\" aria-label=\"Title\" rows=\"1\" placeholder=\"Title\">${esc(p.title)}</textarea><div id=\"blocks\"></div>")
     out.push("<textarea id=\"source\" aria-label=\"Block source\" spellcheck=\"false\" hidden></textarea>")
     out.push("<div id=\"inserter\"><button class=\"button\" type=\"button\" id=\"insert\" aria-expanded=\"false\" aria-controls=\"block-types\">${icon("plus")} Add block</button>")
-    out.push("<div id=\"block-types\" hidden></div></div><p id=\"word-count\"></p></article>")
+    out.push("<div id=\"block-types\" hidden></div></div><p id=\"word-count\"></p>")
+    out.push(controls)
+    out.push("</article>")
     out.push(properties(p,info,site,req)?)
     out.push("</div><noscript>Enable JavaScript to use the editor.</noscript></form>")
+    if !controls.is_empty() { out.push("</div>") }
     desk_finish(out)
 }
