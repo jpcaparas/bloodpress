@@ -35,6 +35,7 @@ bin/bloodpress serve
 | BP_DB_PASSWORD | Database password from the environment |
 | BP_TABLE_PREFIX | Table prefix, wp_ |
 | BP_PORT | Loopback listener, 8080 |
+| BP_WORKERS | HTTP workers for MariaDB. Defaults to `auto` for the available CPU count up to the runtime limit. Set to 1 to run inline. SQLite always runs inline. |
 | BP_URL | Override canonical site and home URLs in memory for preview |
 | BP_WRITE | Set to 1 for a writable copy. Existing sites default to read-only, which prevents login. |
 | BP_DEMO_PASSWORD | Optional initial or reset password. Restarting preserves the stored hash. |

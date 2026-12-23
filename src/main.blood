@@ -93,10 +93,9 @@ priv fn handle_http(raw: http.Request, cfg: Config, reg: Registry, keys: Signing
     provide { MySQL(cfg) } { dispatch(raw, cfg, reg, keys)? }
 }
 
-priv layer Server(cfg: Config, reg: Registry, keys: SigningKeys): http.App needs { std.sys.Net, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Stdio } {
-    fn routes(mut _b: http.RouterBuilder) fails { http.RouteConflict } {}
-    fn handle(mut req: http.Request) -> http.Response {
-        handle_http(req, cfg, reg, keys) catch {
+priv layer Server(cfg: Config, reg: Registry, keys: SigningKeys): http.WorkerHandler needs { std.sys.Net, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Stdio } {
+    fn handle(_meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
+        let page=handle_http(req, cfg, reg, keys) catch {
             PhpError { file, line, detail } => {
                 std.sys.Stdio.eprintln("$file:$line: $detail")
                 http.Response.text(500, "Bloodpress could not run an extension.")
@@ -106,6 +105,7 @@ priv layer Server(cfg: Config, reg: Registry, keys: SigningKeys): http.App needs
                 http.Response.text(500, "Bloodpress could not load this site.")
             }
         }
+        .Reply(page)
     }
 }
 
@@ -142,10 +142,14 @@ pub fn main() -> u8 {
                 }
                 let reg = core_routes()?
                 let keys = signing_keys()?
-                provide { Server(cfg,reg,keys) } {
-                    std.sys.Stdio.eprintln("Bloodpress on http://127.0.0.1:$port")
-                    let options = http.ServeOptions {config:http.Config {max_body:MAX_UPLOAD+131072}}
-                    http.serve_with(port.to_u16(),options,|_ms:u64| -> http.TickAction { .Continue }) ?? return 1
+                provide { std.tasks.Tasks = std.tasks.PoolTasks, Server(cfg,reg,keys) } {
+                    let workers=worker_count(cfg,env("BP_WORKERS","auto")) ?? {
+                        std.sys.Stdio.eprintln("BP_WORKERS must be auto or a positive worker count within the runtime limit.")
+                        return 1
+                    }
+                    let unit=if workers==1 { "worker" } else { "workers" }
+                    std.sys.Stdio.eprintln("Bloodpress on http://127.0.0.1:$port ($workers $unit)")
+                    if !serve_site(port.to_u16(),workers) { return 1 }
                 }
             } else {
                 let start = if command == "--demo" { 1u64 } else { 0u64 }

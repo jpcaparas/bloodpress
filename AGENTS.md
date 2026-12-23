@@ -41,7 +41,8 @@ from loading, set `BP_SKIP_PLUGINS=1` or `BP_SKIP_THEMES=1` while recovering.
 ## Where to work
 
 - `src/main.blood` wires the HTTP application and commands. `site.blood`
-  resolves site settings and the request mount.
+  resolves site settings and the request mount. `serving.blood` runs the
+  HTTP worker pool. Keep request state local to the worker handling it.
 - `src/storage.blood` defines the database service. Its implementations live in
   `mysql.blood` and `sqlite.blood`. `schema.blood` and `demo.blood` create
   fresh sites through `install.blood`. The setup form is in `src/admin/installer.blood`.
