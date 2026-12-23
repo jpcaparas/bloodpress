@@ -1,0 +1,73 @@
+namespace bloodpress
+
+/// Stable passes from the least significant column to the most significant
+/// support mixed directions without reordering rows tied on every field.
+priv fn Machine.list_sort(mut vm: Machine, args: Val) -> Val needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+    let list=args.at(0)
+    let fields=args.at(1)
+    if !fields.truth() { return list }
+    if !(fields.kind is .Array) {
+        fields=obj([(fields.php_string(),args.at(2))]).php_array()
+    }
+    let keep=args.at(3).truth()
+    let i=fields.items.len()
+    while i>0 {
+        i-=1
+        let column=array()
+        for row in list.items { column.push(vm.deref(row).get(fields.keys[i])) }
+        let desc=fields.items[i].data.eq_ignore_ascii_case("DESC")
+        let order=vm.sorted_indices(column,false,0,null(),desc)?
+        let sorted=array()
+        for index in order {
+            if keep { sorted.put(list.keys[index],list.at(index)) }
+            else { sorted.push(list.at(index)) }
+        }
+        list=sorted
+    }
+    list
+}
+
+pub fn Machine.list_api(mut vm: Machine, name: str, args: Val) -> Option<Val> needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+    let result=match name {
+        "wp_list_sort" => vm.list_sort(args)?
+        "wp_array_slice_assoc" => {
+            let list=args.at(0)
+            let out=array()
+            for key in args.at(1).items {
+                if list.has(key.data) { out.put(key.data,list.get(key.data)) }
+            }
+            out
+        }
+        "wp_parse_id_list" | "wp_parse_list" | "wp_parse_slug_list" => {
+            let input=args.at(0)
+            let items=array()
+            if input.kind is .Array { items=input.clone() }
+            else {
+                let raw=input.php_string().replace(","," ").replace("\r"," ").replace("\n"," ").replace("\t"," ")
+                for word in raw.split(" ") { if !word.is_empty() { items.push(text(word)) } }
+            }
+            let out=array()
+            let seen=Map.new<str,bool>()
+            for item in items.items {
+                if name=="wp_parse_list" { out.push(item.clone()); continue }
+                let value=if name=="wp_parse_slug_list" { text(slugify(item.php_string())) } else { uint(number(std.text.strip_prefix(item.data,"-") ?? item.data.clone())) }
+                if !seen.contains(value.data) { seen.insert(value.data.clone(),true); out.push(value) }
+            }
+            out
+        }
+        _ => return .None
+    }
+    .Some(result)
+}
+
+test "list sorting honors keys, secondary directions and insertion order on ties" {
+    provide { std.sys.Host, NoSite } {
+        let vm=Machine.new()
+        let result=vm.run_source(r#"<?php
+            $items=['a'=>['rank'=>2,'label'=>'x'],'b'=>['rank'=>1,'label'=>'y'],'c'=>['rank'=>1,'label'=>'z'],'d'=>['rank'=>2,'label'=>'x']];
+            $sorted=wp_list_sort($items,['rank'=>'ASC','label'=>'DESC'],'',true);
+            return [array_keys($sorted),wp_parse_id_list('1, 2 1,4'),wp_array_slice_assoc($items['a'],['label'])];
+        "#,"lists.php")?
+        assert result.json()==r#"[["c","b","a","d"],[1,2,4],{"label":"x"}]"#
+    }
+}
