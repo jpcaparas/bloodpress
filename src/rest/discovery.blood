@@ -33,9 +33,14 @@ priv fn catalogue_name(base: str) -> str {
     }
 }
 
-priv fn properties_for(site: Site, base: str) -> Val {
+priv fn properties_for(site: Site, base: str, path: str) -> Val {
+    if history_route(path) { return history_properties(base,path.contains("/autosaves")) }
+    if path.ends_with("/lookup") || path.contains("/global-styles/themes/") { return object() }
     if publication_resource(base) { return publication_properties(base) }
     match base {
+        "templates" | "template-parts" => template_properties(base)
+        "global-styles" => style_properties()
+        "types" | "statuses" | "taxonomies" => catalogue_properties(base)
         "users" => user_schema_fields(site)
         "comments" => comment_properties(site)
         "categories" | "tags" | "menus" | "wp_pattern_category" => term_properties(base,catalogue_name(base))
@@ -88,10 +93,22 @@ priv fn ApiRoute.arguments(route: ApiRoute, site: Site, group: str) -> Val {
     let parts = path.split("/")
     let base = parts.get_cloned(3) ?? ""
     let item = parts.len() > 4
+    if history_route(path) { return history_arguments(base,path,group) }
     if publication_resource(base) && (!item || parts.len()==5 && path.contains("(?P<id>")) {
         return publication_arguments(base,item,group)
     }
     match base {
+        "templates" | "template-parts" => return template_arguments(base,path,group)
+        "global-styles" => return style_arguments(path,group)
+        "types" | "statuses" | "taxonomies" => {
+            args.put("context",context_arg())
+            if item {
+                let key=catalogue_name(base)
+                let noun=if key=="type" { "post type" } else { key.clone() }
+                args.put(key,schema_arg("string","An alphanumeric identifier for the $noun."))
+            } else if base=="taxonomies" { args.put("type",schema_arg("string","Limit results to taxonomies associated with a specific post type.")) }
+            return args
+        }
         "settings" => return if group=="GET" { array() } else { settings_schema(true) }
         "users" if !path.contains("/application-passwords") => return user_arguments(site,item,path.ends_with("/me"),group)
         "comments" => return comment_arguments(site,item,group)
@@ -110,7 +127,7 @@ pub fn ApiRoute.describe(route: ApiRoute, site: Site, full: bool) -> Val {
     let endpoints = array()
     for group in route.groups {
         let endpoint=obj([("methods",strings(group.split(","))), ("args",route.arguments(site,group))])
-        if route.batch { endpoint.put("allow_batch",obj([("v1",boolean(true))])) }
+        if route.batch is .Some(enabled) { endpoint.put("allow_batch",obj([("v1",boolean(enabled))])) }
         endpoints.push(endpoint)
     }
     let description = obj([("namespace",text(route.ns)),("methods",strings(route.verbs)),("endpoints",endpoints)])
@@ -119,11 +136,14 @@ pub fn ApiRoute.describe(route: ApiRoute, site: Site, full: bool) -> Val {
     }
     if full {
         let base = route.pattern.split("/").get_cloned(3) ?? ""
-        let properties = properties_for(site,base)
+        let properties=properties_for(site,base,route.pattern)
+        let history=history_route(route.pattern)
+        let title=if base=="tags" { "tag" } else { catalogue_name(base) }
+        if history && base!="templates" && base!="template-parts" { title.push("-revision") }
         if !properties.items.is_empty() {
             let schema = obj([(r"$schema",text("http://json-schema.org/draft-04/schema#")),("type",text("object")),
-                ("title",text(if base=="tags" { "tag" } else { catalogue_name(base) })), ("properties",properties)])
-            if publication_resource(base) { schema.put("links",publication_actions(base,site)) }
+                ("title",text(title)), ("properties",properties)])
+            if !history && publication_resource(base) { schema.put("links",publication_actions(base,site)) }
             description.put("schema",schema)
         }
     }

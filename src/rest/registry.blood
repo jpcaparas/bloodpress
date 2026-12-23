@@ -9,7 +9,7 @@ pub struct ApiRoute {
     prefix: str
     groups: Vec<str>
     verbs: Vec<str>
-    batch: bool = false
+    batch: Option<bool> = .None
     matcher: Vec<regex.PcreMatcher> = []
 }
 
@@ -85,8 +85,8 @@ priv fn Registry.resource(mut reg: Registry, base: str, key: str) fails { DbErro
         "posts" | "pages" | "menu-items" | "blocks" | "navigation" | "categories" |
         "tags" | "menus" | "wp_pattern_category" | "users" | "widgets" => {
             let n=reg.routes.len()
-            reg.routes[n-2].batch=true
-            reg.routes[n-1].batch=true
+            reg.routes[n-2].batch=.Some(true)
+            reg.routes[n-1].batch=.Some(true)
         }
         _ => ()
     }
@@ -163,7 +163,7 @@ pub fn core_routes() -> Registry fails { DbError } {
     reg.v2(r"/global-styles/themes/(?P<stylesheet>[\/\s%\w\.\(\)\[\]\@_\-]+)/variations","GET")?
     reg.v2("/global-styles/themes/(?P<stylesheet>$THEME_SLUG)","GET")?
     reg.v2(r"/global-styles/(?P<id>[\/\d+]+)","GET POST,PUT,PATCH")?
-    for i in global_styles..reg.routes.len() { reg.routes[i].batch=true }
+    for i in global_styles..reg.routes.len() { reg.routes[i].batch=.Some(false) }
     reg.resource("font-families",NUMERIC)?
     let faces = "/font-families/(?P<font_family_id>$NUMERIC)/font-faces"
     reg.v2(faces,"GET POST")?

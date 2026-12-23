@@ -1,0 +1,74 @@
+namespace bloodpress
+
+pub fn history_route(path: str) -> bool { path.contains("/revisions") || path.contains("/autosaves") }
+
+pub fn history_arguments(base: str, path: str, group: str) -> Val {
+    let args=object()
+    let autosave=path.contains("/autosaves")
+    let item=path.ends_with(")")
+    let template=base=="templates" || base=="template-parts"
+    let global=base=="global-styles"
+    let noun=if autosave { "autosave" } else if global && item { "global styles revision" } else { "revision" }
+    if template {
+        let key=if autosave && !item { "id" } else { "parent" }
+        args.put(key,schema_arg("string","The id of a template"))
+    } else {
+        args.put("parent",schema_arg("integer","The ID for the parent of the $noun."))
+    }
+    if item {
+        let desc=if autosave { "The ID for the autosave." } else { "Unique identifier for the $noun." }
+        args.put("id",schema_arg("integer",desc))
+    }
+    if group=="DELETE" {
+        args.put("force",schema_arg("boolean","Required to be true, as revisions do not support trashing.",boolean(false)))
+    } else if group=="GET" {
+        args.put("context",context_arg())
+        if !item && !autosave {
+            page_args(mut args,10,!global)
+            let limit=args.get("per_page")
+            limit.drop_key("default")
+            args.put("per_page",limit)
+            if global {
+                args.put("offset",schema_arg("integer","Offset the result set by a specific number of items."))
+            } else {
+                id_filters(mut args)
+                ordering_args(mut args,"object",["date","id","include","relevance","slug","include_slugs","title"],"date","desc")
+            }
+        }
+    } else {
+        let properties=if template { template_properties(base) } else { publication_properties(base) }
+        let extra=write_parameters(properties,false)
+        for i in 0..extra.keys.len() { args.put(extra.keys[i],extra.at(i)) }
+    }
+    args
+}
+
+pub fn history_properties(base: str, autosave: bool) -> Val {
+    let ctx="view edit embed"
+    let parent=schema_field("integer","The ID for the parent of the revision.",ctx)
+    if base=="templates" || base=="template-parts" { return template_properties(base).spec("parent",parent) }
+    let f=object()
+    f.put("author",schema_field("integer","The ID for the author of the revision.",ctx))
+    for (when,verb) in [("date","published"),("modified","last modified")] {
+        let local=schema_field("string","The date the revision was $verb, in the site's timezone.",if when=="date" { ctx } else { "view edit" })
+        let utc=schema_field("string","The date the revision was $verb, as GMT.","view edit")
+        f.put(when,local.spec("format",text("date-time")))
+        f.put("${when}_gmt",utc.spec("format",text("date-time")))
+    }
+    f.put("parent",parent)
+    if base=="global-styles" {
+        let styles=style_properties()
+        for key in ["id","styles","settings"] { f.put(key,styles.get(key)) }
+        return f
+    }
+    f.put("id",schema_field("integer","Unique identifier for the revision.",ctx))
+    f.put("slug",schema_field("string","An alphanumeric identifier for the revision unique to its type.",ctx))
+    let post=publication_properties(base)
+    for key in ["guid","title","content","excerpt"] {
+        if post.has(key) { f.put(key,post.get(key)) }
+    }
+    if !post.has("guid") { f.put("guid",schema_field("string","GUID for the revision, as it exists in the database.","view edit")) }
+    f.put("meta",schema_meta(base=="posts" || base=="pages" || base=="blocks"))
+    if autosave { f.put("preview_link",schema_field("string","Preview link for the post.","edit",true).spec("format",text("uri"))) }
+    f
+}

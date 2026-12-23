@@ -1,0 +1,50 @@
+namespace bloodpress
+
+pub fn catalogue_properties(base: str) -> Val {
+    let f=object()
+    let status=base=="statuses"
+    let post=base=="types"
+    let noun=if status { "status" } else if post { "post type" } else { "taxonomy" }
+    let all=if status { "embed view edit" } else { "view edit embed" }
+    f.put("name",schema_field("string","The title for the $noun.",all,true))
+    f.put("slug",schema_field("string","An alphanumeric identifier for the $noun.",all,true))
+    if status {
+        for flag in ["private","protected"] {
+            f.put(flag,schema_field("boolean","Whether posts with this status should be $flag.","edit",true))
+        }
+        f.put("public",schema_field("boolean","Whether posts of this status should be shown in the front end of the site.","view edit",true))
+        f.put("queryable",schema_field("boolean","Whether posts with this status should be publicly-queryable.","view edit",true))
+        f.put("show_in_list",schema_field("boolean","Whether to include posts in the edit listing for their post type.","edit",true))
+        f.put("date_floating",schema_field("boolean","Whether posts of this status may have floating published dates.","view edit",true))
+        return f
+    }
+    f.put("capabilities",schema_field("object","All capabilities used by the $noun.","edit",true))
+    f.put("description",schema_field("string","A human-readable description of the $noun.","view edit",true))
+    f.put("hierarchical",schema_field("boolean","Whether or not the $noun should have children.","view edit",true))
+    f.put("labels",schema_field("object","Human-readable labels for the $noun for various contexts.","edit",true))
+    f.put("rest_base",schema_field("string","REST base route for the $noun.",all,true))
+    let visibility=object()
+    visibility.put("show_in_nav_menus",schema_field("boolean","Whether to make the $noun available for selection in navigation menus."))
+    visibility.put("show_ui",schema_field("boolean","Whether to generate a default UI for managing this $noun."))
+    if post {
+        f.put("viewable",schema_field("boolean","Whether or not the post type can be viewed.","edit",true))
+        f.put("supports",schema_field("object","All features, supported by the post type.","edit",true))
+        f.put("has_archive",schema_field("string|boolean","If the value is a string, the value will be used as the archive slug. If the value is false the post type has no archive.","view edit",true))
+        f.put("taxonomies",schema_field("array","Taxonomies associated with post type.","view edit",true).spec("items",typed_field("string")))
+        f.put("rest_namespace",schema_field("string","REST route's namespace for the post type.",all,true))
+        f.put("icon",schema_field("string|null","The icon for the post type.",all,true))
+        f.put("template",schema_field("","The block template associated with the post type.",all,true).spec("type",strings(["array"])))
+        let locks=arr([text("all"),text("insert"),text("contentOnly"),boolean(false)])
+        f.put("template_lock",schema_field("string|boolean","The template_lock associated with the post type, or false if none.",all,true).spec("enum",locks))
+    } else {
+        f.put("show_cloud",schema_field("boolean","Whether or not the term cloud should be displayed.","edit",true))
+        f.put("types",schema_field("array","Types associated with the taxonomy.","view edit",true).spec("items",typed_field("string")))
+        f.put("rest_namespace",schema_field("string","REST namespace route for the taxonomy.",all,true))
+        visibility.put("public",schema_field("boolean","Whether a taxonomy is intended for use publicly either via the admin interface or by front-end users."))
+        visibility.put("publicly_queryable",schema_field("boolean","Whether the taxonomy is publicly queryable."))
+        visibility.put("show_admin_column",schema_field("boolean","Whether to allow automatic creation of taxonomy columns on associated post-types table."))
+        visibility.put("show_in_quick_edit",schema_field("boolean","Whether to show the taxonomy in the quick/bulk edit panel."))
+    }
+    f.put("visibility",schema_field("object","The visibility settings for the $noun.","edit",true).spec("properties",visibility))
+    f
+}

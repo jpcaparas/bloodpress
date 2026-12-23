@@ -67,7 +67,7 @@ priv fn Machine.prepare_item(mut vm: Machine, reg: Registry, mut item: BatchItem
     let endpoint=reg.routes[i]
     if !endpoint.accepts(item.req.method) { return .Some(no_route()) }
     let parts=std.text.trim_matches(route,"/").split("/")
-    if !endpoint.batch { return .Some(batch_denied(endpoint.read_allow(item.req,parts)?)) }
+    if !(endpoint.batch ?? false) { return .Some(batch_denied(endpoint.read_allow(item.req,parts)?)) }
     if validate_native_item(item.req,parts) is .Some(error) { return .Some(error.allowed(endpoint.read_allow(item.req,parts)?)) }
     .None
 }

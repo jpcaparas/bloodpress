@@ -1,0 +1,81 @@
+namespace bloodpress
+
+pub fn template_properties(base: str) -> Val {
+    let f=object()
+    let ctx="embed view edit"
+    let all="view edit embed"
+    f.put("id",schema_field("string","ID of template.",ctx,true))
+    let slug=schema_field("string","Unique slug identifying the template.",ctx).spec("minLength",uint(1))
+    f.put("slug",slug.spec("pattern",text(r"[a-zA-Z0-9_\%-]+")).spec("required",boolean(true)))
+    f.put("theme",schema_field("string","Theme identifier for the template.",ctx))
+    f.put("type",schema_field("string","Type of template.",ctx))
+    f.put("source",schema_field("string","Source of template",ctx,true))
+    f.put("origin",schema_field("string","Source of a customized template",ctx,true))
+    let fields=object()
+    fields.put("raw",schema_field("string","Content for the template, as it exists in the database.","view edit"))
+    fields.put("block_version",schema_field("integer","Version of the content block format used by the template.","edit",true))
+    f.put("content",schema_field("object|string","Content of template.",ctx).spec("default",text("")).spec("properties",fields))
+    let raw=schema_field("string","Title for the template, as it exists in the database.",all)
+    let display=schema_field("string","HTML title for the template, transformed for display.",all,true)
+    let title=schema_field("object|string","Title of template.",ctx).spec("default",text(""))
+    f.put("title",title.spec("properties",obj([("raw",raw),("rendered",display)])))
+    f.put("description",schema_field("string","Description of template.",ctx).spec("default",text("")))
+    f.put("status",schema_field("string","Status of template.",ctx).spec("default",text("publish")).spec("enum",strings(post_statuses())))
+    f.put("wp_id",schema_field("integer","Post ID.",ctx,true))
+    f.put("has_theme_file",schema_field("bool","Theme file exists.",ctx,true))
+    f.put("author",schema_field("integer","The ID for the author of the template.",all))
+    f.put("modified",schema_field("string|null","The date the template was last modified, in the site's timezone.","view edit",true).spec("format",text("date-time")))
+    f.put("author_text",schema_field("string","Human readable text for the author.",all,true))
+    let source=schema_field("string","Where the template originally comes from e.g. 'theme'",all,true)
+    f.put("original_source",source.spec("enum",strings(["theme","plugin","site","user"])))
+    f.put("date",schema_field("string|null","The date the template was published, in the site's timezone.","view edit",true).spec("format",text("date-time")))
+    if base=="template-parts" {
+        f.put("area",schema_field("string","Where the template part is intended for use (header, footer, etc.)",ctx))
+    } else {
+        f.put("is_custom",schema_field("bool","Whether a template is a custom template.",ctx,true))
+        f.put("plugin",schema_field("string","Plugin that registered the template.",all,true))
+    }
+    f
+}
+
+pub fn template_arguments(base: str, path: str, group: str) -> Val {
+    let args=object()
+    if path.ends_with("/lookup") {
+        args.put("slug",schema_arg("string","The slug of the template to get the fallback for").spec("required",boolean(true)))
+        args.put("is_custom",schema_arg("boolean","Indicates if a template is custom or part of the template hierarchy"))
+        args.put("template_prefix",schema_arg("string","The template prefix for the created template. This is used to extract the main template type, e.g. in `taxonomy-books` extracts the `taxonomy`"))
+        return args
+    }
+    let item=path.contains("(?P<id>")
+    if group=="GET" {
+        args.put("context",context_arg())
+        if !item {
+            args.put("wp_id",schema_arg("integer","Limit to the specified post id."))
+            args.put("area",schema_arg("string","Limit to the specified template part area."))
+            args.put("post_type",schema_arg("string","Post type to get the templates for."))
+        }
+    } else if group=="DELETE" { args.put("force",force_arg()) }
+    else { args=write_parameters(template_properties(base),!item) }
+    if item { args.put("id",schema_arg("string","The id of a template")) }
+    args
+}
+
+pub fn style_properties() -> Val {
+    let f=object()
+    let ctx="embed view edit"
+    f.put("id",schema_field("integer","ID of global styles config.",ctx,true))
+    for key in ["styles","settings"] {
+        f.put(key,schema_field("","Global $key.","view edit").spec("type",strings(["object"])))
+    }
+    let raw=schema_field("string","Title for the global styles variation, as it exists in the database.","view edit embed")
+    let display=schema_field("string","HTML title for the post, transformed for display.","view edit embed",true)
+    let title=schema_field("object|string","Title of the global styles variation.",ctx).spec("default",text(""))
+    f.put("title",title.spec("properties",obj([("raw",raw),("rendered",display)])))
+    f
+}
+
+pub fn style_arguments(path: str, group: str) -> Val {
+    if path.contains("(?P<stylesheet>") { return obj([("stylesheet",schema_arg("string","The theme identifier"))]) }
+    if group=="GET" { return obj([("id",schema_arg("integer","ID of global styles config."))]) }
+    write_parameters(style_properties(),false)
+}

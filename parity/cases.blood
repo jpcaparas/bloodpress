@@ -181,7 +181,12 @@ pub fn cases_for(base: str) -> Vec<Case> needs { http.Client } {
     }
     for route in ["posts","posts/1","pages","pages/2","media","media/999","blocks","navigation","menu-items",
         "users","users/me","users/1","comments","comments/1","categories","categories/1","tags","tags/1",
-        "wp_pattern_category","menus","search","settings"] {
+        "wp_pattern_category","menus","search","settings","types","taxonomies","statuses",
+        "posts/1/revisions","posts/1/autosaves","posts/1/revisions/100","posts/1/autosaves/100",
+        "pages/2/revisions","pages/2/autosaves","navigation/1/revisions","blocks/1/revisions","menu-items/1/autosaves",
+        "templates","templates/lookup","templates/demo//single","templates/demo//single/revisions",
+        "templates/demo//single/autosaves","template-parts","global-styles/1","global-styles/1/revisions",
+        "global-styles/1/revisions/3","global-styles/themes/folio"] {
         cases.push(Case { path: "/wp-json/wp/v2/$route", method: .Options })
     }
     for route in ["posts", "pages", "posts/1", "pages/2", "pages/3", "posts/99999999", "comments"] {
