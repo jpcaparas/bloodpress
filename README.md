@@ -1,10 +1,22 @@
 # Bloodpress
 
-An independent publishing system in Blood. The compatibility target is a
-WordPress 7.2 site, including the existing SQL data, public URLs and PHP
-extensions. Bloodpress has its own theme, editor and administration interface.
+An independent publishing system written in Blood, with WordPress 7.2
+compatibility as its goal.
 
-Start with [STATUS.md](STATUS.md) for build instructions and current limits.
-[Architecture](docs/architecture.md) describes the request and extension
-boundaries. The parity runner measures observable behavior against a separate
-reference server. The project is under development.
+## Try the local journal
+
+Install Blood 0.0.19, Clang 16+, Git and Make. From a clone, run
+
+```sh
+make demo
+```
+
+Open [Estuary](http://127.0.0.1:8080/). Read a post, follow a page link
+or search the journal. The first build fetches the locked packages.
+Subsequent launches keep the content in `data/demo.sqlite`. Ctrl+C stops
+the server. Use `BP_PORT=8090 make demo` if port 8080 is busy.
+
+For an existing site see [configuration and current limits](STATUS.md).
+The [repository guide](AGENTS.md) covers development and the
+[parity report](parity/PARITY.md) records comparisons with another server.
+Bloodpress is under development. Use a local copy of your data.

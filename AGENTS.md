@@ -1,0 +1,62 @@
+# Working on Bloodpress
+
+Bloodpress is an independent CMS written in Blood. Its compatibility target is
+WordPress 7.2, including sites that already have content, themes and plugins.
+Read [STATUS.md](STATUS.md) for implemented features and known gaps. The
+[architecture notes](docs/architecture.md) include work still to come.
+
+## Start locally
+
+Use Blood 0.0.19, Clang 16 or newer, Git and Make. From the repository root
+run `make demo`. The first run downloads the locked Blood packages, builds
+the development binary and creates a local journal in `data/demo.sqlite`.
+Open http://127.0.0.1:8080/ and stop with Ctrl+C. Later runs keep your edits.
+Set `BP_PORT` for a different port or `BP_DEMO_DB` for a separate file.
+
+For an existing database, use `make deps` and `make build`, then
+`bin/bloodpress serve` with the settings in [STATUS.md](STATUS.md).
+Use an isolated copy for development. The default connection is read-only.
+Keep secrets in the environment, uploads and database files outside source
+control, and run the binary from the repository root so it can find assets.
+
+## Where to work
+
+- `src/main.blood` wires the HTTP application and commands. `site.blood`
+  resolves site settings and the request mount.
+- `src/storage.blood` defines the database service. Its implementations live in
+  `mysql.blood` and `sqlite.blood`. `schema.blood` and `demo.blood` create
+  fresh sites.
+- `src/posts.blood` owns shared post queries. `content.blood` handles block
+  markup and excerpts. `public.blood` and `assets/folio.css` implement Folio.
+- `parity/` is an independent Blood package. Keep its HTTP client, cases and
+  comparison logic out of the server package. `parity/PARITY.md` is run output.
+- `package.blood`, `workspace.blood` and `package.lock` describe dependencies.
+  Document library fixes in `docs/blood-notes.md`.
+
+## Test and compare
+
+Run `make test` for the Blood suite. Use `make dev` while iterating and
+`make check` plus `make build` before shipping. Tests exercise only the
+definitions they reach. Start the built program and check the affected paths.
+
+For `make parity` run two independent local servers with equivalent data.
+The default reference listens on 8081 and the candidate on 8080. Configure
+`BP_REFERENCE` and `BP_CANDIDATE` for other origins. Read the comparison scope
+for each row. A transport match says nothing about a response body. Record
+failures, extend coverage alongside features, and never add fixture-specific
+branches to the CMS. Keep the report reproducible from its runner.
+
+## Conventions
+
+Write server code in Blood and original browser code in JavaScript or Blood.
+Use the Blood packages and explicit services for host effects. Bind user data,
+validate dynamic identifiers, escape for the output context and check both
+database backends. Respect the site's table prefix, serialized values and
+stored GUIDs. Preserve user data on restart. Keep changes small and test them
+against a clean checkout. Keep this guide, the repository skills and STATUS.md
+in sync with user-visible changes.
+
+Use public documentation and observed behavior for compatibility. Keep the
+implementation, design and user-facing copy independent. Never import another
+CMS's source, admin styles or artwork. Development builds have incomplete
+authentication, APIs and extension support. Keep them on loopback.

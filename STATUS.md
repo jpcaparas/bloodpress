@@ -1,7 +1,13 @@
 # Bloodpress status
 
-Use Blood 0.0.19 and Clang 16+. Set BP_DB_PASSWORD in your environment.
-From the repository root, with Blood on PATH
+## Run
+
+With Blood 0.0.19, Clang 16+, Git and Make installed, `make demo` starts a
+local SQLite journal at http://127.0.0.1:8080/. The initial seed includes
+three posts, two pages, a comment and a draft. Restarting preserves changes.
+`BP_DEMO_DB` selects another demo file. The default is `data/demo.sqlite`.
+
+For an existing site configure the environment first, then run
 
 ```sh
 make deps
@@ -9,26 +15,32 @@ make build
 bin/bloodpress serve
 ```
 
-Default database settings are wp on loopback port 3306, user wp, prefix
-wp_, writes disabled. Override with BP_DB_HOST (IP address), BP_DB_PORT,
-BP_DB_USER, BP_DB_NAME and BP_TABLE_PREFIX. Use a local development database.
-The listener is on 127.0.0.1, port 8080 or BP_PORT. Set BP_URL to a full
-local site URL for preview links. By default canonical URLs come from the
-site options. Run `make test` for Blood tests.
+| Variable | Meaning and default |
+|---|---|
+| BP_SQLITE | Existing SQLite file. Empty selects MySQL protocol. |
+| BP_DB_HOST, BP_DB_PORT | Database IP address and port, 127.0.0.1 and 3306 |
+| BP_DB_NAME, BP_DB_USER | Database name and username, both wp |
+| BP_DB_PASSWORD | Database password from the environment |
+| BP_TABLE_PREFIX | Table prefix, wp_ |
+| BP_PORT | Loopback listener, 8080 |
+| BP_URL | Override canonical site and home URLs in memory for preview |
+| BP_WRITE | Defaults to read-only for existing sites |
 
 ## Working
 
-MariaDB native-password connection, live site options, published posts and
-pages, simple search, dated permalinks, ID redirects, basic nested block
-and excerpt rendering, and the original Folio theme. Checked locally with
-the supplied site, including its subdirectory and unpublished page.
+- The same post queries run on SQLite and MariaDB. The latter uses native
+  password authentication over local TCP. Keep it on a trusted host.
+- Site settings, published posts and pages, simple search, dated permalinks,
+  ID redirects, basic nested blocks and excerpts render through Folio.
+- `make test` includes a SQLite restart and read-only test. `make parity`
+  compares a running candidate with a separate reference on port 8081.
+  `BP_REFERENCE` and `BP_CANDIDATE` override the origins. The
+  [report](parity/PARITY.md) identifies differences and check scopes.
+  Exit status 1 means at least one comparison failed.
 
 ## Next
 
-SQLite, REST, more rewrites and content filters, then
-the extension interpreter, auth and editing. No end-to-end parity claim.
-
-Run `make parity` with the candidate on port 8080 and a separate reference
-on port 8081. BP_REFERENCE and BP_CANDIDATE override the two origins. The
-[report](parity/PARITY.md) records which parts of each response were checked.
-Exit status 1 means at least one comparison failed.
+REST resources and errors, login and administration, authenticated writes,
+then interpreted PHP plugins and themes. Public rewrites, block rendering,
+feeds, XML-RPC, imports, multisite and site operations remain incomplete.
+Use local development data. The toolchain's crypto and TLS are pre-alpha.
