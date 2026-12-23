@@ -33,7 +33,7 @@ pub fn Machine.include_path(mut vm: Machine, path: str, operation: str) -> Val n
     let dir = std.path.parent(caller) ?? "."
     let full = std.path.normalize(path)
     let root = std.path.normalize(vm.content)
-    if vm.core_path(full) is .File {
+    if vm.is_config_file(full) || vm.core_path(full) is .File {
         if operation.ends_with("_once") && vm.data.get("core_files").has(full) { return boolean(true) }
         if full.ends_with("wp-admin/includes/class-wp-list-table.php") && !vm.classes.contains("wp_list_table") {
             vm.classes.insert("wp_list_table",PhpClass {name:"WP_List_Table"})

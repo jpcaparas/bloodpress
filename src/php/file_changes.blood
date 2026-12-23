@@ -5,7 +5,7 @@ namespace bloodpress
 /// never treat the content root itself as a file or removable directory.
 pub fn Machine.writable_path(vm: Machine, input: str) -> Option<str> needs { Db, std.sys.Fs } {
     if !Db.writable() || vm.content.is_empty() { return .None }
-    let leaf=php_trim(input,"/",false,true)
+    let leaf=vm.site_file(php_trim(input,"/",false,true))
     let file=vm.local_path(leaf) ?? return .None
     let root=std.path.resolve(vm.content) ?? return .None
     if file==root { return .None }
@@ -15,6 +15,9 @@ pub fn Machine.writable_path(vm: Machine, input: str) -> Option<str> needs { Db,
 
 pub fn Machine.read_local(vm: Machine, source: str) -> Option<Vec<u8>> needs { std.sys.Fs } {
     let path=vm.local_path(source) ?? return .None
+    if vm.is_config_file(source) && !(std.sys.Fs.exists(path) ?? return .None) {
+        return .Some(text(initial_config()).binary())
+    }
     let contents=std.sys.Fs.read_regular_bounded_nofollow(path,16777216) ?? return .None
     .Some(std.bytes.Bytes.into_vec(move contents))
 }
@@ -46,6 +49,20 @@ priv fn file_lines(bytes: [u8], flags: i64) -> Val {
     }
     if start<bytes.len() { lines.push(php_bytes(bytes[start..bytes.len()])) }
     lines
+}
+
+pub fn Machine.temporary_file(vm: Machine, folder: str, prefix: str) -> Val needs { Db, std.sys.Fs, std.sys.Random } {
+    let dir=vm.local_path(folder) ?? return boolean(false)
+    let name=std.path.file_name(prefix) ?? ""
+    if name.contains("\u{0}") || name.len()>63 { return boolean(false) }
+    for _ in 0..8 {
+        let suffix=random_token(9) ?? return boolean(false)
+        let path=vm.writable_path("$dir/$name$suffix") ?? return boolean(false)
+        let fd=std.sys.Fs.open_mode_os(std.path.OsPath.from_str(path),.CreateNew,384) ?? continue
+        std.sys.Fs.close(move fd) ?? return boolean(false)
+        return text(path)
+    }
+    boolean(false)
 }
 
 pub fn Machine.file_change_api(vm: Machine, name: str, args: Val) -> Option<Val> needs { Db, std.sys.Fs } {

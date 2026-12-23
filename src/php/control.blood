@@ -89,6 +89,7 @@ pub fn Machine.interrupt(mut vm: Machine, ins: Instruction) -> Val needs { PhpHo
         .Return => { vm.flow = .Return; vm.result = value }
         .Exit => {
             if !(value.kind is .Int) { vm.write(value.php_string())? }
+            vm.data.put("exit_at",uint(vm.active))
             vm.flow = .Exit
             vm.result = value
         }

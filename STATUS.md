@@ -187,6 +187,12 @@ anonymous classes, trait methods, object cloning,
 simple generators, PCRE matching, input filters, array callbacks, byte
 strings, URL and form parsing, file streams and local writes under the
 content directory on writable sites. `WP_CLI` is undefined.
+The PHP path `ABSPATH . 'wp-config.php'` refers to a separate
+`.bloodpress-config` document under `BP_CONTENT`. Plugins can update
+literal settings in this document, including `WP_CACHE` to load
+`advanced-cache.php` before normal plugins. The operator’s configuration
+file and database credentials stay outside that document. Setting
+`BP_SKIP_PLUGINS=1` also bypasses the drop-in.
 The [plugin checks](docs/plugin-compatibility.md) separate syntax coverage,
 activation, subsequent startup and tests of plugin features.
 Use `bin/bloodpress php-lint FILE` to parse, `bin/bloodpress php-run FILE`

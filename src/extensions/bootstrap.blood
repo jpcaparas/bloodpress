@@ -105,6 +105,7 @@ pub fn Machine.for_site(site: Site, req: Request, cfg: Config) -> Machine {
 }
 
 pub fn Machine.load_extensions(mut vm: Machine) needs { PhpHost } fails { PhpError } {
+    if !vm.skip_plugins { vm.load_site_config()? }
     if vm.req.admin() && vm.req.user_id!=0 { let _=vm.role_objects() }
     let dir = "${vm.content}/mu-plugins"
     for mu in php_files(dir,false) {
@@ -172,6 +173,11 @@ pub fn Machine.plugin_status(mut vm: Machine, key: str, active: bool) needs { Ph
     } else {
         let _ = vm.apply("deactivate_plugin",arr([text(key),boolean(false)]),false)?
         let _ = vm.apply("deactivate_$key",arr([boolean(false)]),false)?
+    }
+    if vm.flow is .Throw { vm.handle_exception()? }
+    if vm.flow is .Exit && vm.data.has("exit_at") {
+        vm.active=number(vm.data.str_at("exit_at"))
+        fail vm.error("The plugin called exit during the state change")
     }
     if !(vm.flow is .Normal) { fail vm.error("Plugin stopped during state change") }
     let encoded = strings(next).serialized()

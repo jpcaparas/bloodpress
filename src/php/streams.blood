@@ -59,6 +59,8 @@ priv fn Machine.open_stream(mut vm: Machine, input: str, mode: str, directory: b
     let path=if entry.write { vm.writable_path(input) ?? return boolean(false) }
         else { vm.local_path(input) ?? return boolean(false) }
     let present=std.sys.Fs.exists(path) ?? return boolean(false)
+    let initial=!present && vm.is_config_file(input)
+    if initial { present=true }
     if mode.starts_with("r") && !present || mode.starts_with("x") && present { return boolean(false) }
     if mode.starts_with("x") {
         let fd=std.sys.Fs.open(path,.CreateNew) ?? return boolean(false)
@@ -67,7 +69,9 @@ priv fn Machine.open_stream(mut vm: Machine, input: str, mode: str, directory: b
         if !vm.write_local(path,"",false) { return boolean(false) }
     } else {
         if vm.stream_size>=67108864 { return boolean(false) }
-        let bytes=std.sys.Fs.read_regular_bounded_nofollow(path,std.num.min(16777216,67108864-vm.stream_size)) ?? return boolean(false)
+        let bytes=if initial { std.bytes.Bytes.from_vec(text(initial_config()).binary()) } else {
+            std.sys.Fs.read_regular_bounded_nofollow(path,std.num.min(16777216,67108864-vm.stream_size)) ?? return boolean(false)
+        }
         vm.stream_size+=bytes.len()
         entry.bytes=bytes
     }

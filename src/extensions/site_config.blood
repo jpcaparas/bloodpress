@@ -1,0 +1,141 @@
+namespace bloodpress
+
+/// Present a configuration document to extensions without ever opening
+/// the host installation's wp-config.php. Only literal directives can
+/// affect a later request. Credentials and server options live elsewhere.
+pub fn Machine.is_config_file(vm: Machine, path: str) -> bool {
+    if vm.content.is_empty() || !path.ends_with("wp-config.php") { return false }
+    let root=vm.constants.str_at("ABSPATH")
+    !root.is_empty() && std.path.normalize(path)==std.path.normalize("${root}wp-config.php")
+}
+
+pub fn Machine.site_file(vm: Machine, input: str) -> str {
+    if vm.is_config_file(input) { return "${vm.content}/.bloodpress-config" }
+    input.clone()
+}
+
+pub fn initial_config() -> str { "<?php\n?>\n" }
+
+pub fn Machine.config_file_info(vm: Machine, name: str, input: str, args: Val) -> Val needs { Db, std.sys.Fs } {
+    let path=vm.local_path(input) ?? return boolean(false)
+    let stat=try std.sys.Fs.stat(path)
+    if stat is .Ok(info) && !(info.kind is .File) { return boolean(false) }
+    match name {
+        "file_exists" | "is_file" | "is_readable" => boolean(true)
+        "is_writable" | "is_writeable" => boolean(vm.writable_path(input).is_some())
+        "filetype" => text("file")
+        "realpath" => text(input)
+        "fileperms" => if stat is .Ok(s) { uint(s.mode.to_u64()) } else { uint(33152) }
+        "filesize" => if stat is .Ok(s) { uint(s.len) } else { uint(initial_config().len()) }
+        "filemtime" => if stat is .Ok(s) { integer(s.modified.ns/1000000000) } else { integer(0) }
+        "filectime" => if stat is .Ok(s) { integer(s.changed.ns/1000000000) } else { integer(0) }
+        "file_get_contents" => {
+            let raw=vm.read_local(input) ?? return boolean(false)
+            let (start,end)=php_range(raw.len(),args.at(3).int(),args.at(4))
+            php_bytes(raw.view_of()[start..end])
+        }
+        _ => boolean(false)
+    }
+}
+
+priv fn directive_string(token: Token) -> Option<str> {
+    if token.kind is .Literal { return .Some(token.value.clone()) }
+    if token.kind is .Interpolated && !token.value.contains("$") && !token.value.contains("\\") {
+        return .Some(token.value.clone())
+    }
+    .None
+}
+
+priv fn directive_value(token: Token) -> Option<Val> {
+    if token.kind is .Number { return .Some(php_numeric(token.value)) }
+    if token.kind is .Word {
+        return match std.text.lower(token.value) {
+            "true" => .Some(boolean(true))
+            "false" => .Some(boolean(false))
+            "null" => .Some(null())
+            _ => .None
+        }
+    }
+    .Some(text(directive_string(token) ?? return .None))
+}
+
+priv fn plugin_directive(key: str) -> bool {
+    if key.is_empty() || key.len()>128 || !php_name_start(key.byte(0)) { return false }
+    for i in 1..key.len() { if !php_name_byte(key.byte(i)) { return false } }
+    if key.starts_with("DB_") || key.ends_with("_KEY") || key.ends_with("_SALT") || key.starts_with("PHP_") { return false }
+    let reserved: Vec<str>=["WP_CLI","WP_ADMIN","WP_INSTALLING","WP_UNINSTALL_PLUGIN","DOING_AJAX","DOING_CRON","REST_REQUEST","XMLRPC_REQUEST","MULTISITE"]
+    !reserved.contains(key)
+}
+
+priv fn Machine.read_directives(mut vm: Machine, document: str) {
+    let tokens=php_tokens(document,"wp-config.php") ?? return
+    let start=0u64
+    for i in 0..tokens.len() {
+        if !(tokens[i].kind is .Symbol) || tokens[i].value!=";" { continue }
+        let at=start
+        start=i+1
+        if i-at!=6 || !(tokens[at].kind is .Word) || !tokens[at].value.eq_ignore_ascii_case("define") { continue }
+        if tokens[at+1].value!="(" || tokens[at+3].value!="," || tokens[at+5].value!=")" { continue }
+        let key=directive_string(tokens[at+2]) ?? continue
+        if !plugin_directive(key) || vm.constants.has(key) { continue }
+        let value=directive_value(tokens[at+4]) ?? continue
+        vm.constants.put(key,value)
+    }
+}
+
+pub fn Machine.load_site_config(mut vm: Machine) needs { PhpHost } fails { PhpError } {
+    if vm.content.is_empty() { return }
+    let path="${vm.content}/.bloodpress-config"
+    if (try std.sys.Fs.read_regular_bounded_nofollow(path,262144)) is .Ok(data) {
+        if (try std.text.from_utf8_slice(data.view_of())) is .Ok(document) { vm.read_directives(document) }
+    }
+    if !vm.constants.get("WP_CACHE").truth() { return }
+    let cache=vm.local_path("${vm.content}/advanced-cache.php") ?? return
+    if !(std.sys.Fs.exists(cache) ?? false) { return }
+    let enabled=vm.apply("enable_loading_advanced_cache_dropin",arr([boolean(true)]),true)?
+    if enabled.truth() { let _=vm.run_file(cache,true)? }
+}
+
+test "Plugins can replace a virtual config and opt into the early cache drop-in" {
+    provide { std.sys.Host } {
+        let tmp=std.r#test.TempDir.with_prefix("bp-directives")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let root=tmp.path()
+        let cfg=Config {content:"$root/content",sqlite:"$root/site.sqlite",writable:true}
+        std.sys.Fs.make_dir_all(cfg.content)?
+        std.sys.write_text("$root/wp-config.php","outside")?
+        std.sys.write_text("$root/content/advanced-cache.php","<?php define('EARLY', true);")?
+        provide { PluginTransport.Offline, SQLite(cfg) } {
+            let vm=Machine.for_site(Site {},Request {},cfg)
+            let out=vm.run_source(r#"<?php
+                $config=ABSPATH."wp-config.php";
+                $before=file($config);
+                $input=fopen($config,"r");
+                $matches=stream_get_contents($input)===implode("",$before);
+                fclose($input);
+                $tmp=tempnam(WP_CONTENT_DIR,"prefs");
+                $file=fopen($tmp,"w");
+                fwrite($file,"<?php\ndefine('WP_CACHE',true);\ndefine('PLUGIN_PATH','example');\n");
+                fwrite($file,"define('WP_CLI',true);\ndefine('DB_NAME','private');\necho 'ignore';\n");
+                fclose($file);
+                return [is_file($config),is_writable($config),$matches,$before,rename($tmp,$config),
+                    chmod($config,0600),crc32('123456789'),wp_rand(6,6),tempnam(ABSPATH,'x')];
+            "#,"$root/content/update.php")?
+            assert out.json()==r#"[true,true,true,["<?php\n","?>\n"],true,true,3421780262,6,false]"#
+            let next=Machine.for_site(Site {},Request {},cfg)
+            next.load_site_config()?
+            let settings=next.run_source(r#"<?php
+                require ABSPATH.'wp-config.php';
+                return [WP_CACHE,EARLY,PLUGIN_PATH,defined('DB_NAME'),defined('WP_CLI')];
+            "#,"$root/content/test.php")?
+            assert settings.json()==r#"[true,true,"example",false,false]"#
+            assert next.output.is_empty()
+        }
+        assert std.sys.Fs.read_text("$root/wp-config.php")?=="outside"
+        provide { NoSite } {
+            let vm=Machine.for_site(Site {},Request {},cfg)
+            assert !vm.write_local("$root/wp-config.php","test",false)
+            assert !vm.temporary_file(cfg.content,"prefix").truth()
+        }
+    }
+}

@@ -126,9 +126,10 @@ pub fn Machine.numeric_api(vm: Machine, name: str, args: Val) -> Option<Val> nee
             boolean(!x.is_finite() && !x.is_nan())
         }
         "mt_getrandmax" | "getrandmax" => uint(2147483647)
-        "mt_rand" | "rand" | "random_int" => {
+        "mt_rand" | "rand" | "random_int" | "wp_rand" => {
             let lo=args.at(0).int()
             let hi=if args.items.is_empty() { 2147483647i64 } else { args.at(1).int() }
+            if name=="wp_rand" && hi==0 { hi=4294967295 }
             if hi<lo && name=="rand" { let prev=lo; lo=hi; hi=prev }
             if hi<lo { fail vm.error("Maximum is smaller than minimum") }
             let distance=hi.checked_sub(lo) ?? fail vm.error("Integer range too large")
