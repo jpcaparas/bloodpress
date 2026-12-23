@@ -12,8 +12,8 @@ priv fn masthead(site: Site, title: str, head: str, opening: str) -> str needs {
     let home = esc(site.home)
     let label = esc(site.name)
     let out = "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><title>$title</title>"
-    out.push("<link rel=\"icon\" href=\"/bp-assets/brand/favicon.svg\"><link rel=\"stylesheet\" href=\"/bp-assets/folio.css\"><link rel=\"alternate\" type=\"application/rss+xml\" href=\"$home/feed/\">$head</head><body>$opening")
-    out.push("<header class=\"mast\"><a class=\"identity\" href=\"$home/\">$label</a><nav>")
+    out.push("<meta name=\"theme-color\" content=\"#FFF6F0\"><link rel=\"icon\" type=\"image/svg+xml\" href=\"/bp-assets/brand/favicon.svg\"><link rel=\"stylesheet\" href=\"/bp-assets/folio.css\"><link rel=\"alternate\" type=\"application/rss+xml\" href=\"$home/feed/\">$head</head><body>$opening")
+    out.push("<header class=\"mast\"><a class=\"identity\" href=\"$home/\"><img src=\"/bp-assets/brand/bloodpress-mark-light.svg\" alt=\"\" width=\"36\" height=\"38\">$label</a><nav>")
     let menu = Selection { where_sql: "p.post_type='page' AND p.post_status='publish' AND p.post_parent=0", order: "p.menu_order,p.post_title", limit: 12 }
     for p in menu.posts()? {
         out.push("<a href=\"${esc(p.link(site))}\">${esc(p.title)}</a>")
@@ -77,7 +77,7 @@ pub fn front(req: Request, site: Site, mut vm: Machine) -> http.Response needs {
     }
     if a.more { out.push("<a href=\"${esc(a.page_link(site,a.page+1))}\">Earlier entries →</a>") }
     if a.page > 1 { out.push("<a href=\"${esc(a.page_link(site,a.page-1))}\">← Later entries</a>") }
-    out.push("</main><footer><b>$name</b><a href=\"$home/feed/\">RSS</a><a href=\"${esc(site.base)}/wp-admin/\">Bloodpress</a></footer>")
+    out.push("</main><footer><b>$name</b><a href=\"$home/feed/\">RSS</a><a class=\"colophon\" href=\"${esc(site.base)}/wp-admin/\"><img src=\"/bp-assets/brand/bloodpress-logo-light.svg\" width=\"126\" height=\"32\" alt=\"Bloodpress\"></a></footer>")
     if extensions {
         vm.action("wp_footer")?
         vm.print_assets("scripts",true)?

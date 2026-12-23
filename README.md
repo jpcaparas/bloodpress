@@ -1,4 +1,9 @@
-# Bloodpress
+<h1>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/brand/bloodpress-logo-dark.svg">
+    <img alt="Bloodpress" src="assets/brand/bloodpress-logo-light.svg" width="340">
+  </picture>
+</h1>
 
 An independent publishing system written in Blood, with WordPress 7.2
 compatibility as its goal.
@@ -30,3 +35,9 @@ For an existing site see [configuration and current limits](STATUS.md).
 The [repository guide](AGENTS.md) covers development and the
 [parity report](parity/PARITY.md) records comparisons with another server.
 Bloodpress is under development. Use a local copy of your data.
+
+<img src="assets/brand/favicon.svg" alt="" width="18" align="left">
+
+The [press and drop](assets/brand/README.md) use blood `#C4142F`, ink `#2A0A10`
+and bone `#FFF6F0`. Bloodpress is independent of the WordPress Foundation
+and Automattic.

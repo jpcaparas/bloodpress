@@ -1,9 +1,9 @@
 :root {
   color-scheme: light;
-  --ink: #262721;
-  --paper: #f8f6f0;
-  --rule: #cdcac0;
-  --accent: #a03921;
+  --ink: #2A0A10;
+  --paper: #FFF6F0;
+  --rule: #dfc9c6;
+  --accent: #C4142F;
   --serif: "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif;
 }
 * { box-sizing: border-box }
@@ -13,8 +13,9 @@ a:hover, .entry a { color: var(--accent); text-decoration: underline; text-under
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 5px }
 .mast, footer, nav { display: flex; align-items: center; gap: clamp(1rem, 3vw, 3rem); flex-wrap: wrap }
 .mast { padding-block: 2rem; border-bottom: 1px solid var(--ink) }
-.identity { margin-right: auto; font: 600 1.8rem/1.1 var(--serif); letter-spacing: -.04em }
-.identity::before { content: ""; display: inline-block; width: .62em; height: .75em; margin-right: .38em; background: var(--accent); border-radius: 80% 0 70% 70%; transform: rotate(-19deg) }
+.identity { display: inline-flex; align-items: center; gap: .38em; margin-right: auto; overflow-wrap: anywhere; font: 600 1.8rem/1.1 var(--serif); letter-spacing: -.04em }
+.identity img, .colophon img { display: block; height: auto; flex: none }
+.identity:hover { text-decoration: none }
 nav, form, footer, .read { font-size: .88rem }
 form { display: flex; gap: .35rem; align-items: center; border-bottom: 1px solid var(--rule) }
 input, button { font: inherit; color: inherit; padding: .45rem 0; background: none; border: 0 }
@@ -24,7 +25,7 @@ main { min-height: 64vh; padding: clamp(3rem, 7vw, 6rem) 0 }
 h1, h2 { font: normal clamp(2.4rem, 5vw, 4.3rem)/1.04 var(--serif); letter-spacing: -.045em; margin: 0 0 .5em; overflow-wrap: anywhere }
 .intro { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; border-bottom: 1px solid var(--rule); margin-bottom: 3rem }
 .intro h1 { font-size: clamp(4rem, 10vw, 8rem); line-height: .95 }
-.intro p { color: #685f54; font: italic 1.35rem var(--serif) }
+.intro p { color: #75545a; font: italic 1.35rem var(--serif) }
 article { display: grid; grid-template-columns: 1fr 3fr; padding-bottom: 3rem; gap: 2.2rem }
 article + article { border-top: 1px solid var(--rule); padding-top: 3rem }
 article section { max-width: 47rem; min-width: 0 }

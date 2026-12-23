@@ -20,9 +20,9 @@ pub fn desk_start(site: Site, req: Request, section: str, title: str) -> str nee
         let attr = if name == section { " aria-current=\"page\"" } else { "" }
         out.push("<a href=\"$base/$href\"$attr>${icon(name)}$label</a>")
     }
-    out.push("</nav><div class=\"session\"><span class=\"avatar\">${icon("users")}</span><div><strong>${esc(who.name)}</strong><a href=\"${esc(site.base)}/wp-login.php?action=logout&amp;_wpnonce=${req.logout_nonce}\">Sign out</a></div></div></aside>")
+    out.push("</nav><div class=\"session\"><span class=\"avatar\"><img src=\"/bp-assets/brand/bloodpress-mark-dark.svg\" width=\"24\" height=\"25\" alt=\"\"></span><div><strong>${esc(who.name)}</strong><a href=\"${esc(site.base)}/wp-login.php?action=logout&amp;_wpnonce=${req.logout_nonce}\">Sign out</a></div></div></aside>")
     out.push("<div class=\"work\"><header class=\"bar\"><button type=\"button\" data-menu aria-label=\"Toggle navigation\" aria-controls=\"sidebar\" aria-expanded=\"false\">${icon("menu")}</button>")
-    out.push("<a href=\"${esc(site.home)}/\" class=\"visit\">${esc(site.name)} ${icon("open")}</a><a class=\"new\" href=\"$base/post-new.php\">${icon("plus")} New post</a></header><main class=\"workspace\">")
+    out.push("<a href=\"${esc(site.home)}/\" class=\"visit\"><img src=\"/bp-assets/brand/bloodpress-mark-light.svg\" width=\"22\" height=\"23\" alt=\"\">${esc(site.name)} ${icon("open")}</a><a class=\"new\" href=\"$base/post-new.php\">${icon("plus")} New post</a></header><main class=\"workspace\">")
     out
 }
 

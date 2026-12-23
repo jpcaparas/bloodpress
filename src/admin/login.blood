@@ -24,7 +24,7 @@ pub fn sign_in_redirect(raw: http.Request, site: Site) -> http.Response {
 
 pub fn desk_head(site: Site, title: str, nonce: str) -> str {
     let out = "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">"
-    out.push("<title>${esc(title)} · ${esc(site.name)} · Bloodpress</title><link rel=\"icon\" href=\"/bp-assets/brand/favicon.svg\">")
+    out.push("<title>${esc(title)} · ${esc(site.name)} · Bloodpress</title><meta name=\"theme-color\" content=\"#2A0A10\"><link rel=\"icon\" type=\"image/svg+xml\" href=\"/bp-assets/brand/favicon.svg\">")
     out.push("<link rel=\"stylesheet\" href=\"/bp-assets/desk.css\"><script src=\"/bp-assets/desk.js\" defer></script>")
     if !nonce.is_empty() { out.push("<meta name=\"bp-nonce\" content=\"${esc(nonce)}\"><meta name=\"bp-api\" content=\"${esc(site.api())}\">") }
     out.push("</head>")
