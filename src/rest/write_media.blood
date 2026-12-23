@@ -86,7 +86,8 @@ pub fn mutate_media(req: Request, site: Site, id: Option<u64>) -> Rest needs { D
     let files = if creating {
         req.upload.save(site,upload_date,p.mime) catch {
             DbError.Encoding => return rest_error(400,"rest_upload_invalid_file_type","The image could not be decoded.").allowed(allow)
-            _ => return rest_error(500,"rest_upload_sideload_error","Could not store the uploaded file.").allowed(allow)
+            DbError.Transport | DbError.TooLarge => return rest_error(500,"rest_upload_sideload_error","Could not store the uploaded file.").allowed(allow)
+            e => fail e
         }
     } else { MediaFiles {} }
     let saved = store_attachment(site,p,fields,req.user_id,files)?

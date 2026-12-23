@@ -44,7 +44,7 @@ pub fn admin_settings(site: Site, req: Request, keys: SigningKeys) -> http.Respo
     let out = desk_start(site,req,"settings","Settings")?
     out.push("<div class=\"row\"><h1>Settings</h1></div><nav class=\"filters\" aria-label=\"Setting groups\">")
     let controls: Vec<str> = []
-    for (slug,label,keys) in [
+    for (slug,label,fields) in [
         ("general","General","title description email language timezone date_format time_format start_of_week"),
         ("reading","Reading","show_on_front page_on_front page_for_posts posts_per_page"),
         ("writing","Writing","default_category default_post_format use_smilies"),
@@ -53,7 +53,7 @@ pub fn admin_settings(site: Site, req: Request, keys: SigningKeys) -> http.Respo
     ] {
         let path = "/wp-admin/options-$slug.php"
         let active = req.path == path
-        if active { controls = keys.split(" ") }
+        if active { controls = fields.split(" ") }
         let here = if active { " aria-current=\"page\"" } else { "" }
         out.push("<a href=\"$base/options-$slug.php\"$here>$label</a>")
     }
