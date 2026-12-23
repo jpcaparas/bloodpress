@@ -1,0 +1,79 @@
+namespace bloodpress
+
+pub fn demo_config(port: u64) -> Config needs { std.sys.Env } {
+    Config {
+        sqlite: env("BP_DEMO_DB", "data/demo.sqlite")
+        content: env("BP_CONTENT", "data/demo-content")
+        writable: true
+        url: "http://127.0.0.1:$port"
+    }
+}
+
+priv fn add_sample(site: str, kind: str, title: str, slug: str, body: str, date: str, status: str) -> u64 needs { Db } fails { DbError } {
+    let t = Db.prefix()
+    let content = ""
+    for p in body.split("\n\n") {
+        if !content.is_empty() { content.push("\n\n") }
+        content.push("<!-- wp:paragraph -->\n<p>$p</p>\n<!-- /wp:paragraph -->")
+    }
+    let q = "INSERT INTO ${t}posts (post_author,post_title,post_name,post_content,post_type,post_date,post_date_gmt,post_modified,post_modified_gmt,post_status,post_excerpt,to_ping,pinged,post_content_filtered) VALUES (1,?,?,?,?,?,?,?,?,?,'','','','')"
+    let result = Db.query(q, [title.clone(), slug.clone(), content, kind.clone(), date.clone(), date.clone(), date.clone(), date.clone(), status.clone()])?
+    let id = result.inserted
+    let var = if kind == "page" { "page_id" } else { "p" }
+    let _ = Db.query("UPDATE ${t}posts SET guid=? WHERE ID=$id", ["$site/?$var=$id"])?
+    if kind == "post" && status == "publish" {
+        let _ = Db.query("INSERT INTO ${t}term_relationships (object_id,term_taxonomy_id) VALUES ($id,1)", [])?
+    }
+    id
+}
+
+priv fn seed_demo(cfg: Config) needs { Db, std.sys.Clock } fails { DbError } {
+    let t = Db.prefix()
+    let now = std.sys.Clock.wall().ns
+    let today = sql_date(now)
+    let _ = Db.query("BEGIN", [])?
+    create_tables()?
+    let options = [
+        ("siteurl", cfg.url.clone()), ("home", cfg.url.clone()), ("blogname", "Estuary"),
+        ("blogdescription", "Field notes from the edge of the city."),
+        ("permalink_structure", "/%postname%/"), ("posts_per_page", "8"), ("posts_per_rss", "10"),
+        ("show_on_front", "posts"), ("blog_charset", "UTF-8"), ("blog_public", "1"),
+        ("stylesheet", "folio"), ("template", "folio"), ("active_plugins", "a:0:{}"),
+        ("sticky_posts", "a:0:{}"), ("timezone_string", "UTC"), ("gmt_offset", "0"),
+        ("date_format", "F j, Y"), ("time_format", "g:i a"), ("default_category", "1"),
+        ("default_comment_status", "open"), ("default_ping_status", "open"), ("default_role", "subscriber"),
+        ("admin_email", "editor@example.test"), ("users_can_register", "0"), ("comment_registration", "0")
+    ]
+    for (key, value) in options { put_option(key, value)? }
+    let _ = Db.query("INSERT INTO ${t}users (user_login,user_nicename,user_pass,user_email,display_name,user_registered) VALUES ('editor','editor','','editor@example.test','Rowan Finch',?)", [today.clone()])?
+    let _ = Db.query("INSERT INTO ${t}usermeta (user_id,meta_key,meta_value) VALUES (1,?,?),(1,?,'10')", ["${t}capabilities", r#"a:1:{s:13:"administrator";b:1;}"#, "${t}user_level"])?
+    let _ = Db.query("INSERT INTO ${t}terms (name,slug) VALUES ('Field notes','field-notes')", [])?
+    let _ = Db.query("INSERT INTO ${t}term_taxonomy (term_id,taxonomy,count) VALUES (1,'category',3)", [])?
+    let lead = add_sample(cfg.url, "post", "The hour before the ferry", "before-the-ferry",
+        "At six the slipway belongs to the herons. They stand one pace apart, watching the tide lift a fringe of green from the stones.\n\nThere’s a moment before the first boat comes in when you can hear the ropes knocking against every mast in the harbour. Then a bell sounds on the far bank, and the day begins.", today, "publish")?
+    let _ = add_sample(cfg.url, "post", "A pocket map of small things", "pocket-map",
+        "On Sunday I drew the walk from the library to the sea. I left out the roads and marked a warm brick wall, a fig tree leaning over a gate, and the bench with the best view of the rain.\n\nIt takes sixteen minutes if you know the way. With the map, it took an hour.", sql_date(now - 345600000000000), "publish")?
+    let _ = add_sample(cfg.url, "post", "Borrowed light", "borrowed-light",
+        "The glass roof of the old market turns the pavement into a sundial. By noon the bright square has moved from the flower stall to the bookseller’s table.\n\nFor a few minutes every afternoon the spines of the travel books glow.", sql_date(now - 864000000000000), "publish")?
+    let _ = add_sample(cfg.url, "page", "About", "about",
+        "Estuary is a notebook for walks along a working waterfront. The entries here begin as pencil marks on the backs of ferry tickets.\n\nThis is a local Bloodpress site. Change a headline, publish a story or try a different theme. Your changes stay in this copy.", today, "publish")?
+    let _ = add_sample(cfg.url, "page", "Reading list", "reading-list",
+        "A tide table, a second-hand atlas and the noticeboard at the ferry terminal. Each is a good way to find the start of a story.", today, "publish")?
+    let _ = add_sample(cfg.url, "post", "Notes for a rainy Thursday", "rainy-thursday",
+        "Take the long way home past the boat builders.", today, "draft")?
+    let _ = Db.query("INSERT INTO ${t}comments (comment_post_ID,comment_author,comment_date,comment_date_gmt,comment_content) VALUES ($lead,'Sam',?,?,?)", [today.clone(),today,"I heard the bell from the railway bridge this morning."])?
+    let _ = Db.query("UPDATE ${t}posts SET comment_count=1 WHERE ID=$lead", [])?
+    let _ = Db.query("COMMIT", [])?
+}
+
+pub fn prepare_demo(cfg: Config) needs { std.sys.Clock, std.sys.Fs, std.sys.Random, std.sys.Stdio } fails { DbError } {
+    let existing = std.sys.Fs.exists(cfg.sqlite) ?? fail DbError.Configuration
+    provide { SQLite(cfg) } {
+        if !existing {
+            seed_demo(cfg)?
+            std.sys.Stdio.eprintln("Created a local site in ${cfg.sqlite}")
+        }
+        let site = Site.load(cfg)?
+        std.sys.Stdio.eprintln("${site.name} · ${site.home}/")
+    }
+}

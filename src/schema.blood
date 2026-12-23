@@ -1,0 +1,53 @@
+namespace bloodpress
+
+/// Define a fresh set of single-site tables. Never called by normal serving.
+/// Use INTEGER PRIMARY KEY in SQLite to preserve rowid generation and the
+/// original column names when a stock SQLite client inspects the database.
+pub fn create_tables() needs { Db } fails { DbError } {
+    let t = Db.prefix()
+    let id = if Db.sqlite() { "INTEGER PRIMARY KEY AUTOINCREMENT" } else { "BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY" }
+    let key = if Db.sqlite() { "TEXT COLLATE NOCASE" } else { "VARCHAR(191)" }
+    let suffix = if Db.sqlite() { "" } else { " ENGINE=InnoDB DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_520_ci" }
+    let statements = [
+        "CREATE TABLE ${t}options (option_id $id, option_name $key NOT NULL UNIQUE, option_value LONGTEXT NOT NULL, autoload VARCHAR(20) NOT NULL DEFAULT 'yes')$suffix",
+        "CREATE TABLE ${t}users (ID $id, user_login VARCHAR(60) NOT NULL, user_pass VARCHAR(255) NOT NULL, user_nicename VARCHAR(50) NOT NULL, user_email VARCHAR(100) NOT NULL, user_url VARCHAR(100) NOT NULL DEFAULT '', user_registered DATETIME NOT NULL, user_activation_key VARCHAR(255) NOT NULL DEFAULT '', user_status INTEGER NOT NULL DEFAULT 0, display_name VARCHAR(250) NOT NULL)$suffix",
+        "CREATE TABLE ${t}usermeta (umeta_id $id, user_id BIGINT NOT NULL DEFAULT 0, meta_key $key, meta_value LONGTEXT)$suffix",
+        "CREATE TABLE ${t}posts (ID $id, post_author BIGINT NOT NULL DEFAULT 0, post_date DATETIME NOT NULL, post_date_gmt DATETIME NOT NULL, post_content LONGTEXT NOT NULL, post_title TEXT NOT NULL, post_excerpt TEXT NOT NULL DEFAULT '', post_status VARCHAR(20) NOT NULL DEFAULT 'publish', comment_status VARCHAR(20) NOT NULL DEFAULT 'open', ping_status VARCHAR(20) NOT NULL DEFAULT 'open', post_password VARCHAR(255) NOT NULL DEFAULT '', post_name $key NOT NULL DEFAULT '', to_ping TEXT NOT NULL DEFAULT '', pinged TEXT NOT NULL DEFAULT '', post_modified DATETIME NOT NULL, post_modified_gmt DATETIME NOT NULL, post_content_filtered LONGTEXT NOT NULL DEFAULT '', post_parent BIGINT NOT NULL DEFAULT 0, guid VARCHAR(255) NOT NULL DEFAULT '', menu_order INTEGER NOT NULL DEFAULT 0, post_type VARCHAR(20) NOT NULL DEFAULT 'post', post_mime_type VARCHAR(100) NOT NULL DEFAULT '', comment_count BIGINT NOT NULL DEFAULT 0)$suffix",
+        "CREATE TABLE ${t}postmeta (meta_id $id, post_id BIGINT NOT NULL DEFAULT 0, meta_key $key, meta_value LONGTEXT)$suffix",
+        "CREATE TABLE ${t}terms (term_id $id, name $key NOT NULL, slug $key NOT NULL, term_group BIGINT NOT NULL DEFAULT 0)$suffix",
+        "CREATE TABLE ${t}term_taxonomy (term_taxonomy_id $id, term_id BIGINT NOT NULL, taxonomy VARCHAR(32) NOT NULL, description LONGTEXT NOT NULL DEFAULT '', parent BIGINT NOT NULL DEFAULT 0, count BIGINT NOT NULL DEFAULT 0, UNIQUE (term_id, taxonomy))$suffix",
+        "CREATE TABLE ${t}term_relationships (object_id BIGINT NOT NULL, term_taxonomy_id BIGINT NOT NULL, term_order INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (object_id, term_taxonomy_id))$suffix",
+        "CREATE TABLE ${t}termmeta (meta_id $id, term_id BIGINT NOT NULL DEFAULT 0, meta_key $key, meta_value LONGTEXT)$suffix",
+        "CREATE TABLE ${t}comments (comment_ID $id, comment_post_ID BIGINT NOT NULL DEFAULT 0, comment_author TEXT NOT NULL, comment_author_email VARCHAR(100) NOT NULL DEFAULT '', comment_author_url VARCHAR(200) NOT NULL DEFAULT '', comment_author_IP VARCHAR(100) NOT NULL DEFAULT '', comment_date DATETIME NOT NULL, comment_date_gmt DATETIME NOT NULL, comment_content TEXT NOT NULL, comment_karma INTEGER NOT NULL DEFAULT 0, comment_approved VARCHAR(20) NOT NULL DEFAULT '1', comment_agent VARCHAR(255) NOT NULL DEFAULT '', comment_type VARCHAR(20) NOT NULL DEFAULT 'comment', comment_parent BIGINT NOT NULL DEFAULT 0, user_id BIGINT NOT NULL DEFAULT 0)$suffix",
+        "CREATE TABLE ${t}commentmeta (meta_id $id, comment_id BIGINT NOT NULL DEFAULT 0, meta_key $key, meta_value LONGTEXT)$suffix",
+        "CREATE TABLE ${t}links (link_id $id, link_url VARCHAR(255) NOT NULL, link_name VARCHAR(255) NOT NULL, link_image VARCHAR(255) NOT NULL DEFAULT '', link_target VARCHAR(25) NOT NULL DEFAULT '', link_description VARCHAR(255) NOT NULL DEFAULT '', link_visible VARCHAR(20) NOT NULL DEFAULT 'Y', link_owner BIGINT NOT NULL DEFAULT 1, link_rating INTEGER NOT NULL DEFAULT 0, link_updated DATETIME NOT NULL, link_rel VARCHAR(255) NOT NULL DEFAULT '', link_notes TEXT NOT NULL DEFAULT '', link_rss VARCHAR(255) NOT NULL DEFAULT '')$suffix",
+        "CREATE INDEX ${t}posts_published ON ${t}posts (post_type,post_status,post_date,ID)",
+        "CREATE INDEX ${t}posts_name ON ${t}posts (post_name)",
+        "CREATE INDEX ${t}posts_parent ON ${t}posts (post_parent)",
+        "CREATE INDEX ${t}posts_author ON ${t}posts (post_author)",
+        "CREATE INDEX ${t}user_login ON ${t}users (user_login)",
+        "CREATE INDEX ${t}post_meta ON ${t}postmeta (post_id,meta_key)",
+        "CREATE INDEX ${t}user_meta ON ${t}usermeta (user_id,meta_key)",
+        "CREATE INDEX ${t}comment_meta ON ${t}commentmeta (comment_id,meta_key)",
+        "CREATE INDEX ${t}term_meta ON ${t}termmeta (term_id,meta_key)",
+        "CREATE INDEX ${t}term_slug ON ${t}terms (slug)",
+        "CREATE INDEX ${t}relationships_term ON ${t}term_relationships (term_taxonomy_id)",
+        "CREATE INDEX ${t}comments_parent ON ${t}comments (comment_post_ID,comment_approved,comment_date_gmt)"
+    ]
+    for sql in statements { let _ = Db.query(sql, [])? }
+}
+
+pub fn put_option(key: str, value: str) needs { Db } fails { DbError } {
+    let table = "${Db.prefix()}options"
+    let insert = "INSERT INTO $table (option_name,option_value,autoload) VALUES (?,?,'yes')"
+    let conflict = if Db.sqlite() { " ON CONFLICT(option_name) DO UPDATE SET option_value=excluded.option_value" }
+        else { " ON DUPLICATE KEY UPDATE option_value=VALUES(option_value)" }
+    let _ = Db.query("$insert$conflict", [key.clone(),value.clone()])?
+}
+
+pub fn sql_date(ns: i64) -> str {
+    let iso = std.time.format_rfc3339(std.time.Timestamp { ns })
+    iso[0..19].clone().replace("T", " ")
+}
+
+pub fn now_sql() -> str needs { std.sys.Clock } { sql_date(std.sys.Clock.wall().ns) }

@@ -1,3 +1,4 @@
+export PATH := $(HOME)/.blood/bin:$(PATH)
 BLOOD ?= blood
 export BLOOD_PKG_CACHE ?= $(HOME)/.blood/pkgs
 .PHONY: build dev test check deps run
@@ -22,3 +23,8 @@ runner: | bin
 	$(BLOOD) build --dev parity.main -o bin/parity
 parity: runner
 	bin/parity
+
+.PHONY: demo
+demo: deps
+	$(MAKE) dev
+	bin/bloodpress demo
