@@ -82,11 +82,11 @@ pub fn Machine.method_name(vm: Machine, class: str, method: str) -> str {
     std.text.lower("$class::$method")
 }
 
-pub fn Machine.declare_class(mut vm: Machine, ins: Instruction, node: u64) needs { PhpHost } fails { PhpError } {
+pub fn Machine.declare_class(mut vm: Machine, ins: Instruction, declaration: u64) needs { PhpHost } fails { PhpError } {
     let name = vm.qualified(ins.data)
     let lower = std.text.lower(name)
     if vm.classes.contains(lower) { fail vm.error("Class $name is already declared") }
-    let class = PhpClass { node, name:name.clone(),kind:vm.program.code[ins.kids[1]].data.clone() }
+    let class = PhpClass { node:declaration, name:name.clone(),kind:vm.program.code[ins.kids[1]].data.clone() }
     if ins.kids[0] != 0 {
         class.parent = vm.resolve_class(ins.kids[0])?
         let _ = vm.load_class(class.parent)?

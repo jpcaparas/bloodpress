@@ -118,7 +118,7 @@ test "oEmbed resolves public URLs on a mount and protects the proxy and frame" {
             let vm=Machine {}
             let path="/wp-json/oembed/1.0/embed"
             let url="${site.home}/before-the-ferry/"
-            let req=Request {path:path.clone(),params:[("url",url.clone()),("maxwidth","371")]}
+            let req=Request {path,params:[("url",url.clone()),("maxwidth","371")]}
             let reg=core_routes()?
             let res=api_request(reg,site,req,"/oembed/1.0/embed",mut vm,null())?
             assert res.status==200 && res.data.str_at("width")=="371" && res.data.str_at("height")=="209"

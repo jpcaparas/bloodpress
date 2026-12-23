@@ -27,6 +27,7 @@ pub fn Machine.run_file(mut vm: Machine, path: str, once: bool) -> Val needs { P
         if once { return boolean(true) }
         return vm.execute_file(root)?
     }
+    if !vm.program.reusable { return vm.run_source(read_php(name)?,name)? }
     let root=vm.program.load_file(name)?
     vm.included.insert(name,root)
     vm.execute_file(root)?
