@@ -77,6 +77,21 @@ pub fn Machine.comments_api(mut vm: Machine, name: str, args: Val) -> Option<Val
     let b = args.at(1)
     let result = match name {
         "comments_template" => vm.comments_template(a.data)?
+        "comments_popup_link" => {
+            if vm.post.comment_count==0 && vm.post.comments!="open" && vm.post.pings!="open" {
+                let label = if args.items.len()>=5 { args.at(4).php_string() } else { "Discussion closed" }
+                return .Some(vm.echo_text(label)?)
+            }
+            if !vm.post.password.is_empty() { return .Some(null()) }
+            let label = vm.comments_api("get_comments_number_text",args)? ?? text("")
+            let link = vm.comments_api("get_comments_link",array())? ?? text("")
+            let href = vm.apply("respond_link",arr([link,uint(vm.post.id)]),true)?
+            let css = args.at(3).php_string()
+            let attr = if css.is_empty() { "" } else { " class=\"${esc(css)}\"" }
+            let markup = "<a href=\"${esc(clean_link(href.php_string()))}\"$attr>${label.data}</a>"
+            let output = vm.apply("comments_popup_link",arr([text(markup),uint(vm.post.id),text(css)]),true)?
+            vm.echo_text(output.php_string())?
+        }
         "get_comments_link" | "comments_link" => {
             let p = vm.post_arg(a)?
             let target = if p.comment_count == 0 { "respond" } else { "comments" }

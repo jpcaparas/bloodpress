@@ -70,3 +70,38 @@ test "option arrays round trip and literal serialized text stays text" {
     let encoded = maybe_encode(text(raw))
     assert maybe_decode(encoded).kind is .Text && maybe_decode(encoded).data == raw
 }
+
+pub fn Machine.theme_mod_api(mut vm: Machine, name: str, args: Val) -> Val needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+    let option = text("theme_mods_${vm.theme}")
+    let mods = vm.options_api("get_option",arr([option.clone(),array()]))?
+    if !(mods.kind is .Array) { mods=array() }
+    if name=="get_theme_mods" { return mods }
+    let key = args.at(0).php_string()
+    if name=="get_theme_mod" {
+        let value = mods.get(key)
+        if value.kind is .Null {
+            value = if args.items.len()>1 { args.at(1) } else { boolean(false) }
+            if value.kind is .Text && value.data.contains("%") {
+                let locations = arr([text(vm.bloginfo("template_directory")),text(vm.bloginfo("stylesheet_directory"))])
+                if php_format(value.data,locations) is .Some(expanded) { value=text(expanded) }
+            }
+        }
+        return vm.apply("theme_mod_$key",arr([value]),true)?
+    }
+    if name=="set_theme_mod" {
+        let prior = if mods.has(key) { mods.get(key) } else { boolean(false) }
+        let updated = vm.apply("pre_set_theme_mod_$key",arr([args.at(1),prior]),true)?
+        mods.put(key,updated)
+        return vm.options_api("update_option",arr([option,mods]))?
+    }
+    if name=="remove_theme_mod" {
+        if !mods.has(key) { return null() }
+        mods.drop_key(key)
+    }
+    if name=="remove_theme_mods" || !mods.truth() {
+        let _ = vm.options_api("delete_option",arr([option]))?
+    } else {
+        let _ = vm.options_api("update_option",arr([option,mods]))?
+    }
+    null()
+}

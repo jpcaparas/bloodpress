@@ -1,0 +1,162 @@
+namespace bloodpress
+
+priv fn metadata_source(kind: str) -> bool {
+    match kind { "post" | "user" | "comment" | "term" => true, _ => false }
+}
+
+priv fn Machine.metadata_read(mut vm: Machine, kind: str, id: u64, key: str, single: bool, exists: bool) -> Val needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+    if id==0 || !metadata_source(kind) { return boolean(false) }
+    let pre = vm.apply("get_${kind}_metadata",arr([null(),uint(id),text(key),boolean(single),text(kind)]),true)?
+    if !(pre.kind is .Null) {
+        if exists { return boolean(pre.truth()) }
+        return if single && pre.kind is .Array { pre.at(0) } else { pre }
+    }
+    let id_field = if kind=="user" { "umeta_id" } else { "meta_id" }
+    let sql = "SELECT meta_key,meta_value FROM ${Db.prefix()}${kind}meta WHERE ${kind}_id=$id"
+    let params: Vec<str> = []
+    if !key.is_empty() || exists { sql.push(" AND meta_key=?"); params.push(key.clone()) }
+    sql.push(" ORDER BY $id_field")
+    if exists || (single && !key.is_empty()) { sql.push(" LIMIT 1") }
+    let records = query(sql,params) ?? fail vm.error("Could not read $kind metadata")
+    if exists { return boolean(!records.is_empty()) }
+    let result = array()
+    if key.is_empty() {
+        for row in records {
+            let list = result.get(row[0]).php_array()
+            list.push(text(row[1]))
+            result.put(row[0],list)
+        }
+        return result
+    }
+    if records.is_empty() {
+        let fallback = if single { text("") } else { array() }
+        return vm.apply("default_${kind}_metadata",arr([fallback,uint(id),text(key),boolean(single),text(kind)]),true)?
+    }
+    if single { return maybe_decode(records[0][1]) }
+    for row in records { result.push(maybe_decode(row[1])) }
+    result
+}
+
+priv fn Machine.user_option(mut vm: Machine, name: str, args: Val) -> Val needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+    let read = name=="get_user_option"
+    let remove = name=="delete_user_option"
+    let key = args.at(if read { 0 } else { 1 }).php_string()
+    let input = args.at(if read { 1 } else { 0 })
+    let id = if read && !input.truth() { vm.req.user_id } else { number(input.data) }
+    if id==0 || key.is_empty() { return boolean(false) }
+    let local = "${Db.prefix()}$key"
+    if read {
+        let result = boolean(false)
+        for option in [local,key.clone()] {
+            if vm.metadata_read("user",id,option,false,true)?.truth() {
+                result=vm.metadata_read("user",id,option,true,false)?
+                break
+            }
+        }
+        let user = vm.user_api("get_userdata",arr([uint(id)]))? ?? boolean(false)
+        return vm.apply("get_user_option_$key",arr([result,text(key),user]),true)?
+    }
+    let global = args.at(if remove { 2 } else { 3 }).truth()
+    let field = if global { key } else { local }
+    let action = if remove { "delete" } else { "update" }
+    let value = if remove { null() } else { args.at(2) }
+    vm.metadata_write(action,"user",id,field,value,null())?
+}
+
+priv fn Machine.metadata_write(mut vm: Machine, operation: str, kind: str, id: u64, key: str, input: Val, extra: Val) -> Val needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+    if !metadata_source(kind) || key.is_empty() || id==0 || !Db.writable() { return boolean(false) }
+    let table = "${Db.prefix()}${kind}meta"
+    let id_field = if kind=="user" { "umeta_id" } else { "meta_id" }
+    let value = vm.deref(input)
+    if operation!="delete" {
+        value = vm.apply("sanitize_${kind}_meta_$key",arr([value,text(key),text(kind),text("")]),true)?
+    }
+    let pre = vm.apply("${operation}_${kind}_metadata",arr([null(),uint(id),text(key),value.clone(),extra.clone()]),true)?
+    if !(pre.kind is .Null) { return pre }
+    let where_sql = "${kind}_id=$id AND meta_key=?"
+    let rows = query("SELECT $id_field,meta_value FROM $table WHERE $where_sql ORDER BY $id_field",[key.clone()]) ?? fail vm.error("Could not read $kind metadata")
+    let raw = maybe_encode(value)
+    if operation=="add" || (operation=="update" && rows.is_empty()) {
+        if operation=="add" && extra.truth() && !rows.is_empty() { return boolean(false) }
+        let _ = vm.apply("add_${kind}_meta",arr([uint(id),text(key),value.clone()]),false)?
+        let added = Db.query("INSERT INTO $table (${kind}_id,meta_key,meta_value) VALUES ($id,?,?)",[key.clone(),raw]) ?? fail vm.error("Could not add $kind metadata")
+        let _ = vm.apply("added_${kind}_meta",arr([uint(added.inserted),uint(id),text(key),value]),false)?
+        return uint(added.inserted)
+    }
+    let remove = operation=="delete"
+    if !remove && rows.len()==1 && rows[0][1]==raw { return boolean(false) }
+    let compare = if remove { value.clone() } else { extra.clone() }
+    let restrict = !(compare.kind is .Null) && !(compare.kind is .Text && compare.data.is_empty())
+    let previous = maybe_encode(compare)
+    let ids = array()
+    for row in rows {
+        if !restrict || row[1]==previous { ids.push(uint(number(row[0]))) }
+    }
+    if !ids.truth() { return boolean(false) }
+    let params: Vec<str> = [key.clone()]
+    if restrict { where_sql.push(" AND meta_value=?"); params.push(previous) }
+    if remove {
+        let notice = arr([ids,uint(id),text(key),value])
+        let _ = vm.apply("delete_${kind}_meta",notice,false)?
+        let changed = Db.query("DELETE FROM $table WHERE $where_sql",params) ?? fail vm.error("Could not remove $kind metadata")
+        if changed.affected==0 { return boolean(false) }
+        let _ = vm.apply("deleted_${kind}_meta",notice,false)?
+    } else {
+        for entry in ids.items {
+            let _ = vm.apply("update_${kind}_meta",arr([entry.clone(),uint(id),text(key),value.clone()]),false)?
+        }
+        let bound: Vec<str> = [raw,key.clone()]
+        if restrict { bound.push(maybe_encode(compare)) }
+        let changed = Db.query("UPDATE $table SET meta_value=? WHERE $where_sql",bound) ?? fail vm.error("Could not update $kind metadata")
+        if changed.affected==0 { return boolean(false) }
+        for entry in ids.items {
+            let _ = vm.apply("updated_${kind}_meta",arr([entry.clone(),uint(id),text(key),value.clone()]),false)?
+        }
+    }
+    boolean(true)
+}
+
+pub fn Machine.metadata_api(mut vm: Machine, name: str, args: Val) -> Option<Val> needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+    if name=="get_user_option" || name=="update_user_option" || name=="delete_user_option" {
+        return .Some(vm.user_option(name,args)?)
+    }
+    if !name.ends_with("_meta") && !name.ends_with("_metadata") && name!="metadata_exists" { return .None }
+    let parts = name.split("_")
+    let generic = parts.len()==2
+    let exists = name=="metadata_exists"
+    let action = if exists { "get" } else { parts[0].clone() }
+    if action!="get" && action!="add" && action!="update" && action!="delete" { return .None }
+    let kind = if generic { args.at(0).php_string() } else if parts.len()==3 { parts[1].clone() } else { return .None }
+    if !metadata_source(kind) { return if generic { .Some(boolean(false)) } else { .None } }
+    let offset = if generic { 1u64 } else { 0u64 }
+    let id = number(args.at(offset).php_string())
+    let key = args.at(offset+1).php_string()
+    let value = args.at(offset+2)
+    if action=="get" { return .Some(vm.metadata_read(kind,id,key,value.truth(),exists)?) }
+    .Some(vm.metadata_write(action,kind,id,key,value,args.at(offset+3))?)
+}
+
+test "plugin metadata uses multiple rows, sanitization and per-site options" {
+    provide { std.sys.Host } {
+        let tmp=std.r#test.TempDir.with_prefix("bp-meta")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let cfg=Config {sqlite:"${tmp.path()}/site.sqlite",prefix:"journal_",writable:true,demo_password:"example for tests",url:"http://journal.test"}
+        prepare_demo(cfg)?
+        provide { SQLite(cfg) } {
+            let vm=Machine.for_site(Site.load(cfg)?,Request {user_id:1},cfg)
+            let values=vm.run_source(r#"<?php
+                add_filter('sanitize_post_meta_ink','strtolower');
+                add_post_meta(1, 'ink', 'RED');
+                add_post_meta(1, 'ink', 'BLUE');
+                $duplicate=add_post_meta(1,'ink','BLACK',true);
+                $before=get_post_meta(1,'ink');
+                update_post_meta(1,'ink','GREEN','red');
+                delete_post_meta(1,'ink','blue');
+                update_user_option(1,'palette',['gold','blue']);
+                set_theme_mod('paper', ['color'=>'bone']);
+                return [$duplicate,$before,get_post_meta(1,'ink',true),get_user_option('palette'),get_theme_mod('paper')['color']];
+            "#,"meta.php")?
+            assert values.json()==r#"[false,["red","blue"],"green",["gold","blue"],"bone"]"#
+        }
+    }
+}

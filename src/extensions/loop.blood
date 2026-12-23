@@ -159,7 +159,20 @@ pub fn Machine.loop_api(mut vm: Machine, name: str, args: Val) -> Option<Val> ne
             else { vm.instance("WP_Post",fields) }
         }
         "get_post_field" => vm.post_arg(b)?.php_fields().get(a.data)
+        "get_post_format" | "has_post_format" => {
+            let post = vm.post_arg(if name=="has_post_format" { b.clone() } else { a.clone() })?
+            if post.id==0 || post.kind!="post" { return .Some(boolean(false)) }
+            let records = post_info([post]) ?? fail vm.error("Could not read post format")
+            let format = records[0].format
+            if name=="has_post_format" { boolean(a.php_array().items.any({ value => value.data==format })) }
+            else if format=="standard" { boolean(false) } else { text(format) }
+        }
         "get_post_type" | "get_post_status" => {
+            if a.kind is .Handle | .Object {
+                let field = if name=="get_post_type" { "post_type" } else { "post_status" }
+                let p = vm.deref(a)
+                if p.has(field) { return .Some(p.get(field)) }
+            }
             let post = vm.post_arg(a)?
             if post.id == 0 { boolean(false) } else { text(if name == "get_post_type" { post.kind.clone() } else { post.status.clone() }) }
         }

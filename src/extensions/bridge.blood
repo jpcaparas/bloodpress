@@ -53,6 +53,7 @@ pub fn Machine.cms_api(mut vm: Machine, name: str, args: Val) -> Val needs { Db,
     let b = args.at(1)
     let c = args.at(2)
     match name {
+        "get_theme_mods" | "get_theme_mod" | "set_theme_mod" | "remove_theme_mod" | "remove_theme_mods" => vm.theme_mod_api(name,args)?
         "get_option" | "get_site_option" | "update_option" | "add_option" | "delete_option" => vm.options_api(name,args)?
         "bloginfo" => { let s = vm.bloginfo(key); vm.echo_text(esc(s))? }
         "get_bloginfo" => text(vm.bloginfo(key))
@@ -128,6 +129,7 @@ pub fn Machine.cms_api(mut vm: Machine, name: str, args: Val) -> Val needs { Db,
             if vm.loop_api(name,args)? is .Some(value) { return value }
             if vm.time_api(name,args) is .Some(value) { return value }
             if vm.presentation_api(name,args)? is .Some(value) { return value }
+            if vm.metadata_api(name,args)? is .Some(value) { return value }
             if vm.user_api(name,args)? is .Some(value) { return value }
             if vm.term_api(name,args)? is .Some(value) { return value }
             if vm.comments_api(name,args)? is .Some(value) { return value }

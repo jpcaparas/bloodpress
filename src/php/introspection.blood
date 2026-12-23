@@ -11,6 +11,13 @@ pub fn native_class(name: str) -> bool {
 pub fn intrinsic(name: str) -> bool {
     match name {
         "get_theme_mods" | "get_theme_mod" | "set_theme_mod" | "remove_theme_mod" | "remove_theme_mods" => true
+        "get_user_option" | "update_user_option" | "delete_user_option" | "comments_popup_link" => true
+        "metadata_exists" | "get_metadata" | "add_metadata" | "update_metadata" | "delete_metadata" => true
+        "get_post_meta" | "add_post_meta" | "update_post_meta" | "delete_post_meta" => true
+        "get_term_meta" | "add_term_meta" | "update_term_meta" | "delete_term_meta" => true
+        "get_comment_meta" | "add_comment_meta" | "update_comment_meta" | "delete_comment_meta" => true
+        "get_user_meta" | "add_user_meta" | "update_user_meta" | "delete_user_meta" => true
+        "get_post_format" | "has_post_format" => true
         "wp_add_inline_script" | "wp_add_inline_style" | "wp_localize_script" => true
         "register_block_type" | "register_block_type_from_metadata" | "unregister_block_type" | "wp_enqueue_registered_block_scripts_and_styles" => true
         "settings_fields" | "do_settings_fields" | "do_settings_sections" | "submit_button" | "get_submit_button" => true
