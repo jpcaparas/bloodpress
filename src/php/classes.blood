@@ -73,6 +73,13 @@ pub fn Machine.declare_class(mut vm: Machine, ins: Instruction) needs { Db, std.
     let saved = vm.frames[frame].owner.clone()
     vm.frames[frame].owner = name.clone()
     vm.classes.insert(lower.clone(),class.clone())
+    // Methods supplied by the consuming class shadow trait methods,
+    // independent of the position of the use statement in its body.
+    let declared: Vec<str> = []
+    for item in ins.kids {
+        let op=vm.program.code[item]
+        if op.op is .Func { declared.push(std.text.lower(op.data)) }
+    }
     for i in 1..ins.kids.len() {
         let node = vm.program.code[ins.kids[i]].clone()
         if node.op is .Func {
@@ -95,9 +102,17 @@ pub fn Machine.declare_class(mut vm: Machine, ins: Instruction) needs { Db, std.
             let trait_name = vm.qualified(node.data)
             let _ = vm.load_class(trait_name)?
             let trait_key = std.text.lower(trait_name)
+            if vm.classes.lookup(trait_key) is .Some(source) {
+                for prop in source.props.keys {
+                    if !class.props.has(prop) { class.props.put(prop,source.props.get(prop)) }
+                }
+                for key in source.constants.keys {
+                    if !class.constants.has(key) { class.constants.put(key,source.constants.get(key)) }
+                }
+            }
             let methods = vm.functions.keys()
             for key in methods {
-                if !key.starts_with("$trait_key::") { continue }
+                if !key.starts_with("$trait_key::") || declared.contains(key[trait_key.len()+2..key.len()]) { continue }
                 let f = vm.functions.lookup(key) ?? continue
                 f.owner = name.clone()
                 f.name = "$lower${key[trait_key.len()..key.len()]}"
@@ -194,5 +209,24 @@ test "clones preserve parent methods, interfaces and dynamic static slots" {
                 $other->label,get_class($box)===get_class($other),Parcel::${$slot}];
         "#,"classes.php")?
         assert output.json()==r#"["tea","tea!",true,true,"coffee",true,4]"#
+    }
+}
+
+test "class methods override traits while retaining their properties" {
+    provide { std.sys.Host, NoSite } {
+        let vm=Machine.new()
+        let output=vm.run_source(r#"<?php
+            trait Window {
+                public $width=4;
+                function size(){return $this->width;}
+                function label(){return 'trait';}
+            }
+            class Door { use Window; function label(){return 'door';} }
+            class Shelf { function label(){return 'shelf';} use Window; }
+            $d=new Door();
+            $s=new Shelf();
+            return [$d->label(),$s->label(),$d->size()];
+        "#,"classes.php")?
+        assert output.json()==r#"["door","shelf",4]"#
     }
 }
