@@ -1,0 +1,101 @@
+namespace bloodpress
+
+priv fn login_cookie(site: Site, name: str, value: str) -> str {
+    let secure = if site.secure() { "; Secure" } else { "" }
+    let clear = if value.is_empty() { "; Max-Age=0" } else { "" }
+    "$name=${encode(value)}; Path=${site.mount}/wp-login.php; HttpOnly; SameSite=Lax$secure$clear"
+}
+
+priv fn account_token(keys: SigningKeys, site: Site, action: str, token: str) -> str {
+    std.enc.hex_str(std.crypto.hmac_sha256(keys.nonce,"access|${site.base}|$action|$token"))
+}
+
+priv fn account_fields(raw: http.Request) -> Request {
+    Request {params:http.Form.parse(std.text.from_utf8_slice(raw.body_bytes()) ?? "")}
+}
+
+pub fn account_request(raw: http.Request, req: Request, site: Site, keys: SigningKeys, joining: bool) -> http.Response needs { Db, std.sys.Fs, std.sys.Random } fails { DbError } {
+    let base = "${site.base}/wp-login.php"
+    if joining && !site.can_join() { return redirect(302,"$base?registration=disabled") }
+    let action = if joining { "register" } else { "lostpassword" }
+    let title = if joining { "Create an account" } else { "Reset your password" }
+    let enabled = Db.writable() && !site.mail_dir.is_empty()
+    let message = if req.has("error") { "This link is invalid or has expired. Request a fresh one." } else { "" }
+    let session = cookie_value(raw.header("Cookie") ?? "","bp_account")
+    let fields = account_fields(raw)
+    let login = fields.get("user_login").trim()
+    let email = fields.get("user_email").trim()
+    if enabled && req.method is .Post {
+        let token = account_token(keys,site,action,session)
+        if session.len()!=32 || !std.crypto.ct_eq(token,fields.get("_wpnonce")) || (!req.origin.is_empty() && req.origin != site.origin()) {
+            return html(403,"Open the account form again and retry.")
+        }
+        if joining && !valid_login(login) { message = "Choose a username with letters or numbers. Spaces and . - _ @ are allowed." }
+        else if joining && !clean_email(email) { message = "Enter a complete email address." }
+        else if login.is_empty() { message = "Enter your email or username." }
+        else {
+            if joining { let _ = join_site(site,login,email,req.now)? }
+            else { let _ = request_recovery(site,login,req.now)? }
+            let check = if joining { "registered" } else { "confirm" }
+            return redirect(303,"$base?checkemail=$check").with_added_header("Set-Cookie",login_cookie(site,"bp_account",""))
+        }
+    }
+    let out = access_start(site,title,message)
+    if enabled {
+        if session.len()!=32 { session = random_alnum(32)? }
+        let token = account_token(keys,site,action,session)
+        let label = if joining { "Username" } else { "Email or username" }
+        let prompt = if joining { "We’ll send a link to set your first password." }
+            else { "We’ll send a link to the email address on your account." }
+        out.push("<p>$prompt</p><form method=\"post\" action=\"${esc(base)}?action=$action\">")
+        out.push("<input type=\"hidden\" name=\"_wpnonce\" value=\"$token\">")
+        out.push("<label for=\"user_login\">$label</label><input name=\"user_login\" id=\"user_login\" autocomplete=\"username\" required maxlength=\"100\" value=\"${esc(login)}\">")
+        if joining { out.push("<label for=\"user_email\">Email</label><input type=\"email\" name=\"user_email\" id=\"user_email\" autocomplete=\"email\" required maxlength=\"100\" value=\"${esc(email)}\">") }
+        out.push("<button class=\"button primary\" type=\"submit\" id=\"wp-submit\">Send link ${icon("right")}</button></form>")
+    } else { out.push("<p>Contact the site owner to request a new password. Account mail isn’t enabled on this site.</p>") }
+    out.push("<nav class=\"sign-options\"><a href=\"${esc(base)}\">Back to sign in</a></nav>")
+    let page = access_end(site,out)
+    if enabled { return page.with_added_header("Set-Cookie",login_cookie(site,"bp_account",session)) }
+    page
+}
+
+pub fn reset_form(raw: http.Request, req: Request, site: Site, keys: SigningKeys) -> http.Response needs { Db, std.sys.Fs, std.sys.Random } fails { DbError } {
+    let base = "${site.base}/wp-login.php"
+    let name = "wp-resetpass-${std.enc.hex_str(std.crypto.md5(site.base))}"
+    let clear = login_cookie(site,name,"")
+    let invalid = redirect(302,"$base?action=lostpassword&error=invalidkey").with_added_header("Set-Cookie",clear)
+    if !Db.writable() { return invalid }
+    let stamp = (req.now/1000000000).to_u64()
+    if req.has("login") && req.has("key") && req.method is .Get {
+        let link = Recovery {login:req.get("login"),key:req.get("key")}
+        if link.owner(stamp,false)?.is_none() { return invalid }
+        let cookie = login_cookie(site,name,"${link.login}:${link.key}")
+        return redirect(302,"$base?action=rp").with_added_header("Set-Cookie",cookie)
+    }
+    let value = cookie_value(raw.header("Cookie") ?? "",name)
+    let i = value.find(":") ?? return invalid
+    let link = Recovery {login:value[0..i].clone(),key:value[i+1..value.len()].clone()}
+    if link.owner(stamp,false)?.is_none() { return invalid }
+    let token = account_token(keys,site,"rp",value)
+    let message = ""
+    if req.method is .Post {
+        let fields = account_fields(raw)
+        if !std.crypto.ct_eq(token,fields.get("_wpnonce")) || (!req.origin.is_empty() && req.origin != site.origin()) {
+            return html(403,"Reopen your reset link to continue.")
+        }
+        let first = fields.get("pass1")
+        if first.trim().is_empty() || first.trim()!=first || first.len() > 4096 {
+            message = "Choose a password without spaces at the ends."
+        } else if first != fields.get("pass2") { message = "The passwords don’t match. Enter both again." }
+        else if link.finish(site,req.now,first)? { return redirect(303,"$base?reset=1").with_added_header("Set-Cookie",clear) }
+        else { return invalid }
+    }
+    let out = access_start(site,"Choose a password",message)
+    out.push("<p>For ${esc(link.login)}. Saving signs you out on all devices.</p>")
+    out.push("<form method=\"post\" action=\"${esc(base)}?action=resetpass\"><input type=\"hidden\" name=\"_wpnonce\" value=\"$token\">")
+    out.push("<input type=\"hidden\" name=\"user_login\" autocomplete=\"username\" value=\"${esc(link.login)}\">")
+    out.push("<label for=\"user_pass\">New password</label><div class=\"password-field\"><input type=\"password\" name=\"pass1\" id=\"user_pass\" autocomplete=\"new-password\" required><button type=\"button\" data-reveal hidden>Show</button></div>")
+    out.push("<label for=\"pass2\">Repeat password</label><input type=\"password\" id=\"pass2\" name=\"pass2\" autocomplete=\"new-password\" required>")
+    out.push("<button class=\"button primary\" type=\"submit\" id=\"wp-submit\">Save password ${icon("right")}</button></form>")
+    access_end(site,out)
+}

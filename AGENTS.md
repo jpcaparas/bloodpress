@@ -14,7 +14,9 @@ Open http://127.0.0.1:8080/ and stop with Ctrl+C. Later runs keep your edits.
 Set `BP_PORT` for a different port or `BP_DEMO_DB` for a separate file.
 Sign in at `/wp-admin/` as `editor` with the password printed on creation.
 Stop the server before using `bin/bloodpress demo-password` to reset it.
-Keep the same `BP_DEMO_DB` setting for that command.
+Keep the same `BP_DEMO_DB` setting for that command. The demo’s password
+recovery form writes a local message in `data/demo-mail`. Treat these files
+as secrets. Set `BP_MAIL_DIR` to choose a private outbox for another site.
 
 Run `make site` to install an empty SQLite site. Choose an administrator
 and title in the browser. This uses `data/site.sqlite` or BP_SQLITE.

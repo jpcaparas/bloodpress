@@ -38,14 +38,18 @@ priv fn dispatch(raw: http.Request, cfg: Config, reg: Registry, keys: SigningKey
     let vm = web_machine(site,req,cfg)?
     if vm.flow is .Exit { return vm.web_response() }
     if req.path == "/wp-comments-post.php" { return private_page(post_comment_form(site,req,keys)?) }
-    if req.path == "/wp-login.php" { return private_page(login_page(raw,req,site,keys)?) }
+    if req.path == "/wp-login.php" {
+        let page = private_page(login_page(raw,req,site,keys)?)
+        let policy = if req.has("key") { "no-referrer" } else { "strict-origin" }
+        return page.with_header("Referrer-Policy",policy)
+    }
     if req.admin() {
         if req.user_id == 0 { return private_page(sign_in_redirect(raw,site)) }
         if req.path == "/wp-admin/authorize-application.php" { return private_page(authorize_app(site,req,keys)?) }
         if req.path == "/wp-admin/plugins.php" || req.path == "/wp-admin/themes.php" {
             return private_page(vm.manage_extensions(keys)?)
         }
-        return private_page(admin_page(site,req)?)
+        return private_page(admin_page(site,req,keys)?)
     }
     let page = front(req, site, mut vm)?
     if site.option("blog_public") == "0" { return page.with_header("X-Robots-Tag","noindex, nofollow") }

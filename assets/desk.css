@@ -257,3 +257,8 @@ tbody tr:hover {background:#fff7f2}
 .application-panel > p strong {color:var(--ink)}
 .consent {margin-top:0; border-top:none}
 .issued-password {display:block; font-size:clamp(.98rem,2vw,1.3rem); padding:1rem; margin-bottom:2rem; background:var(--bone); border:1px solid var(--rule); user-select:all}
+
+.sign-options {display:flex; flex-wrap:wrap; gap:8px 18px; margin-top:22px; font-size:.92rem}
+.sign-options a {color:var(--red); text-decoration:underline; text-underline-offset:3px}
+.access-form input:not([type=hidden]) + button[type=submit] {margin-top:24px}
+.policy-heading {margin-block:40px 18px}

@@ -137,12 +137,12 @@ priv fn admin_entries(site: Site, req: Request) -> http.Response needs { Db } fa
     desk_finish(out)
 }
 
-pub fn admin_page(site: Site, req: Request) -> http.Response needs { Db } fails { DbError } {
+pub fn admin_page(site: Site, req: Request, keys: SigningKeys) -> http.Response needs { Db } fails { DbError } {
     if !req.can("read") { return html(403,"Your account does not have access to this site.") }
     match req.path {
         "/wp-admin" | "/wp-admin/" | "/wp-admin/index.php" => dashboard(site,req)?
         "/wp-admin/options-general.php" | "/wp-admin/options-reading.php" | "/wp-admin/options-writing.php" |
-        "/wp-admin/options-discussion.php" | "/wp-admin/options-privacy.php" => admin_settings(site,req)?
+        "/wp-admin/options-discussion.php" | "/wp-admin/options-privacy.php" => admin_settings(site,req,keys)?
         "/wp-admin/users.php" => admin_users(site,req)?
         "/wp-admin/user-new.php" | "/wp-admin/profile.php" | "/wp-admin/user-edit.php" => admin_profile(site,req)?
         "/wp-admin/edit-tags.php" | "/wp-admin/term.php" => admin_terms(site,req)?

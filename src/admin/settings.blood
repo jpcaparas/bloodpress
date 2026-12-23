@@ -37,8 +37,9 @@ priv fn choice_control(key: str, value: str) -> str needs { Db } fails { DbError
     "<select id=\"$key\" name=\"$key\">$options</select>"
 }
 
-pub fn admin_settings(site: Site, req: Request) -> http.Response needs { Db } fails { DbError } {
+pub fn admin_settings(site: Site, req: Request, keys: SigningKeys) -> http.Response needs { Db } fails { DbError } {
     if !req.can("manage_options") { return html(403,"You can’t change site settings.") }
+    if req.method is .Post { return save_access(site,req,keys)? }
     let base = "${esc(site.base)}/wp-admin"
     let out = desk_start(site,req,"settings","Settings")?
     out.push("<div class=\"row\"><h1>Settings</h1></div><nav class=\"filters\" aria-label=\"Setting groups\">")
@@ -72,5 +73,72 @@ pub fn admin_settings(site: Site, req: Request) -> http.Response needs { Db } fa
         out.push("<div class=\"preference\"><label for=\"$key\">${esc(title)}<small>${esc(help)}</small></label>$control</div>")
     }
     out.push("<button class=\"button primary\" type=\"submit\">Save settings</button></form>")
+    out.push(access_preferences(site,req,keys))
     desk_finish(out)
+}
+
+/// These options are absent from the public settings resource. Process each
+/// group through an authenticated form, with an explicit option allowlist.
+priv fn preference_flags(path: str) -> Vec<(str,str,str)> {
+    match path {
+        "/wp-admin/options-general.php" => [
+            ("users_can_register","Open registration","Let visitors request an account using their email address.")
+        ]
+        "/wp-admin/options-reading.php" => [
+            ("blog_public","Search visibility","Invite search engines to index the site. Turning this off does not restrict access.")
+        ]
+        "/wp-admin/options-discussion.php" => [
+            ("comment_registration","Members only","Require people to sign in before commenting."),
+            ("require_name_email","Contact details","Require a name and email from guests."),
+            ("comment_moderation","Review comments","Hold new reader comments for approval."),
+            ("comment_previously_approved","First-time commenters","Hold comments from guests without an approved comment.")
+        ]
+        _ => []
+    }
+}
+
+priv fn access_preferences(site: Site, req: Request, keys: SigningKeys) -> str {
+    let flags = preference_flags(req.path)
+    if flags.is_empty() { return "" }
+    let out = "<h2 class=\"policy-heading\">Access</h2><form class=\"preferences\" method=\"post\" action=\"${esc(site.base)}${esc(req.path)}\">"
+    let nonce = keys.nonce_value(req,"options:${req.path}",(req.now/1000000000).to_u64())
+    out.push("<input type=\"hidden\" name=\"_wpnonce\" value=\"$nonce\">")
+    for (key,title,help) in flags {
+        let note = esc(help)
+        if key == "users_can_register" {
+            note.push(" New role · ${esc(site.option("default_role"))}.")
+            if site.mail_dir.is_empty() { note.push(" Set BP_MAIL_DIR to deliver account links.") }
+        }
+        let current = if site.option(key)=="1" { "1" } else { "0" }
+        out.push("<div class=\"preference\"><label for=\"$key\">$title<small>$note</small></label>")
+        out.push("<select id=\"$key\" name=\"$key\">${option_html("0","Off",current)}${option_html("1","On",current)}</select></div>")
+    }
+    out.push("<button class=\"button\" type=\"submit\">Save access rules</button></form>")
+    out
+}
+
+priv fn save_access(site: Site, req: Request, keys: SigningKeys) -> http.Response needs { Db } fails { DbError } {
+    let flags = preference_flags(req.path)
+    let now = (req.now/1000000000).to_u64()
+    if !Db.writable() || flags.is_empty() || (!req.origin.is_empty() && req.origin != site.origin()) ||
+        !keys.valid_nonce(req,"options:${req.path}",req.get("_wpnonce"),now) {
+        return html(403,"Refresh this settings page before making changes.")
+    }
+    for (key,_,_) in flags {
+        if req.get(key)!="0" && req.get(key)!="1" { return html(400,"Choose a value for every access rule.") }
+        if key=="users_can_register" && req.get(key)=="1" {
+            if site.mail_dir.is_empty() { return html(400,"Configure an outbox before opening registration.") }
+            let role = site.option("default_role")
+            let roles = unserialize(site.option("${Db.prefix()}user_roles")) ?? array()
+            let caps = roles.get(role).get("capabilities")
+            if !roles.has(role) || caps.get("manage_options").truth() || caps.get("edit_users").truth() {
+                return html(400,"Check the default role before opening registration.")
+            }
+        }
+    }
+    begin_write()?
+    errdefer rollback_write()
+    for (key,_,_) in flags { put_option(key,req.get(key))? }
+    commit_write()?
+    redirect(303,"${site.base}${req.path}?saved=1")
 }

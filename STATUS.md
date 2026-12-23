@@ -40,6 +40,7 @@ bin/bloodpress serve
 | BP_DEMO_PASSWORD | Optional initial or reset password. Restarting preserves the stored hash. |
 | BP_SESSION_SECRET | Private random value of 32+ bytes for persistent cookie signing. Defaults to a new key per process. |
 | BP_APPLICATION_PASSWORDS | Set to 1 to enable client credentials on loopback HTTP. The demo enables them by default. HTTPS site URLs enable them automatically. |
+| BP_MAIL_DIR | Private local outbox, off by default. The demo uses data/demo-mail. |
 | BP_CONTENT | Extension and upload directory, wp-content for existing sites or data/demo-content in the demo |
 | BP_SKIP_PLUGINS | Set to 1 to skip startup of installed plugins, including mu-plugins. |
 | BP_SKIP_THEMES | Set to 1 to skip installed theme code and fall back to Folio. |
@@ -62,7 +63,13 @@ is still unverified.
 - Login by username or email works on writable SQLite and MariaDB copies.
   The desk shows live counts, recent edits, post and page lists, status filters
   and search. Logout revokes the stored session. REST cookie requests use
-  `X-WP-Nonce`. Account recovery and external sign-in services are pending.
+  `X-WP-Nonce`. External sign-in services are pending.
+- A configured outbox enables password recovery and opt-in registration
+  under Settings → General. Bloodpress saves local `.eml` files only. Open
+  the message to follow the link. No SMTP delivery is configured. Keep
+  the directory private, outside the web root, with mode 0700. Bloodpress
+  can create it when its parent exists. Recovery links expire in 24 hours,
+  and completing a reset signs the user out on all devices.
 - The desk and REST manage users, profiles, roles, category hierarchies, tags
   and core settings. Account deletion can reassign authored content. Email
   changes take effect directly. The settings screens cover a subset of options.

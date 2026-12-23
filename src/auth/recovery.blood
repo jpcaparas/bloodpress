@@ -39,7 +39,7 @@ priv fn send_recovery(site: Site, user: User, now: i64, welcome: bool) -> bool n
     let subject = if welcome { "Set your password" } else { "Reset your password" }
     let intro = if welcome { "An account was created" } else { "A password change was requested" }
     let body = "$intro for ${user.login} on ${site.name} (${site.home}).\n\n"
-    body.push("$subject within 24 hours by visiting this link once:\n$address\n\nIf you did not request this, ignore this message.")
+    body.push("$subject within 24 hours by visiting this link once\n$address\n\nIf you did not request this, ignore this message.")
     let mail = Mail { recipient:user.email.clone(),subject,body }
     mail.deliver(site,now)?
 }
