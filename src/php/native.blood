@@ -145,6 +145,7 @@ pub fn Machine.builtin(mut vm: Machine, name: str, args: Arguments) -> Val needs
     let b = args.items.at(1)
     match name {
         "htmlentities" | "html_entity_decode" | "htmlspecialchars" | "htmlspecialchars_decode" => html_string(name,args.items)
+        "var_export" | "print_r" => vm.display_value(name,a,b.truth())?
         "extension_loaded" => boolean(php_extension(a.data))
         "get_loaded_extensions" => if a.truth() { array() } else { strings(["Core","standard","date","json","filter","pcre","hash","iconv","mbstring"]) }
         "iterator_to_array" | "iterator_count" => vm.iterator_array(a,args.items.items.len()<2 || b.truth(),name=="iterator_count")?

@@ -158,8 +158,8 @@ update callbacks on core resources. The group editor remains untested.
 PHP handles error callbacks, shutdown actions and output filtering.
 The memory counters report Linux process RSS and the high-water mark.
 The PHP environment is per request and does not inherit server secrets.
-Eight of the ten extensions in the plugin checks activated and started on
-SQLite from the CLI. A browser check also reached eight active plugins with
+Nine of the ten extensions in the plugin checks activated and started on
+SQLite from the CLI. Browser checks also reached nine active plugins with
 working native desk screens. Several plugin-specific screens still fail.
 Akismet's key setup page opened and its widget rendered a saved count. The widget
 factory supports numbered sidebar settings and PHP rendering callbacks.
@@ -182,7 +182,9 @@ Multibyte strings support Unicode, ASCII, Latin-1 and Windows-1252.
 Redirection 5.10.1 installed its tables on SQLite through its REST API.
 A saved redirect returned the expected 301 and recorded a hit. Its admin
 app requires browser dependencies that are still missing.
-The runtime also handles references returned from functions and methods,
+WP Super Cache activated and started on a fresh SQLite demo. Its
+settings screen and cached responses still need verification.
+The runtime also handles PHP value export, readable array output, references returned from functions and methods,
 anonymous classes, trait methods, object cloning,
 simple generators, PCRE matching, input filters, array callbacks, byte
 strings, URL and form parsing, file streams and local writes under the

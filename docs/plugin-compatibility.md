@@ -18,7 +18,7 @@ own check against the running site.
 | Redirection | 5.10.1 | Pass | Pass | Unauthenticated setup denied. Signed REST setup installed four tables and two groups. A saved rule returned 301 at the public URL with its configured destination. The hit count rose to one. The admin app still needs React. |
 | Regenerate Thumbnails | 3.1.6 | Pass | Pass | REST and All Attachments restored a deleted thumbnail byte for byte. Medium size unchanged. Anonymous regeneration denied. Featured image lookup returned the uploaded image and total. The bulk controls appeared in the desk. |
 | Yoast SEO | 29.1 | Fails | — | Startup needs the URL rewrite service |
-| WP Super Cache | 3.1.7 | Fails | — | Created the cache directory and drop-in and wrote a site directive. The settings writer needs PHP value export. |
+| WP Super Cache | 3.1.7 | Pass | Pass | Created the cache directory, configuration and drop-in and wrote a site directive. Browser activation and native desk pages passed. Settings and cached responses still need verification. |
 
 All 2,683 PHP files across these versions passed the syntax check. A static
 inventory counted direct calls to built-in functions available in a local

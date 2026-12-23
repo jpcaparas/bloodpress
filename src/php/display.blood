@@ -1,0 +1,120 @@
+namespace bloodpress
+
+/// Write PHP literals as bytes. A byte string containing a zero byte is
+/// exported as concatenated literals so it can be read as source again.
+priv fn quoted_php(mut out: std.bytes.Bytes, raw: [u8]) {
+    out.push_byte(39)
+    for b in raw {
+        if b==0 { out.push_str("' . \"\\0\" . '"); continue }
+        if b==92 || b==39 { out.push_byte(92) }
+        out.push_byte(b)
+    }
+    out.push_byte(39)
+}
+
+priv fn export_atom(mut out: std.bytes.Bytes, value: Val) {
+    match value.kind {
+        .Text | .Bytes => {
+            let data=value.binary()
+            quoted_php(mut out,data.view_of())
+        }
+        .Bool => out.push_str(if value.truth() { "true" } else { "false" })
+        .Int => out.push_str(value.data)
+        .Real => {
+            let s=std.text.upper(value.data)
+            if (try s.find("E")) is .Ok(at) {
+                let mantissa=s[0..at].clone()
+                out.push_str(mantissa)
+                if !mantissa.contains(".") { out.push_str(".0") }
+                out.push_str(s[at..])
+            } else {
+                out.push_str(s)
+                if !s.contains(".") && value.float().is_finite() && s!="NAN" && !s.ends_with("INF") { out.push_str(".0") }
+            }
+        }
+        _ => out.push_str("NULL")
+    }
+}
+
+priv fn Machine.export_literal(vm: Machine, mut out: std.bytes.Bytes, value: Val, level: u64, mut stack: Vec<str>) fails { PhpError } {
+    if level>128 || out.len()>16777216 { fail vm.error("PHP export limit exceeded") }
+    if value.kind is .Handle {
+        if stack.contains(value.data) { out.push_str("NULL"); return }
+        stack.push(value.data.clone())
+        vm.export_literal(mut out,vm.deref(value),level,mut stack)?
+        let _=stack.pop() ?? return
+        return
+    }
+    let object_value=value.kind is .Object | .Callback
+    if !object_value && !(value.kind is .Array) { export_atom(mut out,value); return }
+    let pad=std.text.repeat("  ",level)
+    if level>0 { out.push_str("\n$pad") }
+    let class=if value.kind is .Callback { "Closure" } else { value.data.clone() }
+    let plain=class.is_empty() || class=="stdClass"
+    if object_value {
+        if plain { out.push_str("(object) array(\n") }
+        else { out.push_str("\\$class::__set_state(array(\n") }
+    } else { out.push_str("array (\n") }
+    for i in 0..value.items.len() {
+        out.push_str("$pad  ")
+        if object_value { out.push_byte(32) }
+        let key=value.keys[i]
+        if object_value { quoted_php(mut out,key) } else { export_atom(mut out,php_index(key)) }
+        out.push_str(" => ")
+        vm.export_literal(mut out,value.items[i],level+1,mut stack)?
+        out.push_str(",\n")
+    }
+    out.push_str("$pad)")
+    if object_value && !plain { out.push_byte(41) }
+}
+
+priv fn Machine.pretty_value(vm: Machine, mut out: std.bytes.Bytes, arg: Val, level: u64, mut stack: Vec<str>) fails { PhpError } {
+    if level>128 || out.len()>16777216 { fail vm.error("PHP display limit exceeded") }
+    if !(arg.kind is .Array | .Object | .Handle) {
+        let raw=arg.binary()
+        out.push_bytes(raw.view_of())
+        return
+    }
+    let value=vm.deref(arg)
+    if value.kind is .Array { out.push_str("Array\n") }
+    else { out.push_str("${value.data} Object\n") }
+    if arg.kind is .Handle {
+        if stack.contains(arg.data) { out.push_str(" *RECURSION*"); return }
+        stack.push(arg.data.clone())
+    }
+    let pad=std.text.repeat("        ",level)
+    out.push_str("$pad(\n")
+    for i in 0..value.items.len() {
+        out.push_str("$pad    [${value.keys[i]}] => ")
+        vm.pretty_value(mut out,value.items[i],level+1,mut stack)?
+        out.push_byte(10)
+    }
+    out.push_str("$pad)\n")
+    if arg.kind is .Handle { let _=stack.pop() ?? return }
+}
+
+pub fn Machine.display_value(mut vm: Machine, name: str, value: Val, as_text: bool) -> Val fails { PhpError } {
+    let out=std.bytes.Bytes.new()
+    let stack: Vec<str>=[]
+    if name=="var_export" { vm.export_literal(mut out,value,0,mut stack)? }
+    else { vm.pretty_value(mut out,value,0,mut stack)? }
+    if out.len()>16777216 { fail vm.error("PHP display limit exceeded") }
+    if as_text { return php_bytes(out.view_of()) }
+    vm.write(std.text.from_utf8_lossy(out.view_of()))?
+    if name=="var_export" { null() } else { boolean(true) }
+}
+
+test "PHP value export and readable arrays retain nested formatting and escaped literals" {
+    provide { std.sys.Host, NoSite } {
+        let vm=Machine.new()
+        let output=vm.run_source(r#"<?php
+            class Leaf { public $v=4; }
+            $items = [null,true,false,1,3.0,4.5,[-2,"07"=>"x\0'\\y", "empty"=>[]],(object)["label"=>"a"], new Leaf];
+            ob_start();
+            $rv=var_export(["key"=>42]);
+            $first=ob_get_clean();
+            return [var_export($items,true),print_r(["a"=>[$items[7]],2],true),$rv,$first];
+        "#,"display.php")?
+        assert output.json()==r#"["array (\n  0 => NULL,\n  1 => true,\n  2 => false,\n  3 => 1,\n  4 => 3.0,\n  5 => 4.5,\n  6 => \n  array (\n    0 => -2,\n    '07' => 'x' . \"\\0\" . '\\'\\\\y',\n    'empty' => \n    array (\n    ),\n  ),\n  7 => \n  (object) array(\n     'label' => 'a',\n  ),\n  8 => \n  \\Leaf::__set_state(array(\n     'v' => 4,\n  )),\n)","Array\n(\n    [a] => Array\n        (\n            [0] => stdClass Object\n                (\n                    [label] => a\n                )\n\n        )\n\n    [0] => 2\n)\n",null,"array (\n  'key' => 42,\n)"]"#
+    }
+}

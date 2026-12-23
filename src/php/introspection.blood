@@ -18,6 +18,7 @@ pub fn native_class(name: str) -> bool {
 /// Keep in sync with the native PHP and site dispatchers.
 pub fn intrinsic(name: str) -> bool {
     match name {
+        "print_r" | "var_export" => true
         "tempnam" | "crc32" | "wp_rand" => true
         "get_home_path" | "insert_with_markers" | "extract_from_markers" => true
         "wp_remote_request" | "wp_remote_get" | "wp_remote_post" | "wp_remote_head" => true
