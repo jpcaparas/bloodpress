@@ -32,6 +32,37 @@ At the multibyte text checkpoint, 275 names had native dispatch in
 Bloodpress, covering 15,337 call sites. This count does not test arguments, return
 values or side effects. It excludes methods and indirect calls.
 
+## Ten plugins on one SQLite site
+
+The combined browser run activated all ten unmodified plugins on a single
+fresh demo. The journal, dashboard and post list returned 200. The script
+found two Query Monitor panel elements, eight SEO-related tags and JSON-LD.
+The sitemap returned 200. Duplicate Post added one row, Hello Dolly displayed
+a line and an ACF field retained its value after reload. WP Super Cache
+returned the same cached output on repeat guest reads. Bloodpress's own
+page cache was off. These checks do not establish that Akismet classified
+spam or that thumbnail regeneration produced an image. The script uses
+neither a service credential nor a missing thumbnail fixture.
+
+Two adjustments were needed in a local copy of `jobs.js`.
+
+- Contact Form 7 version 6.2.6 lists a checkbox, title, author and date.
+  Its form editor exposes the shortcode. Read `#wpcf7-shortcode` on the
+  edit screen. Searching the list HTML alone stopped the script before it
+  created a page. With the editor value, a guest submitted the form and
+  one local outbox message contained the submitted question. On the signed
+  list the Edit label displayed typographic quotation marks. The Duplicate
+  link parsed into separate post, action and nonce arguments.
+- Redirection's setup controls appear in stages. The fixed sleeps sometimes
+  left it on the welcome screen. Waiting for controls let the wizard finish
+  and a new redirect returned 301 with the configured location.
+
+The first signed visit to the newly published page exposed a missing
+`has_blocks` call in Query Monitor. The repeat visit after exposing the
+block parser to PHP returned 200 and showed one form. The feed also
+returned 200. The accuracy of individual Query Monitor panels still
+needs separate verification.
+
 ## Browser activation
 
 The first browser run used a fresh demo for each plugin. Six reached an
