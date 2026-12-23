@@ -24,10 +24,3 @@ pub fn embed_post(mut data: Val, p: Post, site: Site, req: Request) needs { Db }
     }
     if !included.items.is_empty() { data.put("_embedded",included) }
 }
-
-pub fn rest_history(kind: str, parent: u64, history: str) -> Rest needs { Db } fails { DbError } {
-    let missing = rest_error(404,"rest_post_invalid_parent","Invalid post parent ID.")
-    let post = get_post(parent)? ?? return missing
-    if post.kind != kind { return missing }
-    rest_error(401,"rest_cannot_read","Sorry, you are not allowed to view $history of this post.")
-}

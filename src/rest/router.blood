@@ -30,9 +30,16 @@ pub fn api_request(reg: Registry, site: Site, req: Request, route: str) -> Rest 
             if req.user_id > 0 && req.is_read() { return rest_users(req,site,.Some(req.user_id))? }
             return rest_error(401,"rest_not_logged_in","You are not currently logged in.").allowed("GET") }
         if path.len() == 5 && path[2] == "users" && path[4] == "application-passwords" { return rest_error(501,"application_passwords_disabled","Application passwords are not available.") }
-        if path.len() == 5 && (path[2] == "posts" || path[2] == "pages") && digits(path[3]) && (path[4] == "revisions" || path[4] == "autosaves") {
-            let kind = if path[2] == "posts" { "post" } else { "page" }
-            return rest_history(kind,number(path[3]),path[4])?
+        if path.len() >= 5 && digits(path[3]) && (path[4] == "revisions" || path[4] == "autosaves") {
+            let kind = match path[2] {
+                "posts" => "post"
+                "pages" => "page"
+                "blocks" => "wp_block"
+                "navigation" => "wp_navigation"
+                _ => return no_route()
+            }
+            let revision: Option<u64> = if path.len() == 6 { .Some(number(path[5])) } else { .None }
+            return rest_history(req,site,kind,number(path[3]),path[4],revision)?
         }
         if path.len() == 3 || id.is_some() {
             match path[2] {

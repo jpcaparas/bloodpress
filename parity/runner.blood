@@ -216,8 +216,9 @@ priv fn inventory(reference: [u8], candidate: [u8]) -> str fails { std.json.Bad 
     let different: u64 = 0
     let extra: u64 = 0
     for key in a.keys_view() {
-        if !b.contains(key) { missing += 1 }
-        else if a.lookup(key) == b.lookup(key) { equal += 1 }
+        let verbs = b.lookup(key)
+        if verbs.is_none() { missing += 1 }
+        else if a.lookup(key) == verbs { equal += 1 }
         else { different += 1 }
     }
     for key in b.keys_view() { if !a.contains(key) { extra += 1 } }

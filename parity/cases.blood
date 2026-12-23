@@ -34,7 +34,7 @@ pub fn cases_for(base: str) -> Vec<Case> needs { http.Client } {
         "posts?per_page=1&page=2", "posts?per_page=0", "posts?per_page=101", "posts?page=0",
         "posts?order=sideways", "posts?orderby=bogus", "posts?before=nope", "posts?per_page=1&per_page=2",
         "posts?_fields=id,title.rendered,content", "posts?_fields=id,link,slug", "posts?_embed=author", "posts/1?_embed",
-        "posts/1/revisions", "posts/1/autosaves", "pages", "pages/2", "pages/3", "pages?parent=0",
+        "posts/1/revisions", "posts/1/autosaves", "posts/1/revisions/3", "posts/1/autosaves/3", "pages/2/revisions", "pages/3/autosaves", "pages", "pages/2", "pages/3", "pages?parent=0",
         "media", "media/1", "categories", "categories/1", "tags", "tags/1", "comments", "comments/1",
         "comments?post=1", "comments?status=hold", "search", "search?search=hello", "search?type=term",
         "users", "users/1", "users/me", "users/1/application-passwords", "types", "types/post", "types/page",
@@ -63,7 +63,8 @@ pub fn cases_for(base: str) -> Vec<Case> needs { http.Client } {
     for route in ["posts", "pages", "posts/1", "pages/2", "pages/3", "posts/99999999"] {
         cases.push(Case { path: "/wp-json/wp/v2/$route", method: .Post, body: "{}" })
     }
-    for route in ["posts/99999999","pages/99999999"] {
+    cases.push(Case { path: "/wp-json/wp/v2/posts/1/autosaves", method: .Post, body: "{}" })
+    for route in ["posts/99999999","pages/99999999","posts/1/revisions/99999999"] {
         cases.push(Case { path: "/wp-json/wp/v2/$route", method: .Delete })
     }
     for body in [r#"{"id":2}"#, r#"{"title":"Draft","status":"illegal"}"#, r#"{"date":"invalid"}"#, r#"{"categories":["x"]}"#, r#"{"featured_media":"z"}"#, r#"{"slug":4}"#, r#"{"sticky":"yes"}"#, r#"{"comment_status":"bad","ping_status":"bad"}"#] {

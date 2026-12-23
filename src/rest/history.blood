@@ -1,0 +1,99 @@
+namespace bloodpress
+
+priv fn snapshot_text(raw: str, html: str, edit: bool) -> Val {
+    let value = rendered(html)
+    if edit { value.put("raw",text(raw)) }
+    value
+}
+
+priv fn revision_document(p: Post, post: Post, req: Request, site: Site, group: str) -> Val {
+    let edit = req.editing()
+    let data = obj([
+        ("id",uint(p.id)), ("parent",uint(p.parent)), ("author",uint(p.author)),
+        ("date",api_date(p.date)), ("slug",text(p.slug)),
+        ("title",snapshot_text(p.title,texturize(p.title),edit)),
+        ("excerpt",snapshot_text(p.excerpt,p.summary(),edit))
+    ])
+    if !req.is_embed() {
+        data.put("date_gmt",api_date(p.gmt))
+        data.put("modified",api_date(p.modified))
+        data.put("modified_gmt",api_date(p.modified_gmt))
+        data.put("guid",snapshot_text(p.guid,p.guid,edit))
+        data.put("content",snapshot_text(p.content,p.render(),edit))
+        data.put("meta",obj([("footnotes",text(""))]))
+        if group == "autosaves" { data.put("preview_link",text("${post.link(site)}?preview=true")) }
+    }
+    let parent = post.api_link(site)
+    let links = resource_links("$parent/$group",p.id)
+    links.put("up",arr([embedded_link(parent)]))
+    data.put("_links",links)
+    data
+}
+
+priv fn autosave(req: Request, site: Site, post: Post) -> Rest needs { Db } fails { DbError } {
+    if req.bad_body { return bad_json() }
+    let args = req.payload()
+    if validate_write(mut args,post.kind) is .Some(e) { return e }
+    let copy = post.clone()
+    if prepare_post(mut copy,args,site,req)? is .Some(e) { return e }
+    if post.author == req.user_id && (post.status == "draft" || post.status == "auto-draft") {
+        copy.status = "draft"
+        let saved = save_post(copy,site,args,req.user_id)?
+        let response = rest_ok(revision_document(saved,post,req.as_editor(),site,"autosaves"))
+        response.status = 201
+        return response.allowed("GET, POST")
+    }
+    if post.title == copy.title && post.content == copy.content && post.excerpt == copy.excerpt {
+        return rest_error(400,"rest_autosave_no_changes","There is nothing to save. The autosave and the post content are the same.").allowed("GET, POST")
+    }
+    begin_write()?
+    errdefer rollback_write()
+    let saved = save_revision(copy,site,req.user_id,true)?
+    commit_write()?
+    let result = rest_ok(revision_document(saved,post,req.as_editor(),site,"autosaves"))
+    result.status = 201
+    result.headers.push(("Location","${post.api_link(site)}/autosaves/${saved.id}"))
+    result.allowed("GET, POST")
+}
+
+pub fn rest_history(req: Request, site: Site, kind: str, parent: u64, history: str, id: Option<u64>) -> Rest needs { Db } fails { DbError } {
+    let missing = rest_error(404,"rest_post_invalid_parent","Invalid post parent ID.")
+    let post = get_post(parent)? ?? return missing
+    if post.kind != kind { return missing }
+    if !req.can_post("edit",post) {
+        if req.method is .Post { return rest_error(req.auth_status(),"rest_cannot_edit","Sorry, you are not allowed to edit this post.") }
+        if req.method is .Delete { return rest_error(req.auth_status(),"rest_cannot_delete","Sorry, you are not allowed to delete revisions of this post.") }
+        let label = if id.is_some() { "revisions" } else { history.clone() }
+        return rest_error(req.auth_status(),"rest_cannot_read","Sorry, you are not allowed to view $label of this post.")
+    }
+    if req.method is .Post { return autosave(req,site,post)? }
+    let auto = history == "autosaves"
+    let page = req.paging()
+    let sel = Selection { where_sql: "p.post_parent=$parent AND p.post_type='revision' AND p.post_status='inherit'", limit: page.size, offset: page.offset }
+    if auto { sel.filter("p.post_name=?","$parent-autosave-v1") }
+    if id is .Some(key) {
+        sel.add("p.ID=$key")
+        let revisions = sel.posts()?
+        let p = revisions.get_cloned(0) ?? return rest_error(404,"rest_post_invalid_id","Invalid revision ID.")
+        if req.method is .Delete {
+            if !req.can_post("delete",post) { return rest_error(403,"rest_cannot_delete","Sorry, you are not allowed to delete revisions of this post.") }
+            if !req.payload().flag("force") {
+                return rest_error(501,"rest_trash_not_supported","Revisions do not support trashing. Set 'force=true' to delete.")
+            }
+            let previous = revision_document(p,post,req.as_editor(),site,history)
+            erase_post(p)?
+            return rest_ok(obj([("deleted",boolean(true)),("previous",previous)])).allowed("")
+        }
+        return rest_ok(revision_document(p,post,req,site,history)).allowed(if auto { "GET" } else { "GET, DELETE" })
+    }
+    if !req.has("per_page") { sel.limit = 10000 }
+    if req.get("order") == "asc" { sel.order = "p.post_date,p.ID" }
+    sel.ids(req,"include","p.ID",false)
+    sel.ids(req,"exclude","p.ID",true)
+    sel.search(req.get("search"))
+    let rows = sel.posts()?
+    let result = array()
+    for p in rows { result.push(revision_document(p,post,req,site,history)) }
+    if auto { return rest_ok(result).allowed("GET, POST") }
+    collection(result,sel.count()?,req,site,"/wp/v2/${posts_base(kind)}/$parent/$history")
+}

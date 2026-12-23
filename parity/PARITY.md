@@ -1,6 +1,6 @@
 # Bloodpress parity
 
-**182 passed, 20 failed** across 202 paired requests.
+**188 passed, 20 failed** across 208 paired requests.
 
 Both servers receive the same method, path, query, supplied headers and body. Redirects stay visible. Each row compares status, Content-Type and Location. Transport ends there. Title compares the HTML title, with a content marker when indicated. Exact compares the UTF-8 body. REST checks Allow, pagination, robots, nosniff, Link, Vary and CORS headers. JSON compares the entire decoded body, including error messages, ignoring object order. HEAD checks for empty bodies. Differences show reference first and the first divergent JSON path where applicable.
 
@@ -90,6 +90,10 @@ These rows are a sample. They do not certify complete route or schema coverage, 
 | pass | `GET /wp-json/wp/v2/posts/1?_embed` | REST JSON |  |
 | pass | `GET /wp-json/wp/v2/posts/1/revisions` | REST JSON |  |
 | pass | `GET /wp-json/wp/v2/posts/1/autosaves` | REST JSON |  |
+| pass | `GET /wp-json/wp/v2/posts/1/revisions/3` | REST JSON |  |
+| pass | `GET /wp-json/wp/v2/posts/1/autosaves/3` | REST JSON |  |
+| pass | `GET /wp-json/wp/v2/pages/2/revisions` | REST JSON |  |
+| pass | `GET /wp-json/wp/v2/pages/3/autosaves` | REST JSON |  |
 | pass | `GET /wp-json/wp/v2/pages` | REST JSON |  |
 | pass | `GET /wp-json/wp/v2/pages/2` | REST JSON |  |
 | pass | `GET /wp-json/wp/v2/pages/3` | REST JSON |  |
@@ -202,8 +206,10 @@ These rows are a sample. They do not certify complete route or schema coverage, 
 | pass | `POST /wp-json/wp/v2/pages/2 {}` | REST JSON |  |
 | pass | `POST /wp-json/wp/v2/pages/3 {}` | REST JSON |  |
 | pass | `POST /wp-json/wp/v2/posts/99999999 {}` | REST JSON |  |
+| pass | `POST /wp-json/wp/v2/posts/1/autosaves {}` | REST JSON |  |
 | pass | `DELETE /wp-json/wp/v2/posts/99999999` | REST JSON |  |
 | pass | `DELETE /wp-json/wp/v2/pages/99999999` | REST JSON |  |
+| pass | `DELETE /wp-json/wp/v2/posts/1/revisions/99999999` | REST JSON |  |
 | pass | `POST /wp-json/wp/v2/posts {"id":2}` | REST JSON |  |
 | pass | `POST /wp-json/wp/v2/posts {"title":"Draft","status":"illegal"}` | REST JSON |  |
 | pass | `POST /wp-json/wp/v2/posts {"date":"invalid"}` | REST JSON |  |
