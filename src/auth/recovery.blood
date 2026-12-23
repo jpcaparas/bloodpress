@@ -1,0 +1,164 @@
+namespace bloodpress
+
+/// Recovery links contain the random value. The database holds the time of
+/// issue and only a verifier. This also accepts keys issued before migration.
+pub struct Recovery {
+    login: str
+    key: str
+}
+
+priv fn issued_at(stored: str) -> u64 {
+    let i = stored.find(":") ?? return 0
+    number(stored[0..i])
+}
+
+pub fn Recovery.matches(link: Recovery, stored: str, now: u64) -> bool {
+    let issued = issued_at(stored)
+    if issued == 0 || issued > now || now-issued >= 86400 { return false }
+    let i = stored.find(":") ?? return false
+    verify_fast_hash(link.key,stored[i+1..stored.len()])
+}
+
+pub fn Recovery.owner(link: Recovery, now: u64, lock: bool) -> Option<u64> needs { Db } fails { DbError } {
+    if link.login.is_empty() || link.login.len() > 240 || link.key.is_empty() || link.key.len() > 128 { return .None }
+    let suffix = if lock && !Db.sqlite() { " FOR UPDATE" } else { "" }
+    let rows = query("SELECT ID,user_activation_key FROM ${Db.prefix()}users WHERE user_login=? LIMIT 1$suffix",[link.login.clone()])?
+    if rows.is_empty() || !link.matches(rows[0][1],now) { return .None }
+    .Some(number(rows[0][0]))
+}
+
+/// Caller owns the write transaction and the account lock. A delivery
+/// failure causes the caller to roll back creation or restore the prior key.
+priv fn send_recovery(site: Site, user: User, now: i64, welcome: bool) -> bool needs { Db, std.sys.Random, std.sys.Fs } fails { DbError } {
+    let key = random_alnum(20)?
+    let stamp = now/1000000000
+    let hash = fast_hash(key)
+    if hash.is_empty() { fail .Configuration }
+    let _ = Db.query("UPDATE ${Db.prefix()}users SET user_activation_key=? WHERE ID=${user.id}",["$stamp:$hash"])?
+    let address = "${site.base}/wp-login.php?action=rp&key=$key&login=${encode(user.login)}"
+    let subject = if welcome { "Set your password" } else { "Reset your password" }
+    let intro = if welcome { "An account was created" } else { "A password change was requested" }
+    let body = "$intro for ${user.login} on ${site.name} (${site.home}).\n\n"
+    body.push("$subject within 24 hours by visiting this link once:\n$address\n\nIf you did not request this, ignore this message.")
+    let mail = Mail { recipient:user.email.clone(),subject,body }
+    mail.deliver(site,now)?
+}
+
+pub fn request_recovery(site: Site, name: str, now: i64) -> bool needs { Db, std.sys.Random, std.sys.Fs } fails { DbError } {
+    if !Db.writable() || site.mail_dir.is_empty() || name.is_empty() { return false }
+    let found: Option<Account> = .None
+    if name.contains("@") { found = account_for(name,true)? }
+    if found.is_none() { found = account_for(name,false)? }
+    let account = found ?? return false
+    begin_write()?
+    errdefer rollback_write()
+    lock_account(account.id)?
+    let user = get_user(account.id)? ?? { rollback_write(); return false }
+    let needle = std.text.lower(name)
+    if std.text.lower(user.login)!=needle && std.text.lower(user.email)!=needle { rollback_write(); return false }
+    let last = issued_at(scalar("SELECT user_activation_key FROM ${Db.prefix()}users WHERE ID=${account.id}",[])?)
+    let stamp = (now/1000000000).to_u64()
+    if last > 0 && stamp >= last && stamp-last < 60 { rollback_write(); return false }
+    if !send_recovery(site,user,now,false)? { rollback_write(); return false }
+    commit_write()?
+    true
+}
+
+pub fn Recovery.finish(link: Recovery, site: Site, now: i64, password: str) -> bool needs { Db, std.sys.Random, std.sys.Fs } fails { DbError } {
+    let stamp = (now/1000000000).to_u64()
+    if !Db.writable() || password.trim().is_empty() || password.trim()!=password || password.len() > 4096 { return false }
+    if link.owner(stamp,false)?.is_none() { return false }
+    let hash = hash_password(password)?
+    begin_write()?
+    errdefer rollback_write()
+    let id = link.owner(stamp,true)? ?? { rollback_write(); return false }
+    let user = get_user(id)? ?? fail DbError.Missing
+    let _ = Db.query("UPDATE ${Db.prefix()}users SET user_pass=?,user_activation_key='' WHERE ID=$id",[hash])?
+    remove_user_meta(id,"session_tokens")?
+    commit_write()?
+    let mail = Mail {recipient:user.email.clone(),subject:"Your password was changed",
+        body:"The password for ${user.login} on ${site.home} was changed. If this was unexpected, contact the site owner."}
+    let _ = mail.deliver(site,now) ?? false
+    true
+}
+
+pub fn Site.can_join(site: Site) -> bool needs { Db } {
+    Db.writable() && !site.mail_dir.is_empty() && site.option("users_can_register")=="1"
+}
+
+pub fn join_site(site: Site, name: str, email: str, now: i64) -> bool needs { Db, std.sys.Random, std.sys.Fs } fails { DbError } {
+    if !site.can_join() || !valid_login(name) || !clean_email(email) { return false }
+    let role = site.option("default_role")
+    let definitions = unserialize(site.option("${Db.prefix()}user_roles")) ?? return false
+    if !definitions.has(role) { return false }
+    let hash = hash_password(random_alnum(48)?)?
+    begin_write()?
+    errdefer rollback_write()
+    if !Db.sqlite() { let _ = query("SELECT option_id FROM ${Db.prefix()}options WHERE option_name='default_role' FOR UPDATE",[])? }
+    if account_for(name,false)?.is_some() || account_for(email,true)?.is_some() { rollback_write(); return false }
+    let user = User {login:name.clone(),email:email.clone(),name:name.clone(),registered:sql_date(now),slug:unique_user_slug(0,name)?}
+    store_user(site,mut user,object(),hash,[role])?
+    if !send_recovery(site,user,now,true)? { rollback_write(); return false }
+    commit_write()?
+    true
+}
+
+priv fn recovery_from_mail(site: Site, login: str) -> Recovery needs { std.sys.Fs } fails { DbError } {
+    let entries = std.sys.Fs.list(site.mail_dir) ?? fail DbError.Missing
+    for item in entries {
+        let content = std.sys.Fs.read_text(std.path.join(site.mail_dir,item.name)) ?? fail DbError.Missing
+        let marker = "action=rp&key="
+        let pos = content.find(marker) ?? continue
+        if !content.contains("&login=${encode(login)}\r\n") { continue }
+        let start = pos+marker.len()
+        return Recovery {login:login.clone(),key:content[start..start+20].clone()}
+    }
+    fail .Missing
+}
+
+test "recovery is time limited, single use and revokes browser sessions" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("bp-account")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let cfg = Config {sqlite:std.path.join(tmp.path(),"users.sqlite"),prefix:"a_",writable:true,
+            mail_dir:std.path.join(tmp.path(),"outbox"),url:"http://127.0.0.1:8220",demo_password:random_alnum(24)?}
+        prepare_demo(cfg)?
+        provide { SQLite(cfg) } {
+            let site = Site.load(cfg)?
+            let now = std.sys.Clock.wall().ns
+            let stamp = (now/1000000000).to_u64()
+            assert !request_recovery(site,"nobody",now)?
+            assert request_recovery(site,"editor@example.test",now)?
+            assert !request_recovery(site,"editor",now)?
+            let link = recovery_from_mail(site,"editor")?
+            let stored = scalar("SELECT user_activation_key FROM a_users WHERE ID=1",[])?
+            assert !stored.contains(link.key)
+            assert link.matches(stored,stamp)
+            assert !link.matches(stored,stamp-1)
+            assert !link.matches(stored,stamp+86400)
+            assert !link.matches(fast_hash(link.key),stamp)
+            change_session(1,random_alnum(32)?,stamp+100,stamp,"test")?
+            let new_password = random_alnum(24)?
+            assert link.finish(site,now,new_password)?
+            assert user_meta(1,"session_tokens")?.is_empty()
+            assert !link.finish(site,now,random_alnum(24)?)?
+            assert authenticate("editor",cfg.demo_password)?.is_none()
+            assert authenticate("editor",new_password)?.is_some()
+            assert !join_site(site,"River","river@example.test",now)?
+            put_option("users_can_register","1")?
+            site = Site.load(cfg)?
+            let private_dir = site.mail_dir.clone()
+            site.mail_dir = std.path.join(tmp.path(),"users.sqlite")
+            assert !join_site(site,"River","river@example.test",now)?
+            assert account_for("River",false)?.is_none()
+            site.mail_dir = private_dir
+            assert join_site(site,"River","river@example.test",now)?
+            let invite = recovery_from_mail(site,"River")?
+            let id = invite.owner(stamp,false)? ?? fail DbError.Missing
+            let req = Request {}
+            req.identify(site,id)?
+            assert req.can("read") && !req.can("edit_posts")
+            assert !join_site(site,"River","other@example.test",now)?
+        }
+    }
+}
