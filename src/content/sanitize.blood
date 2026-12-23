@@ -1,8 +1,71 @@
 namespace bloodpress
 
-/// Only reconstruct known elements from literal tokens. Strip attributes
-/// and retain the text of unknown elements for roles without unfiltered_html.
-pub fn limited_html(source: str) -> str {
+/// Read quoted or bare HTML attribute values, retaining the first occurrence
+/// of each name. Never replay raw attributes in reconstructed markup.
+pub fn tag_attributes(inside: str) -> Val {
+    let fields = object()
+    let i = inside.find(" ") ?? return fields
+    while i<inside.len() {
+        while i<inside.len() && inside.byte(i)<=32 { i+=1 }
+        let start = i
+        while i<inside.len() && inside.byte(i)>32 && inside.byte(i)!=61 { i+=1 }
+        if i==start { break }
+        let key = std.text.lower(inside[start..i])
+        while i<inside.len() && inside.byte(i)<=32 { i+=1 }
+        if i>=inside.len() || inside.byte(i)!=61 { continue }
+        i+=1
+        while i<inside.len() && inside.byte(i)<=32 { i+=1 }
+        if i>=inside.len() { break }
+        let quote = inside.byte(i)
+        let quoted = quote==34 || quote==39
+        if quoted { i+=1 }
+        let from = i
+        while i<inside.len() {
+            let c = inside.byte(i)
+            if quoted && c==quote || !quoted && c<=32 { break }
+            i+=1
+        }
+        if quoted && i==inside.len() { break }
+        if !fields.has(key) {
+            let value = inside[from..i].clone().replace("&quot;","\"").replace("&#039;","'").replace("&#39;","'")
+                .replace("&lt;","<").replace("&gt;",">").replace("&amp;","&")
+            fields.put(key,text(value))
+        }
+        if quoted { i+=1 }
+        if fields.keys.len()>64 { break }
+    }
+    fields
+}
+
+priv fn safe_address(value: str) -> bool {
+    if value.is_empty() || value.contains("\\") { return false }
+    for c in value.chars() { if c<32 || c==127 { return false } }
+    if value.starts_with("/") && !value.starts_with("//") { return true }
+    let url = std.url.parse(value) ?? return false
+    (url.scheme=="http" || url.scheme=="https") && !url.host.is_empty() && url.userinfo.is_empty()
+}
+
+priv fn limited_image(inside: str) -> str {
+    let attrs = tag_attributes(inside)
+    let url = attrs.str_at("src")
+    if !safe_address(url) { return "" }
+    let out = "<img src=\"${esc(url)}\" alt=\"${esc(attrs.str_at("alt"))}\""
+    for key in ["width","height"] {
+        let n = number(attrs.str_at(key))
+        if n>0 && n<=16384 { out.push(" $key=\"$n\"") }
+    }
+    for cls in attrs.str_at("class").split(" ") {
+        let id = number(std.text.strip_prefix(cls,"wp-image-") ?? "")
+        if id>0 { out.push(" class=\"wp-image-$id\""); break }
+    }
+    out.push(">")
+    out
+}
+
+pub fn limited_html(source: str) -> str { filtered_html(source,false) }
+pub fn limited_post_html(source: str) -> str { filtered_html(source,true) }
+
+priv fn filtered_html(source: str, images: bool) -> str {
     let allowed: Vec<str> = ["p","div","br","hr","h1","h2","h3","h4","h5","h6","ul","ol","li","b","strong","i","em","s","del","ins","code","pre","blockquote","cite","kbd","sup","sub","mark","small","span","figure","figcaption","table","tr","th","td","tbody","thead","tfoot"]
     let out = ""
     let at: u64 = 0
@@ -18,6 +81,15 @@ pub fn limited_html(source: str) -> str {
         let name = std.text.lower(tag[0])
         if allowed.contains(name) {
             if close { out.push("</$name>") } else { out.push("<$name>") }
+        } else if name=="img" && images && !close {
+            out.push(limited_image(inside))
+        } else if name=="a" {
+            if close { out.push("</a>") }
+            else {
+                let href = tag_attributes(inside).str_at("href")
+                if safe_address(href) || href.starts_with("#") { out.push("<a href=\"${esc(href)}\">") }
+                else { out.push("<a>") }
+            }
         } else if inside.starts_with("!-- wp:") || inside.starts_with("!-- /wp:") {
             if inside.ends_with("--") && !inside.contains("<") && !inside.contains("--!") {
                 out.push("<$inside>")
@@ -31,4 +103,12 @@ pub fn limited_html(source: str) -> str {
 test "limited author markup retains paragraphs and inline emphasis" {
     assert limited_html("<p class=\"lead\">New <em>issue</em></p>") == "<p>New <em>issue</em></p>"
     assert limited_html("<p>3 < 4") == "<p>3 &lt; 4"
+}
+
+test "unprivileged writers keep media and links with only validated attributes" {
+    let source = r#"<img alt='Sea &amp; sky' src='/uploads/blue.png' width='340' class='wp-image-9' style='float:left'>"#
+    assert limited_post_html(source) == r#"<img src="/uploads/blue.png" alt="Sea &amp; sky" width="340" class="wp-image-9">"#
+    assert limited_html(source).is_empty()
+    assert limited_post_html("<img src=\"data:text/plain,hello\">").is_empty()
+    assert limited_post_html("<a href='https://example.test/news'>News</a>") == "<a href=\"https://example.test/news\">News</a>"
 }

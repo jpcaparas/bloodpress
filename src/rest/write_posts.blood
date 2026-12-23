@@ -78,8 +78,8 @@ pub fn prepare_post(mut p: Post, args: Val, site: Site, req: Request) -> Option<
     if args.has("excerpt") { p.excerpt = args.raw_field("excerpt") }
     if !req.can("unfiltered_html") {
         if args.has("title") { p.title = strip_tags(p.title) }
-        if args.has("content") { p.content = limited_html(p.content) }
-        if args.has("excerpt") { p.excerpt = limited_html(p.excerpt) }
+        if args.has("content") { p.content = limited_post_html(p.content) }
+        if args.has("excerpt") { p.excerpt = limited_post_html(p.excerpt) }
     }
     if args.has("password") { p.password = args.str_at("password") }
     if args.flag("sticky") && !p.password.is_empty() {
