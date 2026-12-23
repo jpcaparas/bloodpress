@@ -1,0 +1,38 @@
+namespace bloodpress
+
+/// Offline installation. Never expose the browser installer or put the first
+/// password in a process argument. Reusing the command cannot overwrite a site.
+pub fn create_site(cfg: Config, args: Vec<str>) -> u8 needs { Db, std.sys.Clock, std.sys.Random, std.sys.Stdio, std.sys.Fs, std.sys.Env } fails { DbError } {
+    if args.len()!=5 {
+        std.sys.Stdio.eprintln("Use bloodpress site create USER EMAIL \"Site title\".")
+        return 1
+    }
+    if !cfg.writable || !site_address(cfg.url) {
+        std.sys.Stdio.eprintln("Choose an empty database, set BP_WRITE=1 and set BP_URL to the full site address.")
+        return 1
+    }
+    if !(install_state()? is .Empty) {
+        std.sys.Stdio.eprintln("Site tables already exist with this prefix. Check the database and BP_TABLE_PREFIX.")
+        return 1
+    }
+    let url=no_slash(cfg.url)
+    let form=SiteSetup {title:strip_tags(args[4]).trim(),login:args[2].trim(),name:args[2].trim(),email:args[3].trim(),public_site:false}
+    let password=secret("BP_ADMIN_PASSWORD") ?? {
+        std.sys.Stdio.eprintln("Check BP_ADMIN_PASSWORD_FILE. Use one readable file or let Bloodpress create a password.")
+        return 1
+    }
+    let generated=password.is_empty()
+    if generated { password=random_token(24)? }
+    let problem=form.problem(password)
+    if !problem.is_empty() {
+        std.sys.Stdio.eprintln(problem)
+        return 1
+    }
+    let encoded=hash_password(password)?
+    begin_site(url,form,encoded,now_sql())?
+    let _=Db.query("COMMIT",[])?
+    std.sys.Stdio.eprintln("Site created. Sign in at $url/wp-admin/ as ${form.login}.")
+    if generated { std.sys.Stdio.eprintln("Administrator password (shown once): $password") }
+    std.sys.Stdio.eprintln("Search engine indexing starts off. Review Settings before launch.")
+    0
+}

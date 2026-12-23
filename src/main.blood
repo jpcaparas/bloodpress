@@ -164,6 +164,12 @@ pub fn main() -> u8 {
             }
             cfg.assets=asset_directory()
             if action=="doctor" { return provide { std.tasks.Tasks = std.tasks.PoolTasks } { doctor(cfg)? } }
+            if command=="site" && args.get_cloned(1)==.Some("create") {
+                return try {
+                    if cfg.sqlite.is_empty() { provide { MySQL(cfg) } { create_site(cfg,args)? } }
+                    else { provide { SQLite(cfg) } { create_site(cfg,args)? } }
+                } catch { e => { db_problem(e); 1u8 } }
+            }
             if command == "demo-password" {
                 reset_demo_password(cfg)?
             } else if command == "serve" || command == "demo" || command == "install" {
