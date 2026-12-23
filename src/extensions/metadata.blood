@@ -4,7 +4,7 @@ priv fn metadata_source(kind: str) -> bool {
     match kind { "post" | "user" | "comment" | "term" => true, _ => false }
 }
 
-priv fn Machine.metadata_read(mut vm: Machine, kind: str, id: u64, key: str, single: bool, exists: bool) -> Val needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+priv fn Machine.metadata_read(mut vm: Machine, kind: str, id: u64, key: str, single: bool, exists: bool) -> Val needs { PhpHost } fails { PhpError } {
     if id==0 || !metadata_source(kind) { return boolean(false) }
     let pre = vm.apply("get_${kind}_metadata",arr([null(),uint(id),text(key),boolean(single),text(kind)]),true)?
     if !(pre.kind is .Null) {
@@ -36,7 +36,7 @@ priv fn Machine.metadata_read(mut vm: Machine, kind: str, id: u64, key: str, sin
     result
 }
 
-priv fn Machine.user_option(mut vm: Machine, name: str, args: Val) -> Val needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+priv fn Machine.user_option(mut vm: Machine, name: str, args: Val) -> Val needs { PhpHost } fails { PhpError } {
     let read = name=="get_user_option"
     let remove = name=="delete_user_option"
     let key = args.at(if read { 0 } else { 1 }).php_string()
@@ -62,7 +62,7 @@ priv fn Machine.user_option(mut vm: Machine, name: str, args: Val) -> Val needs 
     vm.metadata_write(action,"user",id,field,value,null())?
 }
 
-priv fn Machine.metadata_write(mut vm: Machine, operation: str, kind: str, id: u64, key: str, input: Val, extra: Val) -> Val needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+priv fn Machine.metadata_write(mut vm: Machine, operation: str, kind: str, id: u64, key: str, input: Val, extra: Val) -> Val needs { PhpHost } fails { PhpError } {
     if !metadata_source(kind) || key.is_empty() || id==0 || !Db.writable() { return boolean(false) }
     let table = "${Db.prefix()}${kind}meta"
     let id_field = if kind=="user" { "umeta_id" } else { "meta_id" }
@@ -118,7 +118,7 @@ priv fn Machine.metadata_write(mut vm: Machine, operation: str, kind: str, id: u
     boolean(true)
 }
 
-pub fn Machine.metadata_api(mut vm: Machine, name: str, args: Val) -> Option<Val> needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+pub fn Machine.metadata_api(mut vm: Machine, name: str, args: Val) -> Option<Val> needs { PhpHost } fails { PhpError } {
     if name=="get_post_custom" || name=="get_post_custom_keys" || name=="get_post_custom_values" {
         let values=name=="get_post_custom_values"
         let id=vm.post_id(args.at(if values { 1 } else { 0 }))
@@ -152,7 +152,7 @@ test "plugin metadata uses multiple rows, sanitization and per-site options" {
         defer std.r#test.TempDir.close_quiet(move tmp)
         let cfg=Config {sqlite:"${tmp.path()}/site.sqlite",prefix:"journal_",writable:true,demo_password:"example for tests",url:"http://journal.test"}
         prepare_demo(cfg)?
-        provide { SQLite(cfg) } {
+        provide { PluginTransport.Offline, SQLite(cfg) } {
             let vm=Machine.for_site(Site.load(cfg)?,Request {user_id:1},cfg)
             let values=vm.run_source(r#"<?php
                 add_filter('sanitize_post_meta_ink','strtolower');

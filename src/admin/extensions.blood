@@ -29,7 +29,7 @@ priv fn extension_preview(ext: Extension, site: Site, content: str) -> str needs
     "<div class=\"sample generic-sample\" aria-hidden=\"true\">${icon("themes")}</div>"
 }
 
-pub fn Machine.manage_extensions(mut vm: Machine, keys: SigningKeys) -> http.Response needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError, DbError } {
+pub fn Machine.manage_extensions(mut vm: Machine, keys: SigningKeys) -> http.Response needs { PhpHost } fails { PhpError, DbError } {
     let theme = vm.req.path == "/wp-admin/themes.php"
     let label = if theme { "Themes" } else { "Plugins" }
     let section = if theme { "themes" } else { "plugins" }

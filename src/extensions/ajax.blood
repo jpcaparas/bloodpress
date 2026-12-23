@@ -1,6 +1,6 @@
 namespace bloodpress
 
-pub fn Machine.ajax_response(mut vm: Machine) -> http.Response needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+pub fn Machine.ajax_response(mut vm: Machine) -> http.Response needs { PhpHost } fails { PhpError } {
     let key=vm.req.get("action")
     if key.is_empty() || key.len()>255 { return html(400,"0") }
     let tag=if vm.req.user_id==0 { "wp_ajax_nopriv_$key" } else { "wp_ajax_$key" }
@@ -30,7 +30,7 @@ priv fn Machine.json_exit(mut vm: Machine, name: str, args: Val) -> Val fails { 
     null()
 }
 
-pub fn Machine.ajax_api(mut vm: Machine, name: str, args: Val) -> Option<Val> needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+pub fn Machine.ajax_api(mut vm: Machine, name: str, args: Val) -> Option<Val> needs { PhpHost } fails { PhpError } {
     let result=match name {
         "wp_send_json" | "wp_send_json_success" | "wp_send_json_error" => vm.json_exit(name,args)?
         "status_header" => { let _=vm.response_code(args.at(0).int()); null() }

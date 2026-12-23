@@ -86,7 +86,7 @@ priv fn PhpJson.reject(mut state: PhpJson, code: u64) {
     state.output.push(if code==7 { "0" } else { "null" })
 }
 
-priv fn Machine.json_write(mut vm: Machine, value: Val, mut state: PhpJson, depth: u64) needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+priv fn Machine.json_write(mut vm: Machine, value: Val, mut state: PhpJson, depth: u64) needs { PhpHost } fails { PhpError } {
     if state.remaining==0 || state.output.len()>16777216 { fail vm.error("JSON value too large") }
     state.remaining-=1
     let flags=state.flags
@@ -164,7 +164,7 @@ priv fn Machine.json_import(mut vm: Machine, value: Val, arrays: bool, mut state
     out
 }
 
-pub fn Machine.json_api(mut vm: Machine, name: str, args: Val) -> Val needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+pub fn Machine.json_api(mut vm: Machine, name: str, args: Val) -> Val needs { PhpHost } fails { PhpError } {
     let previous=number(vm.data.str_at("json_error"))
     if name=="json_last_error" { return uint(previous) }
     if name=="json_last_error_msg" { return text(json_problem(previous)) }

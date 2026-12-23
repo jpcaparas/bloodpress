@@ -26,7 +26,7 @@ test "a plugin activation and a theme selection survive new requests" {
         "#)?
         std.sys.write_text("$theme/header.php","<header><?php bloginfo('name'); ?></header>")?
         std.sys.write_text("$theme/item.php","<h2><?php the_title(); ?></h2>")?
-        provide { SQLite(cfg) } {
+        provide { PluginTransport.Offline, SQLite(cfg) } {
             let site = Site.load(cfg)?
             let vm = Machine.for_site(site,Request {},cfg)
             let installed = plugins(site,cfg.content)
@@ -36,7 +36,7 @@ test "a plugin activation and a theme selection survive new requests" {
             assert choices.len() == 2
             vm.switch_theme(choices[1])?
         }
-        provide { SQLite(cfg) } {
+        provide { PluginTransport.Offline, SQLite(cfg) } {
             let site = Site.load(cfg)?
             assert site.option("stylesheet") == "harbour"
             assert site.active_plugins() == ["marker.php"]

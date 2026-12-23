@@ -43,7 +43,7 @@ pub fn php_sort_order(a: Val, b: Val, flags: i64) -> i64 {
 
 /// Sort only the indices, keeping the input immutable until the last
 /// comparison. Choosing the left run on ties preserves insertion order.
-pub fn Machine.sorted_indices(mut vm: Machine, list: Val, keys: bool, flags: i64, callback: Val, descending: bool) -> Vec<u64> needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+pub fn Machine.sorted_indices(mut vm: Machine, list: Val, keys: bool, flags: i64, callback: Val, descending: bool) -> Vec<u64> needs { PhpHost } fails { PhpError } {
     let size=list.items.len()
     let order: Vec<u64>=[]
     for i in 0..size { order.push(i) }
@@ -77,7 +77,7 @@ pub fn Machine.sorted_indices(mut vm: Machine, list: Val, keys: bool, flags: i64
     order
 }
 
-priv fn Machine.walk_array(mut vm: Machine, fields: Val, cb: Val, extra: Val, recursive: bool, depth: u64) -> Val needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+priv fn Machine.walk_array(mut vm: Machine, fields: Val, cb: Val, extra: Val, recursive: bool, depth: u64) -> Val needs { PhpHost } fails { PhpError } {
     if depth>64 { fail vm.error("Nested array is too deep to traverse") }
     let result=fields.clone()
     for i in 0..fields.items.len() {
@@ -95,7 +95,7 @@ priv fn Machine.walk_array(mut vm: Machine, fields: Val, cb: Val, extra: Val, re
     result
 }
 
-pub fn Machine.sort_api(mut vm: Machine, name: str, args: Arguments) -> Option<Val> needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+pub fn Machine.sort_api(mut vm: Machine, name: str, args: Arguments) -> Option<Val> needs { PhpHost } fails { PhpError } {
     match name {
         "strnatcmp" | "strnatcasecmp" => return .Some(integer(php_sort_order(args.items.at(0),args.items.at(1),if name=="strnatcmp" { 6 } else { 14 })))
         "array_walk" | "array_walk_recursive" => {

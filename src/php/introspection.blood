@@ -296,7 +296,7 @@ pub fn intrinsic(name: str) -> bool {
         "the_date" | "the_excerpt" | "the_id" | "the_modified_date" => true
         "the_modified_time" | "the_permalink" | "the_post" | "the_post_navigation" => true
         "the_posts_navigation" | "the_tags" | "the_time" | "the_title" => true
-        "the_title_attribute" | "time" | "trailingslashit" | "translate" => true
+        "the_title_attribute" | "trailingslashit" | "translate" => true
         "trim" | "unregister_nav_menu" | "unregister_sidebar" | "unserialize" => true
         "untrailingslashit" | "update_option" | "vprintf" | "vsprintf" => true
         "wp_body_open" | "wp_date" | "wp_dequeue_script" | "wp_dequeue_style" => true

@@ -35,7 +35,7 @@ pub fn Machine.report_log(vm: Machine) needs { std.sys.Stdio } {
     if !vm.log.is_empty() { std.sys.Stdio.eprintln(vm.log.trim()) }
 }
 
-priv fn Machine.user_notice(mut vm: Machine, message: str, level: i64) -> Val needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+priv fn Machine.user_notice(mut vm: Machine, message: str, level: i64) -> Val needs { PhpHost } fails { PhpError } {
     if level!=256 && level!=512 && level!=1024 && level!=16384 { fail vm.error("Invalid user error level") }
     let loc=vm.error(message)
     let info=obj([("type",integer(level)),("message",text(message)),("file",text(loc.file)),("line",uint(loc.line))]).php_array()
@@ -54,7 +54,7 @@ priv fn Machine.user_notice(mut vm: Machine, message: str, level: i64) -> Val ne
     boolean(true)
 }
 
-pub fn Machine.diagnostic_api(mut vm: Machine, name: str, args: Val) -> Option<Val> needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+pub fn Machine.diagnostic_api(mut vm: Machine, name: str, args: Val) -> Option<Val> needs { PhpHost } fails { PhpError } {
     let result=match name {
         "debug_backtrace" => vm.backtrace(if args.items.is_empty() { 1 } else { args.at(0).int() },number(args.at(1).data))
         "error_reporting" => {

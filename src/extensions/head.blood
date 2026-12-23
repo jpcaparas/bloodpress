@@ -13,7 +13,7 @@ priv fn Machine.print_inline(mut vm: Machine, group: str, key: str, position: st
     vm.write("</$tag>\n")?
 }
 
-priv fn Machine.print_asset(mut vm: Machine, group: str, handle: str, footer: bool, depth: u64) needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+priv fn Machine.print_asset(mut vm: Machine, group: str, handle: str, footer: bool, depth: u64) needs { PhpHost } fails { PhpError } {
     if depth > 64 || vm.data.get("printed_$group").has(handle) { return }
     let item = vm.data.get(group).get(handle)
     if item.items.is_empty() { return }
@@ -51,12 +51,12 @@ priv fn Machine.print_asset(mut vm: Machine, group: str, handle: str, footer: bo
     vm.print_inline(group,handle,"after")?
 }
 
-pub fn Machine.print_assets(mut vm: Machine, group: str, footer: bool) needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+pub fn Machine.print_assets(mut vm: Machine, group: str, footer: bool) needs { PhpHost } fails { PhpError } {
     let queue = vm.data.get("enqueue_$group")
     for key in queue.keys { vm.print_asset(group,key,footer,0)? }
 }
 
-pub fn Machine.theme_head(mut vm: Machine) needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+pub fn Machine.theme_head(mut vm: Machine) needs { PhpHost } fails { PhpError } {
     vm.action("wp_enqueue_scripts")?
     vm.action("enqueue_block_assets")?
     if vm.data.get("supports").has("title-tag") {
@@ -94,7 +94,7 @@ pub fn Machine.web_response(mut vm: Machine) -> http.Response {
     vm.with_php_headers(move response)
 }
 
-pub fn Machine.script_tag_api(mut vm: Machine, name: str, args: Val) -> Option<Val> needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+pub fn Machine.script_tag_api(mut vm: Machine, name: str, args: Val) -> Option<Val> needs { PhpHost } fails { PhpError } {
     let inline=match name {
         "wp_print_inline_script_tag" | "wp_get_inline_script_tag" => true
         "wp_print_script_tag" | "wp_get_script_tag" | "wp_sanitize_script_attributes" => false

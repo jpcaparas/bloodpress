@@ -117,7 +117,7 @@ priv fn set_operation(name: str, args: Val) -> Val {
     out
 }
 
-priv fn Machine.array_map_values(mut vm: Machine, args: Val) -> Val needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+priv fn Machine.array_map_values(mut vm: Machine, args: Val) -> Val needs { PhpHost } fails { PhpError } {
     let callback=args.at(0)
     let keep=args.items.len()==2
     let out=array()
@@ -135,7 +135,7 @@ priv fn Machine.array_map_values(mut vm: Machine, args: Val) -> Val needs { Db, 
     out
 }
 
-pub fn Machine.array_api(mut vm: Machine, name: str, args: Arguments) -> Option<Val> needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+pub fn Machine.array_api(mut vm: Machine, name: str, args: Arguments) -> Option<Val> needs { PhpHost } fails { PhpError } {
     if !name.starts_with("array_") {
         return match name {
             "reset" | "key" | "current" | "pos" | "end" | "next" | "prev" => .Some(vm.array_position(name,args))

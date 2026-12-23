@@ -25,11 +25,11 @@ pub fn Machine.list_constructor(mut vm: Machine, table: Val, input: Val) {
     if !vm.cells[id].has("items") { vm.cells[id].put("items",array()) }
 }
 
-priv fn Machine.list_call(mut vm: Machine, table: Val, key: str, args: Val) -> Val needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+priv fn Machine.list_call(mut vm: Machine, table: Val, key: str, args: Val) -> Val needs { PhpHost } fails { PhpError } {
     vm.invoke(arr([table.clone(),text(key)]),args)?
 }
 
-priv fn Machine.table_columns(mut vm: Machine, table: Val) -> Val needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+priv fn Machine.table_columns(mut vm: Machine, table: Val) -> Val needs { PhpHost } fails { PhpError } {
     let id=number(table.data)
     let columns=vm.cells[id].get("_column_headers")
     if columns.items.len()>=4 { return columns }
@@ -55,7 +55,7 @@ priv fn Machine.table_columns(mut vm: Machine, table: Val) -> Val needs { Db, st
     columns
 }
 
-priv fn Machine.list_heading(mut vm: Machine, table: Val) needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+priv fn Machine.list_heading(mut vm: Machine, table: Val) needs { PhpHost } fails { PhpError } {
     let info=vm.list_call(table,"get_column_info",array())?
     let columns=info.at(0)
     let sorting=info.at(2)
@@ -76,7 +76,7 @@ priv fn Machine.list_heading(mut vm: Machine, table: Val) needs { Db, std.sys.Fs
     }
 }
 
-priv fn Machine.list_cells(mut vm: Machine, table: Val, item: Val) needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+priv fn Machine.list_cells(mut vm: Machine, table: Val, item: Val) needs { PhpHost } fails { PhpError } {
     let info=vm.list_call(table,"get_column_info",array())?
     let columns=info.at(0)
     let primary=info.at(3)
@@ -100,7 +100,7 @@ priv fn Machine.list_cells(mut vm: Machine, table: Val, item: Val) needs { Db, s
     }
 }
 
-priv fn Machine.list_actions(mut vm: Machine, table: Val, which: str) needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+priv fn Machine.list_actions(mut vm: Machine, table: Val, which: str) needs { PhpHost } fails { PhpError } {
     let screen=vm.deref(vm.cells[number(table.data)].get("screen")).str_at("id")
     let options=vm.list_call(table,"get_bulk_actions",array())?
     options=vm.apply("bulk_actions-$screen",arr([options]),true)?
@@ -131,7 +131,7 @@ priv fn Machine.table_pager(mut vm: Machine, table: Val) fails { PhpError } {
     vm.write("</nav>")?
 }
 
-priv fn Machine.show_table(mut vm: Machine, table: Val) needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+priv fn Machine.show_table(mut vm: Machine, table: Val) needs { PhpHost } fails { PhpError } {
     let _=vm.list_call(table,"display_tablenav",arr([text("top")]))?
     let classes=vm.list_call(table,"get_table_classes",array())?
     let names: Vec<str>=[]
@@ -144,7 +144,7 @@ priv fn Machine.show_table(mut vm: Machine, table: Val) needs { Db, std.sys.Fs, 
     let _=vm.list_call(table,"display_tablenav",arr([text("bottom")]))?
 }
 
-pub fn Machine.list_method(mut vm: Machine, table: Val, key: str, args: Val) -> Val needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+pub fn Machine.list_method(mut vm: Machine, table: Val, key: str, args: Val) -> Val needs { PhpHost } fails { PhpError } {
     if !(table.kind is .Handle) { fail vm.error("List tables require an instance") }
     let id=number(table.data)
     let a=args.at(0)

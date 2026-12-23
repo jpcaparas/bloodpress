@@ -58,7 +58,7 @@ pub fn Machine.exception_method(mut vm: Machine, receiver: Val, key: str, args: 
     .Some(value)
 }
 
-pub fn Machine.handle_exception(mut vm: Machine) needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+pub fn Machine.handle_exception(mut vm: Machine) needs { PhpHost } fails { PhpError } {
     if !(vm.flow is .Throw) { return }
     let e=vm.result.clone()
     if vm.exception_handlers.is_empty() || !vm.exception_handlers[vm.exception_handlers.len()-1].truth() {

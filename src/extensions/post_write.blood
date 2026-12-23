@@ -20,7 +20,7 @@ priv fn post_from_fields(mut p: Post, data: Val) {
     if p.id==0 { p.guid=data.str_at("guid") }
 }
 
-pub fn Machine.post_transition(mut vm: Machine, post: Val, current: str, previous: str) needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+pub fn Machine.post_transition(mut vm: Machine, post: Val, current: str, previous: str) needs { PhpHost } fails { PhpError } {
     let fields=vm.deref(post)
     let kind=fields.str_at("post_type")
     let _=vm.apply("transition_post_status",arr([text(current),text(previous),post.clone()]),false)?
@@ -28,7 +28,7 @@ pub fn Machine.post_transition(mut vm: Machine, post: Val, current: str, previou
     let _=vm.apply("${current}_$kind",arr([fields.get("ID"),post.clone(),text(previous)]),false)?
 }
 
-pub fn Machine.post_saved(mut vm: Machine, p: Post, before: Post, fire_after: bool) needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+pub fn Machine.post_saved(mut vm: Machine, p: Post, before: Post, fire_after: bool) needs { PhpHost } fails { PhpError } {
     if !vm.cache.is_empty() && !vm.data.get("wp_suspend_cache_invalidation").truth() {
         let _=vm.cache_touch("posts")
     }
@@ -56,7 +56,7 @@ pub fn Machine.post_saved(mut vm: Machine, p: Post, before: Post, fire_after: bo
 /// The PHP insert API receives slashed fields. Merge updates over a fresh
 /// database record and expose the original input to insert filters. Storage
 /// uses unslashed values, just as the REST and desk writers do.
-priv fn Machine.write_php_post(mut vm: Machine, args: Val, require_id: bool) -> Val needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+priv fn Machine.write_php_post(mut vm: Machine, args: Val, require_id: bool) -> Val needs { PhpHost } fails { PhpError } {
     let errors=args.at(1).truth()
     if !Db.writable() { return vm.post_write_error(errors,"db_insert_error","This site is read-only.") }
     let original=vm.deref(args.at(0)).php_array()
@@ -118,7 +118,7 @@ priv fn Machine.write_php_post(mut vm: Machine, args: Val, require_id: bool) -> 
     uint(saved.id)
 }
 
-pub fn Machine.post_write_api(mut vm: Machine, name: str, args: Val) -> Option<Val> needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+pub fn Machine.post_write_api(mut vm: Machine, name: str, args: Val) -> Option<Val> needs { PhpHost } fails { PhpError } {
     let result=match name {
         "wp_insert_post" | "wp_update_post" => vm.write_php_post(args,name=="wp_update_post")?
         "wp_transition_post_status" => {
@@ -144,7 +144,7 @@ test "plugin post writes persist unslashed content and dispatch insert and updat
         defer std.r#test.TempDir.close_quiet(move tmp)
         let cfg=Config {sqlite:"${tmp.path()}/site.sqlite",prefix:"journal_",writable:true,demo_password:"example for tests",url:"http://journal.test"}
         prepare_demo(cfg)?
-        provide { SQLite(cfg) } {
+        provide { PluginTransport.Offline, SQLite(cfg) } {
             let req=Request {user_id:1,now:std.sys.Clock.wall().ns}
             let vm=Machine.for_site(Site.load(cfg)?,req,cfg)
             let saved=vm.run_source(r#"<?php

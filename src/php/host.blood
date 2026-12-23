@@ -1,0 +1,13 @@
+namespace bloodpress
+
+/// Services available to the PHP evaluator. Only the configured site
+/// transport can open an outbound connection.
+pub bundle PhpHost = { Db, std.sys.Fs, std.sys.Clock, std.sys.Random, PluginTransport }
+
+pub shareable service PluginTransport {
+    fn send(origins: str, request: http.ClientRequest) -> Option<http.ClientResponse>
+}
+
+pub layer PluginTransport.Offline: PluginTransport {
+    fn send(_origins: str, _request: http.ClientRequest) -> Option<http.ClientResponse> { .None }
+}

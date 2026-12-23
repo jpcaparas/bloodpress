@@ -23,7 +23,7 @@ pub fn Site.image_option(site: Site, name: str) -> Option<Val> {
     .None
 }
 
-pub fn Machine.intermediate_sizes(mut vm: Machine) -> Val needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+pub fn Machine.intermediate_sizes(mut vm: Machine) -> Val needs { PhpHost } fails { PhpError } {
     let out=array()
     for spec in vm.site.picture_sizes() {
         if spec.key=="1536x1536" || spec.key=="2048x2048" { continue }
@@ -55,7 +55,7 @@ priv fn image_bounds(args: Val) -> Val {
     arr([uint(0),uint(0),uint(left),uint(top),uint(x),uint(y),uint(cw),uint(ch)])
 }
 
-pub fn Machine.image_sizes_api(mut vm: Machine, name: str, args: Val) -> Option<Val> needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+pub fn Machine.image_sizes_api(mut vm: Machine, name: str, args: Val) -> Option<Val> needs { PhpHost } fails { PhpError } {
     let result=match name {
         "get_intermediate_image_sizes" => strings(vm.intermediate_sizes()?.keys)
         "wp_get_registered_image_subsizes" => vm.intermediate_sizes()?

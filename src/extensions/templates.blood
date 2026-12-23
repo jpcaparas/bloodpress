@@ -46,7 +46,7 @@ pub fn Machine.locate(vm: Machine, names: Vec<str>) -> str needs { std.sys.Fs } 
     ""
 }
 
-pub fn Machine.load_template(mut vm: Machine, file: str, once: bool, args: Val) -> Val needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+pub fn Machine.load_template(mut vm: Machine, file: str, once: bool, args: Val) -> Val needs { PhpHost } fails { PhpError } {
     if file.is_empty() { return boolean(false) }
     if vm.frames.len() >= 128 { fail vm.error("Template depth exceeded") }
     let frame = PhpFrame {name:"load_template"}
@@ -74,7 +74,7 @@ pub fn Machine.front_page(vm: Machine) -> bool {
     !vm.archive.single && vm.archive.heading.is_empty()
 }
 
-pub fn Machine.render_theme(mut vm: Machine) -> bool needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+pub fn Machine.render_theme(mut vm: Machine) -> bool needs { PhpHost } fails { PhpError } {
     let names = vm.archive.templates(vm.front_page(),vm.searching())
     if vm.archive.single && !vm.archive.missing && !vm.archive.posts.is_empty() {
         let file = post_meta(vm.archive.posts[0].id,"_wp_page_template") ?? fail vm.error("Could not load template setting")
@@ -94,7 +94,7 @@ pub fn Machine.render_theme(mut vm: Machine) -> bool needs { Db, std.sys.Fs, std
     true
 }
 
-pub fn Machine.template_api(mut vm: Machine, name: str, args: Val) -> Option<Val> needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+pub fn Machine.template_api(mut vm: Machine, name: str, args: Val) -> Option<Val> needs { PhpHost } fails { PhpError } {
     let a = args.at(0)
     let b = args.at(1)
     let result = match name {

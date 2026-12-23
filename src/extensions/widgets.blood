@@ -11,7 +11,7 @@ pub fn Machine.widget_factory(mut vm: Machine) -> Val {
     factory
 }
 
-pub fn Machine.factory_method(mut vm: Machine, receiver: Val, key: str, args: Val) -> Val needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+pub fn Machine.factory_method(mut vm: Machine, receiver: Val, key: str, args: Val) -> Val needs { PhpHost } fails { PhpError } {
     let a=args.at(0)
     let slot=number(receiver.data)
     let widgets=vm.cells[slot].get("widgets").php_array()
@@ -38,7 +38,7 @@ pub fn Machine.factory_method(mut vm: Machine, receiver: Val, key: str, args: Va
     }
 }
 
-pub fn Machine.widget_method(mut vm: Machine, receiver: Val, key: str, args: Val) -> Val needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+pub fn Machine.widget_method(mut vm: Machine, receiver: Val, key: str, args: Val) -> Val needs { PhpHost } fails { PhpError } {
     if !(receiver.kind is .Handle) { fail vm.error("Widget requires an object") }
     let id=number(receiver.data)
     let a=args.at(0)
@@ -91,13 +91,13 @@ pub fn Machine.widget_method(mut vm: Machine, receiver: Val, key: str, args: Val
     }
 }
 
-priv fn Machine.sidebar_map(mut vm: Machine) -> Val needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+priv fn Machine.sidebar_map(mut vm: Machine) -> Val needs { PhpHost } fails { PhpError } {
     let map=vm.options_api("get_option",arr([text("sidebars_widgets"),array()]))?.php_array()
     map.drop_key("array_version")
     vm.apply("sidebars_widgets",arr([map]),true)?
 }
 
-priv fn Machine.display_widget(mut vm: Machine, target: Val, index: str, settings: Val, area: Val, direct: bool) -> bool needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+priv fn Machine.display_widget(mut vm: Machine, target: Val, index: str, settings: Val, area: Val, direct: bool) -> bool needs { PhpHost } fails { PhpError } {
     let widget=vm.deref(target)
     let id=widget.str_at("id_base")
     let class=widget.get("widget_options").str_at("classname")
@@ -129,7 +129,7 @@ priv fn Machine.display_widget(mut vm: Machine, target: Val, index: str, setting
     true
 }
 
-pub fn Machine.widget_api(mut vm: Machine, name: str, args: Val) -> Option<Val> needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+pub fn Machine.widget_api(mut vm: Machine, name: str, args: Val) -> Option<Val> needs { PhpHost } fails { PhpError } {
     let a=args.at(0)
     let value=match name {
         "register_widget" | "unregister_widget" => {

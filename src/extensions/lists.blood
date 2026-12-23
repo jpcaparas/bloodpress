@@ -2,7 +2,7 @@ namespace bloodpress
 
 /// Stable passes from the least significant column to the most significant
 /// support mixed directions without reordering rows tied on every field.
-priv fn Machine.list_sort(mut vm: Machine, args: Val) -> Val needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+priv fn Machine.list_sort(mut vm: Machine, args: Val) -> Val needs { PhpHost } fails { PhpError } {
     let list=args.at(0)
     let fields=args.at(1)
     if !fields.truth() { return list }
@@ -27,7 +27,7 @@ priv fn Machine.list_sort(mut vm: Machine, args: Val) -> Val needs { Db, std.sys
     list
 }
 
-pub fn Machine.list_api(mut vm: Machine, name: str, args: Val) -> Option<Val> needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+pub fn Machine.list_api(mut vm: Machine, name: str, args: Val) -> Option<Val> needs { PhpHost } fails { PhpError } {
     let result=match name {
         "wp_list_sort" => vm.list_sort(args)?
         "wp_array_slice_assoc" => {

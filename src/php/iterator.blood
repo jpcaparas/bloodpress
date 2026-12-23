@@ -17,7 +17,7 @@ pub fn php_index(key: str) -> Val {
     if key=="$n" { integer(n) } else { text(key) }
 }
 
-pub fn Machine.step_iterator(mut vm: Machine, mut cursor: PhpIterator) -> bool needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+pub fn Machine.step_iterator(mut vm: Machine, mut cursor: PhpIterator) -> bool needs { PhpHost } fails { PhpError } {
     vm.spend()?
     if cursor.source.kind is .Handle {
         if vm.is_a(cursor.source,"IteratorAggregate") {
@@ -55,7 +55,7 @@ pub fn Machine.step_iterator(mut vm: Machine, mut cursor: PhpIterator) -> bool n
     vm.flow is .Normal
 }
 
-pub fn Machine.iterator_array(mut vm: Machine, source: Val, preserve: bool, count: bool) -> Val needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+pub fn Machine.iterator_array(mut vm: Machine, source: Val, preserve: bool, count: bool) -> Val needs { PhpHost } fails { PhpError } {
     let cursor = PhpIterator {source:source.clone()}
     let out = array()
     while vm.step_iterator(mut cursor)? {

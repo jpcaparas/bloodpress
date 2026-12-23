@@ -65,7 +65,7 @@ priv fn properties(p: Post, info: PostInfo, site: Site, req: Request) -> str nee
     out
 }
 
-pub fn editor_page(site: Site, req: Request, mut vm: Machine) -> http.Response needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { DbError, PhpError } {
+pub fn editor_page(site: Site, req: Request, mut vm: Machine) -> http.Response needs { PhpHost } fails { DbError, PhpError } {
     let creating = req.path == "/wp-admin/post-new.php"
     let kind = if req.get("post_type") == "page" { "page" } else { "post" }
     let p = if creating { new_post(site,kind,req.user_id,req.now) }

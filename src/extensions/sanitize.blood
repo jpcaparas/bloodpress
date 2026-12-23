@@ -104,7 +104,7 @@ pub fn filtered_markup(source: str, rules: Val, protocols: Val) -> str {
     out
 }
 
-pub fn Machine.sanitize_api(mut vm: Machine, name: str, args: Val) -> Option<Val> needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+pub fn Machine.sanitize_api(mut vm: Machine, name: str, args: Val) -> Option<Val> needs { PhpHost } fails { PhpError } {
     match name {
         "sanitize_text_field" | "sanitize_textarea_field" => {
             let value=args.at(0)
@@ -178,7 +178,7 @@ test "PHP markup policy handles stripped URLs and form attributes" {
     }
 }
 
-priv fn Machine.map_fields(mut vm: Machine, value: Val, callback: Val, depth: u64) -> Val needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+priv fn Machine.map_fields(mut vm: Machine, value: Val, callback: Val, depth: u64) -> Val needs { PhpHost } fails { PhpError } {
     if depth>=96 { fail vm.error("Value is recursive or nested too deeply") }
     if !(value.kind is .Handle | .Array | .Object) { return vm.invoke(callback,arr([value.clone()]))? }
     let out=vm.deref(value)

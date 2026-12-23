@@ -49,7 +49,7 @@ priv fn Machine.change_box(mut vm: Machine, screen: Val, context: str, requested
     vm.store_global("wp_meta_boxes",all)
 }
 
-pub fn Machine.show_boxes(mut vm: Machine, screen: Val, context: str, subject: Val) -> u64 needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+pub fn Machine.show_boxes(mut vm: Machine, screen: Val, context: str, subject: Val) -> u64 needs { PhpHost } fails { PhpError } {
     let page=vm.box_screen(screen)
     let groups=vm.get_global("wp_meta_boxes").get(page).get(context)
     let total=0u64
@@ -74,14 +74,14 @@ pub fn Machine.show_boxes(mut vm: Machine, screen: Val, context: str, subject: V
     total
 }
 
-pub fn Machine.dashboard_boxes(mut vm: Machine) needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+pub fn Machine.dashboard_boxes(mut vm: Machine) needs { PhpHost } fails { PhpError } {
     let screen=vm.get_global("current_screen")
     for context in ["normal","side","column3","column4"] {
         let _=vm.show_boxes(screen,context,null())?
     }
 }
 
-pub fn Machine.meta_box_api(mut vm: Machine, name: str, args: Val) -> Option<Val> needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+pub fn Machine.meta_box_api(mut vm: Machine, name: str, args: Val) -> Option<Val> needs { PhpHost } fails { PhpError } {
     match name {
         "wp_add_dashboard_widget" | "add_meta_box" => {
             let widget=name=="wp_add_dashboard_widget"

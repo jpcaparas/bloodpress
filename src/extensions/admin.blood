@@ -24,7 +24,7 @@ priv fn Machine.current_screen(mut vm: Machine, hook: str) -> Val {
     vm.instance("WP_Screen",props)
 }
 
-pub fn Machine.start_admin(mut vm: Machine) needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+pub fn Machine.start_admin(mut vm: Machine) needs { PhpHost } fails { PhpError } {
     let hook=vm.get_global("pagenow").data
     vm.store_global("hook_suffix",text(hook))
     vm.store_global("plugin_page",text(vm.req.get("page")))
@@ -58,7 +58,7 @@ priv fn insert_at_marker(document: str, marker: str, addition: str, after: bool)
 
 /// Only successful desk documents receive page hooks. A redirect or an
 /// API response cannot absorb notices or script tags.
-pub fn Machine.decorate_desk(mut vm: Machine, move response: http.Response) -> http.Response needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+pub fn Machine.decorate_desk(mut vm: Machine, move response: http.Response) -> http.Response needs { PhpHost } fails { PhpError } {
     if vm.content.is_empty() || response.status!=200 || !response.content_type.starts_with("text/html") { return response }
     if !(response.body is .Text(_)) { return response }
     let document=match std.mem.replace(mut response.body,.Empty) {
@@ -98,7 +98,7 @@ pub fn Machine.decorate_desk(mut vm: Machine, move response: http.Response) -> h
     response
 }
 
-pub fn Machine.admin_api(mut vm: Machine, name: str, args: Val) -> Option<Val> needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+pub fn Machine.admin_api(mut vm: Machine, name: str, args: Val) -> Option<Val> needs { PhpHost } fails { PhpError } {
     let result=match name {
         "add_screen_option" => {
             let screen=vm.get_global("current_screen")

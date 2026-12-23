@@ -149,7 +149,7 @@ test "plugin DDL maps generated keys, typed defaults and scoped indexes into SQL
         let tmp=std.r#test.TempDir.with_prefix("bp-schema")?
         defer std.r#test.TempDir.close_quiet(move tmp)
         let cfg=Config {sqlite:"${tmp.path()}/db.sqlite",prefix:"pub_",writable:true}
-        provide { SQLite(cfg) } {
+        provide { PluginTransport.Offline, SQLite(cfg) } {
             let vm=Machine.for_site(Site {},Request {},cfg)
             let state=vm.run_source(r#"<?php
                 global $wpdb;

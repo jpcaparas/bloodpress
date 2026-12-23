@@ -23,13 +23,13 @@ pub fn parse_args(input: Val, defaults: Val) -> Val {
     merge_arrays(arr([defaults.clone(),parsed]),false)
 }
 
-pub fn Machine.block_editor(mut vm: Machine, kind: str) -> bool needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+pub fn Machine.block_editor(mut vm: Machine, kind: str) -> bool needs { PhpHost } fails { PhpError } {
     let supported = kind=="post" || kind=="page" || kind=="wp_block" || kind=="wp_template" || kind=="wp_template_part"
     if !supported { return false }
     vm.apply("use_block_editor_for_post_type",arr([boolean(true),text(kind)]),true)?.truth()
 }
 
-pub fn Machine.block_editor_for(mut vm: Machine, p: Post) -> bool needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+pub fn Machine.block_editor_for(mut vm: Machine, p: Post) -> bool needs { PhpHost } fails { PhpError } {
     let supported = vm.block_editor(p.kind)?
     let post = vm.instance("WP_Post",p.php_fields())
     vm.apply("use_block_editor_for_post",arr([boolean(supported),post]),true)?.truth()
@@ -56,7 +56,7 @@ pub fn Machine.allow_options(mut vm: Machine, input: Val, current: Val, remove: 
     result
 }
 
-pub fn Machine.preference_api(mut vm: Machine, name: str, args: Val) -> Option<Val> needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+pub fn Machine.preference_api(mut vm: Machine, name: str, args: Val) -> Option<Val> needs { PhpHost } fails { PhpError } {
     let a = args.at(0)
     let b = args.at(1)
     let c = args.at(2)

@@ -25,7 +25,7 @@ priv fn Machine.query_flags(mut vm: Machine, slot: u64, vars: Val) {
     }
 }
 
-priv fn Machine.select_posts(mut vm: Machine, q: Val, input: Val) -> Val needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+priv fn Machine.select_posts(mut vm: Machine, q: Val, input: Val) -> Val needs { PhpHost } fails { PhpError } {
     let id=number(q.data)
     let vars=parse_args(input,array())
     vm.cells[id].put("query",vars.clone())
@@ -76,13 +76,13 @@ priv fn Machine.select_posts(mut vm: Machine, q: Val, input: Val) -> Val needs {
     list
 }
 
-pub fn Machine.build_query(mut vm: Machine, input: Val) -> Val needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+pub fn Machine.build_query(mut vm: Machine, input: Val) -> Val needs { PhpHost } fails { PhpError } {
     let q=vm.instance("WP_Query",query_properties())
     if input.truth() { let _=vm.select_posts(q,input)? }
     q
 }
 
-priv fn Machine.setup_data(mut vm: Machine, q: Val, value: Val) -> bool needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+priv fn Machine.setup_data(mut vm: Machine, q: Val, value: Val) -> bool needs { PhpHost } fails { PhpError } {
     if !value.truth() { return false }
     let post=vm.post_arg(value)?
     if post.id==0 { return false }
@@ -94,7 +94,7 @@ priv fn Machine.setup_data(mut vm: Machine, q: Val, value: Val) -> bool needs { 
     true
 }
 
-pub fn Machine.query_method(mut vm: Machine, q: Val, key: str, args: Val) -> Val needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+pub fn Machine.query_method(mut vm: Machine, q: Val, key: str, args: Val) -> Val needs { PhpHost } fails { PhpError } {
     if !(q.kind is .Handle) { fail vm.error("Query method needs an instance") }
     let id=number(q.data)
     let a=args.at(0)
@@ -159,7 +159,7 @@ pub fn Machine.query_method(mut vm: Machine, q: Val, key: str, args: Val) -> Val
     }
 }
 
-pub fn Machine.post_query_api(mut vm: Machine, name: str, args: Val) -> Option<Val> needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+pub fn Machine.post_query_api(mut vm: Machine, name: str, args: Val) -> Option<Val> needs { PhpHost } fails { PhpError } {
     if name=="wp_reset_postdata" || name=="wp_reset_query" || name=="setup_postdata" || name=="set_query_var" {
         let q=vm.get_global(if name=="wp_reset_query" { "wp_the_query" } else { "wp_query" })
         if name=="wp_reset_query" { vm.store_global("wp_query",q.clone()) }
@@ -213,7 +213,7 @@ test "secondary queries select custom types and metadata, page results and resto
         defer std.r#test.TempDir.close_quiet(move tmp)
         let cfg=Config {sqlite:"${tmp.path()}/site.sqlite",prefix:"journal_",writable:true,demo_password:"example for tests",url:"http://journal.test"}
         prepare_demo(cfg)?
-        provide { SQLite(cfg) } {
+        provide { PluginTransport.Offline, SQLite(cfg) } {
             let vm=Machine.for_site(Site.load(cfg)?,Request {user_id:1,now:std.sys.Clock.wall().ns},cfg)
             let home=get_post(1)? ?? fail NotFound {}
             vm.archive.posts.push(home)

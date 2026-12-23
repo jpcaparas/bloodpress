@@ -54,7 +54,7 @@ pub fn Machine.as_rest(vm: Machine, value: Val, allow: str) -> Rest {
     out
 }
 
-priv fn Machine.serve_callback(mut vm: Machine, route: str, endpoint: Val, captures: Val, allow: str) -> Rest needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+priv fn Machine.serve_callback(mut vm: Machine, route: str, endpoint: Val, captures: Val, allow: str) -> Rest needs { PhpHost } fails { PhpError } {
     if vm.req.bad_body { return bad_json().allowed(allow) }
     let req = vm.request_object(route,captures,endpoint)
     if vm.validate_request(req,endpoint.get("args"))? is .Some(bad) { return bad.allowed(allow) }
@@ -75,7 +75,7 @@ priv fn Machine.serve_callback(mut vm: Machine, route: str, endpoint: Val, captu
     vm.as_rest(value,allow)
 }
 
-pub fn Machine.custom_rest(mut vm: Machine, reg: Registry, route: str) -> Option<Rest> needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+pub fn Machine.custom_rest(mut vm: Machine, reg: Registry, route: str) -> Option<Rest> needs { PhpHost } fails { PhpError } {
     if vm.routes.is_empty() { return .None }
     for i in 0..vm.routes.len() {
         let item = vm.routes[i].clone()
@@ -93,7 +93,7 @@ pub fn Machine.custom_rest(mut vm: Machine, reg: Registry, route: str) -> Option
     .None
 }
 
-pub fn Machine.rest_response(mut vm: Machine, reg: Registry, route: str) -> Rest needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { DbError, PhpError } {
+pub fn Machine.rest_response(mut vm: Machine, reg: Registry, route: str) -> Rest needs { PhpHost } fails { DbError, PhpError } {
     let server = vm.instance("WP_REST_Server",object())
     let _ = vm.apply("rest_api_init",arr([server.clone()]),false)?
     let url=array()

@@ -1,12 +1,12 @@
 namespace bloodpress
 
-pub fn Machine.run_source(mut vm: Machine, source: str, file: str) -> Val needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+pub fn Machine.run_source(mut vm: Machine, source: str, file: str) -> Val needs { PhpHost } fails { PhpError } {
     let root = vm.program.parse(source,file)?
     vm.included.insert(file.clone(),root)
     vm.execute_file(root)?
 }
 
-priv fn Machine.execute_file(mut vm: Machine, id: u64) -> Val needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+priv fn Machine.execute_file(mut vm: Machine, id: u64) -> Val needs { PhpHost } fails { PhpError } {
     let frame = vm.frame()
     let old = vm.scope()
     vm.frames[frame].scope = ""
@@ -19,7 +19,7 @@ priv fn Machine.execute_file(mut vm: Machine, id: u64) -> Val needs { Db, std.sy
     integer(1)
 }
 
-pub fn Machine.run_file(mut vm: Machine, path: str, once: bool) -> Val needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+pub fn Machine.run_file(mut vm: Machine, path: str, once: bool) -> Val needs { PhpHost } fails { PhpError } {
     let name = std.path.normalize(path)
     if vm.included.lookup(name) is .Some(root) {
         if once { return boolean(true) }
@@ -28,7 +28,7 @@ pub fn Machine.run_file(mut vm: Machine, path: str, once: bool) -> Val needs { D
     vm.run_source(read_php(name)?,name)?
 }
 
-pub fn Machine.include_path(mut vm: Machine, path: str, operation: str) -> Val needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+pub fn Machine.include_path(mut vm: Machine, path: str, operation: str) -> Val needs { PhpHost } fails { PhpError } {
     let caller = vm.program.files[vm.program.code[vm.active].file].clone()
     let dir = std.path.parent(caller) ?? "."
     let full = std.path.normalize(path)

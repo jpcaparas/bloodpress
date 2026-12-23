@@ -42,7 +42,7 @@ priv fn upload_types() -> Val {
     types
 }
 
-pub fn Machine.images_api(mut vm: Machine, name: str, args: Val) -> Option<Val> needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+pub fn Machine.images_api(mut vm: Machine, name: str, args: Val) -> Option<Val> needs { PhpHost } fails { PhpError } {
     let result=match name {
         "wp_basename" => {
             let path=args.at(0).php_string().replace("\\","/")

@@ -28,7 +28,7 @@ pub fn Machine.construct_native(mut vm: Machine, name: str, args: Val) -> Option
     .Some(vm.instance(name,props))
 }
 
-pub fn Machine.native_method(mut vm: Machine, receiver: Val, class: str, method: str, args: Val) -> Val needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+pub fn Machine.native_method(mut vm: Machine, receiver: Val, class: str, method: str, args: Val) -> Val needs { PhpHost } fails { PhpError } {
     let key = std.text.lower(method)
     if class.eq_ignore_ascii_case("WP_Filesystem_Direct") { return vm.direct_files(key,args)? }
     if container_class(class) { return vm.container_method(receiver,key,args)? }
@@ -136,7 +136,7 @@ pub fn Machine.native_method(mut vm: Machine, receiver: Val, class: str, method:
     }
 }
 
-pub fn Machine.builtin(mut vm: Machine, name: str, args: Arguments) -> Val needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+pub fn Machine.builtin(mut vm: Machine, name: str, args: Arguments) -> Val needs { PhpHost } fails { PhpError } {
     let a = args.items.at(0)
     let b = args.items.at(1)
     match name {

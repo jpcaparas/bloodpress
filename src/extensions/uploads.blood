@@ -9,7 +9,7 @@ priv fn Machine.make_directory(vm: Machine, input: str) -> bool needs { Db, std.
     (try std.sys.Fs.make_dir_all(path)).is_ok()
 }
 
-priv fn Machine.upload_info(mut vm: Machine, when: str, create: bool) -> Val needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+priv fn Machine.upload_info(mut vm: Machine, when: str, create: bool) -> Val needs { PhpHost } fails { PhpError } {
     let url=vm.site.upload_url()
     let folder="${no_slash(vm.content)}/uploads"
     let date=if when.is_empty() { vm.site.local_time(std.sys.Clock.wall().ns) } else { when.clone() }
@@ -24,7 +24,7 @@ priv fn Machine.upload_info(mut vm: Machine, when: str, create: bool) -> Val nee
     result
 }
 
-pub fn Machine.upload_api(mut vm: Machine, name: str, args: Val) -> Option<Val> needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+pub fn Machine.upload_api(mut vm: Machine, name: str, args: Val) -> Option<Val> needs { PhpHost } fails { PhpError } {
     let value=match name {
         "wp_is_writable" => {
             if !Db.writable() { return .Some(boolean(false)) }

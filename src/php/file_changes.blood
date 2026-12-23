@@ -107,7 +107,7 @@ test "Local PHP writes need a writable site and cannot replace the content root"
         let cfg=Config {content:"$root/content",sqlite:"$root/site.sqlite",writable:true}
         std.sys.Fs.make_dir_all(cfg.content)?
         let vm=Machine.for_site(Site {},Request {},cfg)
-        provide { SQLite(cfg) } {
+        provide { PluginTransport.Offline, SQLite(cfg) } {
             let out=vm.run_source(r#"<?php
                 $file=WP_CONTENT_DIR.'/one/two/a';
                 $dir=dirname($file);

@@ -57,7 +57,7 @@ priv fn Machine.query_arg(vm: Machine, remove: bool, args: Val) -> Val {
     text(query_link(url,changes))
 }
 
-priv fn Machine.check_request_nonce(mut vm: Machine, tag: str, args: Val) -> Val needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+priv fn Machine.check_request_nonce(mut vm: Machine, tag: str, args: Val) -> Val needs { PhpHost } fails { PhpError } {
     let ajax=tag=="check_ajax_referer"
     let key=if args.at(1).truth() { args.at(1).php_string() }
         else if ajax && vm.req.has("_ajax_nonce") { "_ajax_nonce" } else { "_wpnonce" }
@@ -73,7 +73,7 @@ priv fn Machine.check_request_nonce(mut vm: Machine, tag: str, args: Val) -> Val
     result
 }
 
-priv fn Machine.send_redirect(mut vm: Machine, safe: bool, args: Val) -> Val needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+priv fn Machine.send_redirect(mut vm: Machine, safe: bool, args: Val) -> Val needs { PhpHost } fails { PhpError } {
     let url=clean_link(args.at(0).php_string())
     let status=if args.items.len()<2 { uint(302) } else { args.at(1) }
     if safe {
@@ -89,7 +89,7 @@ priv fn Machine.send_redirect(mut vm: Machine, safe: bool, args: Val) -> Val nee
     boolean(vm.send_header("Location",url,true))
 }
 
-pub fn Machine.links_api(mut vm: Machine, name: str, args: Val) -> Option<Val> needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+pub fn Machine.links_api(mut vm: Machine, name: str, args: Val) -> Option<Val> needs { PhpHost } fails { PhpError } {
     let result=match name {
         "add_query_arg" | "remove_query_arg" => vm.query_arg(name=="remove_query_arg",args)
         "wp_nonce_url" => {

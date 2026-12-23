@@ -1,6 +1,6 @@
 namespace bloodpress
 
-pub fn Machine.network_option(mut vm: Machine, name: str, args: Val) -> Val needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+pub fn Machine.network_option(mut vm: Machine, name: str, args: Val) -> Val needs { PhpHost } fails { PhpError } {
     let network=name.contains("network")
     let start=if network { 1u64 } else { 0u64 }
     let id=if network && args.at(0).truth() { args.at(0) } else { uint(1) }
@@ -31,7 +31,7 @@ pub fn Machine.network_option(mut vm: Machine, name: str, args: Val) -> Val need
     changed
 }
 
-pub fn Machine.transient_api(mut vm: Machine, name: str, args: Val) -> Option<Val> needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+pub fn Machine.transient_api(mut vm: Machine, name: str, args: Val) -> Option<Val> needs { PhpHost } fails { PhpError } {
     match name {
         "get_site_option" | "update_site_option" | "add_site_option" | "delete_site_option" |
         "get_network_option" | "update_network_option" | "add_network_option" | "delete_network_option" =>
@@ -94,7 +94,7 @@ test "Site options and expiring values use independent serialized database recor
         defer std.r#test.TempDir.close_quiet(move tmp)
         let cfg=Config {sqlite:"${tmp.path()}/site.sqlite",writable:true,demo_password:"fixture",url:"http://options.test"}
         prepare_demo(cfg)?
-        provide { SQLite(cfg) } {
+        provide { PluginTransport.Offline, SQLite(cfg) } {
             let vm=Machine.for_site(Site.load(cfg)?,Request {},cfg)
             let result=vm.run_source(r#"<?php
                 add_site_option('items',['a']);
@@ -107,7 +107,7 @@ test "Site options and expiring values use independent serialized database recor
             assert scalar("SELECT autoload FROM wp_options WHERE option_name='_site_transient_items'",[])?=="off"
             assert scalar("SELECT COUNT(*) FROM wp_options WHERE option_name IN ('_transient_timeout_items','_transient_items')",[])?=="0"
         }
-        provide { SQLite(cfg) } {
+        provide { PluginTransport.Offline, SQLite(cfg) } {
             let vm=Machine.for_site(Site.load(cfg)?,Request {},cfg)
             let result=vm.run_source(r#"<?php
                 $before=get_site_transient('items');

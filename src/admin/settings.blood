@@ -37,7 +37,7 @@ priv fn choice_control(key: str, value: str) -> str needs { Db } fails { DbError
     "<select id=\"$key\" name=\"$key\">$options</select>"
 }
 
-pub fn admin_settings(site: Site, req: Request, keys: SigningKeys, mut vm: Machine) -> http.Response needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { DbError, PhpError } {
+pub fn admin_settings(site: Site, req: Request, keys: SigningKeys, mut vm: Machine) -> http.Response needs { PhpHost } fails { DbError, PhpError } {
     if !req.can("manage_options") { return html(403,"You can’t change site settings.") }
     if req.method is .Post { return save_access(site,req,keys)? }
     let base = "${esc(site.base)}/wp-admin"

@@ -13,7 +13,7 @@ priv fn cache_group(group: Val) -> str {
     "${name.len()}:$name:"
 }
 
-priv fn Machine.cache_copy(mut vm: Machine, input: Val) -> Val needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+priv fn Machine.cache_copy(mut vm: Machine, input: Val) -> Val needs { PhpHost } fails { PhpError } {
     if !(input.kind is .Handle) { return input.clone() }
     let name=vm.class_name(input)
     let copy=vm.instance(name,vm.deref(input))
@@ -32,7 +32,7 @@ pub fn Machine.cache_touch(mut vm: Machine, group: str) -> Val needs { std.sys.C
     token
 }
 
-priv fn Machine.cache_op(mut vm: Machine, action: str, id: Val, group: Val, input: Val, life: i64, mut found: bool) -> Val needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+priv fn Machine.cache_op(mut vm: Machine, action: str, id: Val, group: Val, input: Val, life: i64, mut found: bool) -> Val needs { PhpHost } fails { PhpError } {
     if !(id.kind is .Int | .Text) || id.data.trim().is_empty() { return boolean(false) }
     let key="${cache_group(group)}${id.data}"
     let saved=vm.cache.lookup(key)
@@ -71,7 +71,7 @@ priv fn Machine.cache_op(mut vm: Machine, action: str, id: Val, group: Val, inpu
     boolean(true)
 }
 
-pub fn Machine.cache_api(mut vm: Machine, name: str, args: Arguments) -> Option<Val> needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+pub fn Machine.cache_api(mut vm: Machine, name: str, args: Arguments) -> Option<Val> needs { PhpHost } fails { PhpError } {
     if !name.starts_with("wp_cache_") && name!="wp_suspend_cache_addition" && name!="wp_using_ext_object_cache" && name!="wp_suspend_cache_invalidation" {
         return .None
     }

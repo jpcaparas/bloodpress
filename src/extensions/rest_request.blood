@@ -62,7 +62,7 @@ priv fn validate_parameter(mut issues: Issues, key: str, field: Val, mut params:
     if field.str_at("format") == "email" && !clean_email(value.data) { issues.add(key,"rest_invalid_email","Invalid email address.",null()) }
 }
 
-pub fn Machine.validate_request(mut vm: Machine, request: Val, fields: Val) -> Option<Rest> needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+pub fn Machine.validate_request(mut vm: Machine, request: Val, fields: Val) -> Option<Rest> needs { PhpHost } fails { PhpError } {
     let params = vm.deref(request).get("params")
     let absent: Vec<str> = []
     for i in 0..fields.keys.len() {

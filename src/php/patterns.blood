@@ -146,7 +146,7 @@ priv fn replacement_text(template: str, groups: Val) -> str {
     out
 }
 
-priv fn Machine.preg_replace(mut vm: Machine, name: str, args: Arguments) -> Val needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+priv fn Machine.preg_replace(mut vm: Machine, name: str, args: Arguments) -> Val needs { PhpHost } fails { PhpError } {
     let patterns=args.items.at(0).php_array()
     let replacement=args.items.at(1)
     let source=args.items.at(2)
@@ -215,7 +215,7 @@ priv fn Machine.preg_split(mut vm: Machine, args: Val) -> Val {
     out
 }
 
-pub fn Machine.pattern_api(mut vm: Machine, name: str, args: Arguments) -> Option<Val> needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+pub fn Machine.pattern_api(mut vm: Machine, name: str, args: Arguments) -> Option<Val> needs { PhpHost } fails { PhpError } {
     if !name.starts_with("preg_") { return .None }
     if name=="preg_last_error" { return .Some(uint(vm.pattern_error)) }
     if name=="preg_last_error_msg" {

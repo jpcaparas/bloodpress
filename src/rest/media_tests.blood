@@ -7,7 +7,7 @@ test "attachment files, derived sizes, metadata, edited copies and links share o
         let cfg = Config {sqlite:std.path.join(tmp.path(),"library.sqlite"),prefix:"pub_",writable:true,
             content:std.path.join(tmp.path(),"content"),url:"http://127.0.0.1:8178",demo_password:random_alnum(24)?}
         prepare_demo(cfg)?
-        provide { SQLite(cfg) } {
+        provide { PluginTransport.Offline, SQLite(cfg) } {
             let site = Site.load(cfg)?
             site.options.insert("thumbnail_size_w","1")
             site.options.insert("thumbnail_size_h","1")

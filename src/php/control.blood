@@ -7,7 +7,7 @@ pub fn Machine.static_cell(mut vm: Machine, key: str) -> u64 {
     id
 }
 
-pub fn Machine.bind_statement(mut vm: Machine, ins: Instruction) -> Val needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+pub fn Machine.bind_statement(mut vm: Machine, ins: Instruction) -> Val needs { PhpHost } fails { PhpError } {
     let f = vm.frame()
     match ins.op {
         .Global => {
@@ -67,7 +67,7 @@ pub fn Machine.bind_statement(mut vm: Machine, ins: Instruction) -> Val needs { 
     null()
 }
 
-pub fn Machine.return_value(mut vm: Machine, id: u64) -> Val needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+pub fn Machine.return_value(mut vm: Machine, id: u64) -> Val needs { PhpHost } fails { PhpError } {
     let target=vm.frames[vm.frame()].reference_target
     if target!=0 && vm.program.code[id].op is .Variable | .Subscript | .Member | .StaticMember | .Call {
         let loc=vm.location(id)?
@@ -78,7 +78,7 @@ pub fn Machine.return_value(mut vm: Machine, id: u64) -> Val needs { Db, std.sys
     vm.eval(id)?
 }
 
-pub fn Machine.interrupt(mut vm: Machine, ins: Instruction) -> Val needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+pub fn Machine.interrupt(mut vm: Machine, ins: Instruction) -> Val needs { PhpHost } fails { PhpError } {
     let value = if ins.kids.is_empty() { null() } else if ins.op is .Return { vm.return_value(ins.kids[0])? } else { vm.eval(ins.kids[0])? }
     match ins.op {
         .Break | .Continue => {
@@ -107,7 +107,7 @@ pub fn Machine.next_iteration(mut vm: Machine) -> bool {
     proceed
 }
 
-pub fn Machine.iterate(mut vm: Machine, ins: Instruction) -> Val needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+pub fn Machine.iterate(mut vm: Machine, ins: Instruction) -> Val needs { PhpHost } fails { PhpError } {
     if ins.op is .Foreach {
         let source = vm.eval(ins.kids[0])?
         if vm.is_iterator(source) {
@@ -158,7 +158,7 @@ pub fn Machine.iterate(mut vm: Machine, ins: Instruction) -> Val needs { Db, std
     null()
 }
 
-pub fn Machine.switch_start(mut vm: Machine, ins: Instruction) -> u64 needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+pub fn Machine.switch_start(mut vm: Machine, ins: Instruction) -> u64 needs { PhpHost } fails { PhpError } {
     let subject = vm.eval(ins.kids[0])?
     let start = ins.kids.len()
     let strict = ins.op is .Match
@@ -175,7 +175,7 @@ pub fn Machine.switch_start(mut vm: Machine, ins: Instruction) -> u64 needs { Db
     start
 }
 
-priv fn Machine.switch_value(mut vm: Machine, ins: Instruction) -> Val needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+priv fn Machine.switch_value(mut vm: Machine, ins: Instruction) -> Val needs { PhpHost } fails { PhpError } {
     let strict = ins.op is .Match
     let start = vm.switch_start(ins)?
     if strict && start == ins.kids.len() { fail vm.error("Unhandled match expression") }
@@ -210,7 +210,7 @@ pub fn Machine.catch_block(mut vm: Machine, ins: Instruction) -> Option<u64> fai
     .None
 }
 
-priv fn Machine.try_statement(mut vm: Machine, ins: Instruction) -> Val needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+priv fn Machine.try_statement(mut vm: Machine, ins: Instruction) -> Val needs { PhpHost } fails { PhpError } {
     let _ = vm.eval(ins.kids[0])?
     if vm.catch_block(ins)? is .Some(body) { let _=vm.eval(body)? }
     let last = ins.kids[ins.kids.len()-1]
@@ -224,7 +224,7 @@ priv fn Machine.try_statement(mut vm: Machine, ins: Instruction) -> Val needs { 
     null()
 }
 
-pub fn Machine.control(mut vm: Machine, ins: Instruction) -> Val needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+pub fn Machine.control(mut vm: Machine, ins: Instruction) -> Val needs { PhpHost } fails { PhpError } {
     match ins.op {
         .Sequence => {
             // File-level declarations exist before the first statement.

@@ -59,7 +59,7 @@ pub fn extension_route(route: str) -> bool {
     route == "/wp/v2/plugins" || route.starts_with("/wp/v2/plugins/") || route == "/wp/v2/themes" || route.starts_with("/wp/v2/themes/")
 }
 
-pub fn Machine.extension_rest(mut vm: Machine, route: str) -> Rest needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+pub fn Machine.extension_rest(mut vm: Machine, route: str) -> Rest needs { PhpHost } fails { PhpError } {
     let path = std.text.trim_matches(route,"/").split("/")
     if editorial_permission(path,vm.req) is .Some(error) { return error }
     let theme = path[2] == "themes"

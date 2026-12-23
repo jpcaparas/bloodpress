@@ -47,11 +47,10 @@ pub fn Machine.echo_text(mut vm: Machine, data: str) -> Val fails { PhpError } {
     null()
 }
 
-pub fn Machine.cms_api(mut vm: Machine, name: str, args: Val) -> Val needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+pub fn Machine.cms_api(mut vm: Machine, name: str, args: Val) -> Val needs { PhpHost } fails { PhpError } {
     let a = args.at(0)
     let key = a.php_string()
     let b = args.at(1)
-    let c = args.at(2)
     match name {
         "get_theme_mods" | "get_theme_mod" | "set_theme_mod" | "remove_theme_mod" | "remove_theme_mods" => vm.theme_mod_api(name,args)?
         "get_option" | "update_option" | "add_option" | "delete_option" => vm.options_api(name,args)?

@@ -1,6 +1,6 @@
 namespace bloodpress
 
-pub fn Machine.read_offset(mut vm: Machine, receiver: Val, key: str) -> Val needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+pub fn Machine.read_offset(mut vm: Machine, receiver: Val, key: str) -> Val needs { PhpHost } fails { PhpError } {
     vm.invoke(arr([receiver.clone(),text("offsetGet")]),arr([php_index(key)]))?
 }
 
@@ -12,7 +12,7 @@ pub fn array_container_fields(args: Val) -> Val {
     obj([("storage",args.at(0).php_array()),("flags",integer(args.at(1).int())),("position",uint(0))])
 }
 
-pub fn Machine.container_method(mut vm: Machine, receiver: Val, method: str, args: Val) -> Val needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+pub fn Machine.container_method(mut vm: Machine, receiver: Val, method: str, args: Val) -> Val needs { PhpHost } fails { PhpError } {
     let slot=number(receiver.data)
     let values=vm.cells[slot].get("storage")
     let position=number(vm.cells[slot].str_at("position"))

@@ -52,7 +52,7 @@ pub fn Machine.translated(vm: Machine, domain: str, source: str, plural: bool) -
     .None
 }
 
-pub fn Machine.domain_api(mut vm: Machine, name: str, args: Val) -> Option<Val> needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+pub fn Machine.domain_api(mut vm: Machine, name: str, args: Val) -> Option<Val> needs { PhpHost } fails { PhpError } {
     if name!="load_textdomain" && name!="is_textdomain_loaded" && name!="unload_textdomain" { return .None }
     let domain=args.at(0)
     if name=="load_textdomain" {
@@ -110,7 +110,7 @@ pub fn Machine.selected_locale(vm: Machine) -> str {
     vm.bloginfo("language").replace("-","_")
 }
 
-pub fn Machine.locale_api(mut vm: Machine, name: str, args: Val) -> Option<Val> needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+pub fn Machine.locale_api(mut vm: Machine, name: str, args: Val) -> Option<Val> needs { PhpHost } fails { PhpError } {
     let result=match name {
         "get_available_languages" => {
             let directory=args.at(0).php_string()

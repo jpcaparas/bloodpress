@@ -104,7 +104,7 @@ pub fn Machine.for_site(site: Site, req: Request, cfg: Config) -> Machine {
     vm
 }
 
-pub fn Machine.load_extensions(mut vm: Machine) needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+pub fn Machine.load_extensions(mut vm: Machine) needs { PhpHost } fails { PhpError } {
     if vm.req.admin() && vm.req.user_id!=0 { let _=vm.role_objects() }
     let dir = "${vm.content}/mu-plugins"
     for mu in php_files(dir,false) {
@@ -141,7 +141,7 @@ pub fn Machine.load_extensions(mut vm: Machine) needs { Db, std.sys.Fs, std.sys.
 /// Activation happens after the main lifecycle. A plugin may register an
 /// init callback that has never run. Boot the proposed configuration in a
 /// separate web request before changing the persisted active list.
-priv fn Machine.check_activation(vm: Machine, encoded: str) needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+priv fn Machine.check_activation(vm: Machine, encoded: str) needs { PhpHost } fails { PhpError } {
     let candidate=vm.site.clone()
     candidate.options.insert("active_plugins",encoded.clone())
     let cfg=Config {content:vm.content.clone(),prefix:Db.prefix(),skip_themes:vm.theme.is_empty()}
@@ -153,7 +153,7 @@ priv fn Machine.check_activation(vm: Machine, encoded: str) needs { Db, std.sys.
     if !(instance.flow is .Normal) { fail instance.error("Extension stopped site initialization") }
 }
 
-pub fn Machine.plugin_status(mut vm: Machine, key: str, active: bool) needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+pub fn Machine.plugin_status(mut vm: Machine, key: str, active: bool) needs { PhpHost } fails { PhpError } {
     if !Db.writable() { fail vm.error("Open a writable copy to change plugins") }
     let current = vm.site.active_plugins()
     if current.contains(key) == active { return }
@@ -181,7 +181,7 @@ pub fn Machine.plugin_status(mut vm: Machine, key: str, active: bool) needs { Db
     let _ = vm.apply(if active { "activated_plugin" } else { "deactivated_plugin" },arr([text(key),boolean(false)]),false)?
 }
 
-pub fn Machine.switch_theme(mut vm: Machine, selected: Extension) needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+pub fn Machine.switch_theme(mut vm: Machine, selected: Extension) needs { PhpHost } fails { PhpError } {
     if !Db.writable() || !selected.theme || !extension_path(selected.key) { fail vm.error("Cannot switch theme on this site") }
     let parent = if selected.parent.is_empty() { selected.key.clone() } else { selected.parent.clone() }
     if !extension_path(parent) { fail vm.error("Invalid parent theme") }
@@ -203,7 +203,7 @@ pub fn Machine.switch_theme(mut vm: Machine, selected: Extension) needs { Db, st
     let _ = vm.apply("switch_theme",arr([text(selected.name),text(selected.key),text(old)]),false)?
 }
 
-pub fn web_machine(site: Site, req: Request, cfg: Config, keys: Option<SigningKeys>) -> Machine needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+pub fn web_machine(site: Site, req: Request, cfg: Config, keys: Option<SigningKeys>) -> Machine needs { PhpHost } fails { PhpError } {
     let manage = req.path == "/wp-admin/plugins.php" || req.path == "/wp-admin/themes.php" || extension_route(req.route() ?? "")
     if !manage && (cfg.content.is_empty() || !(std.sys.Fs.exists(cfg.content) ?? false)) { return Machine {} }
     let vm = Machine.for_site(site,req,cfg)

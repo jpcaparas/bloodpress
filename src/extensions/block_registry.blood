@@ -29,7 +29,7 @@ priv fn Machine.block_handles(mut vm: Machine, key: str, dir: str, kind: str, se
     result
 }
 
-priv fn Machine.register_block(mut vm: Machine, input: str, args: Val) -> Val needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+priv fn Machine.register_block(mut vm: Machine, input: str, args: Val) -> Val needs { PhpHost } fails { PhpError } {
     let key = input.clone()
     let options = args.php_array()
     let dir = ""
@@ -57,7 +57,7 @@ priv fn Machine.register_block(mut vm: Machine, input: str, args: Val) -> Val ne
     block
 }
 
-pub fn Machine.block_api(mut vm: Machine, name: str, args: Val) -> Option<Val> needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+pub fn Machine.block_api(mut vm: Machine, name: str, args: Val) -> Option<Val> needs { PhpHost } fails { PhpError } {
     let a = args.at(0)
     let value = match name {
         "register_block_type" | "register_block_type_from_metadata" => vm.register_block(a.data,args.at(1))?

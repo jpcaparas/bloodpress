@@ -55,7 +55,7 @@ priv fn Machine.next_hook(vm: Machine, tag: str, last: Option<PhpHook>, through:
     .Some(vm.hooks[id].clone())
 }
 
-priv fn Machine.run_hooks(mut vm: Machine, tag: str, args: Val, filter: bool) -> Val needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+priv fn Machine.run_hooks(mut vm: Machine, tag: str, args: Val, filter: bool) -> Val needs { PhpHost } fails { PhpError } {
     let last: Option<PhpHook> = .None
     let current = args.at(0)
     let through = vm.sequence
@@ -75,7 +75,7 @@ priv fn Machine.run_hooks(mut vm: Machine, tag: str, args: Val, filter: bool) ->
     current
 }
 
-pub fn Machine.apply(mut vm: Machine, tag: str, args: Val, filter: bool) -> Val needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+pub fn Machine.apply(mut vm: Machine, tag: str, args: Val, filter: bool) -> Val needs { PhpHost } fails { PhpError } {
     let count_key = if filter { "filter:$tag" } else { "action:$tag" }
     let times = vm.actions.lookup(count_key) ?? 0
     vm.actions.insert(count_key,times + 1)
@@ -90,7 +90,7 @@ pub fn Machine.apply(mut vm: Machine, tag: str, args: Val, filter: bool) -> Val 
     if filter { result } else { null() }
 }
 
-pub fn Machine.action(mut vm: Machine, name: str) needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+pub fn Machine.action(mut vm: Machine, name: str) needs { PhpHost } fails { PhpError } {
     let _ = vm.apply(name,arr([text("")]),false)?
 }
 
@@ -102,7 +102,7 @@ pub fn Val.tail(v: Val, from: u64) -> Val {
     result
 }
 
-pub fn Machine.hook_api(mut vm: Machine, name: str, args: Val) -> Option<Val> needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+pub fn Machine.hook_api(mut vm: Machine, name: str, args: Val) -> Option<Val> needs { PhpHost } fails { PhpError } {
     let tag = args.at(0).php_string()
     let cb = args.at(1)
     let priority = if args.items.len() >= 3 { args.at(2).int() } else { 10i64 }

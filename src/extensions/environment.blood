@@ -34,7 +34,7 @@ priv fn absolute_path(input: str) -> bool {
     false
 }
 
-pub fn Machine.environment_api(mut vm: Machine, name: str, args: Val) -> Option<Val> needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+pub fn Machine.environment_api(mut vm: Machine, name: str, args: Val) -> Option<Val> needs { PhpHost } fails { PhpError } {
     let result=match name {
         "_doing_it_wrong" | "_deprecated_function" | "_deprecated_argument" | "_deprecated_file" | "_deprecated_hook" => {
             let tag=std.text.strip_prefix(name,"_") ?? name.clone()

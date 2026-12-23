@@ -68,7 +68,7 @@ priv fn shortcode_args(raw: str) -> Val {
     result
 }
 
-priv fn Machine.shortcode_tag(mut vm: Machine, groups: Val) -> str needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+priv fn Machine.shortcode_tag(mut vm: Machine, groups: Val) -> str needs { PhpHost } fails { PhpError } {
     let tag=groups.at(2).data
     let left=groups.at(1).data
     let right=groups.at(6).data
@@ -86,7 +86,7 @@ priv fn Machine.shortcode_tag(mut vm: Machine, groups: Val) -> str needs { Db, s
     vm.apply("do_shortcode_tag",arr([text(output),text(tag),attrs,groups.clone()]),true)?.php_string()
 }
 
-priv fn Machine.process_shortcodes(mut vm: Machine, name: str, args: Val) -> Val needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+priv fn Machine.process_shortcodes(mut vm: Machine, name: str, args: Val) -> Val needs { PhpHost } fails { PhpError } {
     let source=args.at(0).php_string()
     let tags=vm.shortcodes.keys.clone()
     if name=="has_shortcode" && !tags.contains(args.at(1).data) { return boolean(false) }
@@ -134,7 +134,7 @@ priv fn Machine.process_shortcodes(mut vm: Machine, name: str, args: Val) -> Val
     text(out)
 }
 
-pub fn Machine.shortcode_api(mut vm: Machine, name: str, args: Val) -> Option<Val> needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+pub fn Machine.shortcode_api(mut vm: Machine, name: str, args: Val) -> Option<Val> needs { PhpHost } fails { PhpError } {
     let result=match name {
         "add_shortcode" => {
             let tag=args.at(0).php_string()

@@ -19,7 +19,7 @@ priv fn mail_list(value: Val, sep: str) -> Vec<str> {
     out
 }
 
-priv fn Machine.deliver_message(mut vm: Machine, fields: Val) -> bool needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+priv fn Machine.deliver_message(mut vm: Machine, fields: Val) -> bool needs { PhpHost } fails { PhpError } {
     if !Db.writable() || vm.site.mail_dir.is_empty() { return false }
     let message=Mail {recipient:"",subject:fields.get("subject").php_string(),body:fields.get("message").php_string()}
     let from="site@localhost"
@@ -75,7 +75,7 @@ priv fn Machine.deliver_message(mut vm: Machine, fields: Val) -> bool needs { Db
     true
 }
 
-pub fn Machine.mail_api(mut vm: Machine, name: str, args: Val) -> Option<Val> needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+pub fn Machine.mail_api(mut vm: Machine, name: str, args: Val) -> Option<Val> needs { PhpHost } fails { PhpError } {
     if name!="wp_mail" { return .None }
     let fields=array()
     for (key,index) in [("to",0u64),("subject",1u64),("message",2u64),("headers",3u64),("attachments",4u64)] {
@@ -102,7 +102,7 @@ test "extension mail delivers one private multipart message after filtering" {
         std.sys.Fs.make_dir_all(cfg.content)?
         std.sys.write_text("$root/content/note.txt","Small note")?
         std.sys.write_text("$root/private","Private")?
-        provide { SQLite(cfg) } {
+        provide { PluginTransport.Offline, SQLite(cfg) } {
             let vm=Machine.for_site(Site {mail_dir:"$root/mail"},Request {},cfg)
             let out=vm.run_source(r#"<?php
                 add_filter('wp_mail',function($fields){$fields['subject'].='!';return $fields;});

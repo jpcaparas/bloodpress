@@ -7,7 +7,7 @@ pub struct PhpBuffer {
     started: bool = false
 }
 
-pub fn Machine.flush_buffer(mut vm: Machine, clean: bool, finish: bool) -> str needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+pub fn Machine.flush_buffer(mut vm: Machine, clean: bool, finish: bool) -> str needs { PhpHost } fails { PhpError } {
     let buf=vm.buffers.pop() ?? return ""
     let captured=std.mem.replace(mut vm.output,buf.previous.clone())
     let result=text(captured)
@@ -27,7 +27,7 @@ pub fn Machine.flush_buffer(mut vm: Machine, clean: bool, finish: bool) -> str n
     captured
 }
 
-pub fn Machine.completion_api(mut vm: Machine, name: str, args: Val) -> Option<Val> needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+pub fn Machine.completion_api(mut vm: Machine, name: str, args: Val) -> Option<Val> needs { PhpHost } fails { PhpError } {
     let result=match name {
         "register_shutdown_function" => {
             let cb=args.at(0)
@@ -63,7 +63,7 @@ pub fn Machine.completion_api(mut vm: Machine, name: str, args: Val) -> Option<V
 
 /// The site registers its shutdown action before loading extensions. PHP
 /// callbacks registered during shutdown run after the original queue.
-pub fn Machine.complete(mut vm: Machine, site: bool) needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+pub fn Machine.complete(mut vm: Machine, site: bool) needs { PhpHost } fails { PhpError } {
     if vm.finished || vm.frames.is_empty() { return }
     vm.handle_exception()?
     vm.finished=true
@@ -86,7 +86,7 @@ pub fn Machine.complete(mut vm: Machine, site: bool) needs { Db, std.sys.Fs, std
 
 /// Template output may have been drained into a native page while PHP
 /// still owns an open output buffer. Give the handler the assembled HTML.
-pub fn Machine.finish_page(mut vm: Machine, move page: http.Response) -> http.Response needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+pub fn Machine.finish_page(mut vm: Machine, move page: http.Response) -> http.Response needs { PhpHost } fails { PhpError } {
     if vm.frames.is_empty() { return page }
     let html=page.content_type.starts_with("text/html") && page.body is .Text(_)
     let buffered=html && !vm.buffers.is_empty()

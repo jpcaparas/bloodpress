@@ -32,7 +32,7 @@ pub fn Machine.new_generator(mut vm: Machine, body: u64, move frame: PhpFrame) -
     handle
 }
 
-pub fn Machine.generator_method(mut vm: Machine, handle: Val, method: str, args: Val) -> Val needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+pub fn Machine.generator_method(mut vm: Machine, handle: Val, method: str, args: Val) -> Val needs { PhpHost } fails { PhpError } {
     let index = vm.generator_ids.lookup(number(handle.data)) ?? fail vm.error("Invalid generator")
     let key = std.text.lower(method)
     if key!="getreturn" && !vm.generators[index].started { vm.resume_generator(index,null(),false)? }
@@ -57,7 +57,7 @@ pub fn Machine.generator_method(mut vm: Machine, handle: Val, method: str, args:
     }
 }
 
-pub fn Machine.resume_generator(mut vm: Machine, index: u64, move sent: Val, raising: bool) needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+pub fn Machine.resume_generator(mut vm: Machine, index: u64, move sent: Val, raising: bool) needs { PhpHost } fails { PhpError } {
     if vm.generators[index].running { fail vm.error("Cannot resume a running generator") }
     if vm.generators[index].done {
         if raising { vm.flow=.Throw; vm.result=sent }
@@ -86,7 +86,7 @@ pub fn Machine.resume_generator(mut vm: Machine, index: u64, move sent: Val, rai
     vm.active=active
 }
 
-priv fn Machine.generator_body(mut vm: Machine, mut state: PhpGenerator) -> bool needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+priv fn Machine.generator_body(mut vm: Machine, mut state: PhpGenerator) -> bool needs { PhpHost } fails { PhpError } {
     while !state.steps.is_empty() {
         let point=state.steps.pop() ?? break
         vm.spend()?

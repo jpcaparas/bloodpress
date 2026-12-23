@@ -6,7 +6,7 @@ pub fn Machine.called_class(vm: Machine) -> str {
     else { vm.frames[frame].called.clone() }
 }
 
-pub fn Machine.resolve_class(mut vm: Machine, id: u64) -> str needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+pub fn Machine.resolve_class(mut vm: Machine, id: u64) -> str needs { PhpHost } fails { PhpError } {
     let node = vm.program.code[id].clone()
     if node.op is .ClassDef {
         let name = vm.qualified(node.data)
@@ -77,7 +77,7 @@ pub fn Machine.method_name(vm: Machine, class: str, method: str) -> str {
     std.text.lower("$class::$method")
 }
 
-pub fn Machine.declare_class(mut vm: Machine, ins: Instruction) needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+pub fn Machine.declare_class(mut vm: Machine, ins: Instruction) needs { PhpHost } fails { PhpError } {
     let name = vm.qualified(ins.data)
     let lower = std.text.lower(name)
     if vm.classes.contains(lower) { fail vm.error("Class $name is already declared") }
@@ -156,13 +156,13 @@ pub fn Machine.declare_class(mut vm: Machine, ins: Instruction) needs { Db, std.
     vm.classes.insert(lower,class)
 }
 
-pub fn Machine.construct(mut vm: Machine, ins: Instruction) -> Val needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+pub fn Machine.construct(mut vm: Machine, ins: Instruction) -> Val needs { PhpHost } fails { PhpError } {
     let name = vm.resolve_class(ins.kids[0])?
     let args = vm.eval_args(ins.kids)?
     vm.make_instance(name,args)?
 }
 
-pub fn Machine.make_instance(mut vm: Machine, raw: str, args: Arguments) -> Val needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+pub fn Machine.make_instance(mut vm: Machine, raw: str, args: Arguments) -> Val needs { PhpHost } fails { PhpError } {
     let props = object()
     let _ = vm.load_class(raw)?
     let name=vm.actual_class(raw)
@@ -189,7 +189,7 @@ pub fn Machine.make_instance(mut vm: Machine, raw: str, args: Arguments) -> Val 
     instance
 }
 
-pub fn Machine.member_value(mut vm: Machine, ins: Instruction) -> Val needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+pub fn Machine.member_value(mut vm: Machine, ins: Instruction) -> Val needs { PhpHost } fails { PhpError } {
     if ins.op is .StaticMember {
         let class = vm.resolve_class(ins.kids[0])?
         let prop = vm.program.code[ins.kids[1]].clone()

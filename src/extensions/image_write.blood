@@ -18,7 +18,7 @@ priv fn Machine.write_thumbnail(vm: Machine, file: Attachment, picture: Picture,
         ("mime-type",text(media_mime(picture.extension))),("filesize",uint(picture.bytes.len()))]).php_array())
 }
 
-priv fn Machine.generate_sizes(mut vm: Machine, id: u64, path: str, missing_only: bool) -> Val needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+priv fn Machine.generate_sizes(mut vm: Machine, id: u64, path: str, missing_only: bool) -> Val needs { PhpHost } fails { PhpError } {
     if !Db.writable() { return array() }
     let record=get_attachment(id,vm.site) ?? fail vm.error("Unable to retrieve attachment")
     let file=record ?? return array()
@@ -57,7 +57,7 @@ priv fn Machine.generate_sizes(mut vm: Machine, id: u64, path: str, missing_only
     vm.apply("wp_generate_attachment_metadata",arr([details,uint(id),text(if missing_only { "update" } else { "create" })]),true)?
 }
 
-priv fn Machine.update_image_metadata(mut vm: Machine, id: u64, data: Val) -> Val needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+priv fn Machine.update_image_metadata(mut vm: Machine, id: u64, data: Val) -> Val needs { PhpHost } fails { PhpError } {
     if !Db.writable() { return boolean(false) }
     let p=vm.post_arg(uint(id))?
     if p.kind!="attachment" { return boolean(false) }
@@ -68,7 +68,7 @@ priv fn Machine.update_image_metadata(mut vm: Machine, id: u64, data: Val) -> Va
     vm.metadata_api(method,changes)? ?? boolean(false)
 }
 
-pub fn Machine.image_write_api(mut vm: Machine, name: str, args: Val) -> Option<Val> needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+pub fn Machine.image_write_api(mut vm: Machine, name: str, args: Val) -> Option<Val> needs { PhpHost } fails { PhpError } {
     let result=match name {
         "wp_generate_attachment_metadata" => vm.generate_sizes(vm.post_id(args.at(0)),args.at(1).php_string(),false)?
         "wp_update_attachment_metadata" => vm.update_image_metadata(vm.post_id(args.at(0)),args.at(1))?

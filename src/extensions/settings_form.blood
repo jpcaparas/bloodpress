@@ -39,7 +39,7 @@ pub fn Machine.settings_hidden(mut vm: Machine, group: str) -> str fails { PhpEr
     fields
 }
 
-pub fn Machine.preference_fields(mut vm: Machine, page: str, section: str) needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+pub fn Machine.preference_fields(mut vm: Machine, page: str, section: str) needs { PhpHost } fails { PhpError } {
     let fields = vm.data.get("fields:$page")
     for field in fields.items {
         if field.str_at("section")!=section { continue }
@@ -53,7 +53,7 @@ pub fn Machine.preference_fields(mut vm: Machine, page: str, section: str) needs
     }
 }
 
-pub fn Machine.preference_sections(mut vm: Machine, page: str, defaults: bool) needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+pub fn Machine.preference_sections(mut vm: Machine, page: str, defaults: bool) needs { PhpHost } fails { PhpError } {
     let sections = vm.data.get("sections:$page")
     if defaults && !sections.has("default") {
         let first = obj([("default",obj([("id",text("default"))]))])
@@ -79,7 +79,7 @@ pub fn Machine.preference_sections(mut vm: Machine, page: str, defaults: bool) n
     }
 }
 
-pub fn Machine.plugin_preferences(mut vm: Machine, page: str) -> str needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+pub fn Machine.plugin_preferences(mut vm: Machine, page: str) -> str needs { PhpHost } fails { PhpError } {
     if !vm.data.get("fields:$page").truth() && !vm.data.get("sections:$page").truth() { return "" }
     let existing = vm.drain()
     let form = vm.settings_hidden(page)?
@@ -92,7 +92,7 @@ pub fn Machine.plugin_preferences(mut vm: Machine, page: str) -> str needs { Db,
     out
 }
 
-pub fn Machine.save_preferences(mut vm: Machine, site: Site, req: Request, keys: SigningKeys) -> http.Response needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { DbError, PhpError } {
+pub fn Machine.save_preferences(mut vm: Machine, site: Site, req: Request, keys: SigningKeys) -> http.Response needs { PhpHost } fails { DbError, PhpError } {
     let page = req.get("option_page")
     let now = (req.now/1000000000).to_u64()
     if !(req.method is .Post) || req.get("action")!="update" || !req.can("manage_options") || !Db.writable() ||
@@ -127,7 +127,7 @@ test "settings screen runs PHP callbacks and only writes signed options for its 
         let cfg = Config {sqlite:"${tmp.path()}/site.sqlite",writable:true,demo_password:"example for tests",
             url:"http://journal.test",content:"${tmp.path()}/content"}
         prepare_demo(cfg)?
-        provide { SQLite(cfg) } {
+        provide { PluginTransport.Offline, SQLite(cfg) } {
             let site = Site.load(cfg)?
             let keys = SigningKeys {auth:"a",front:"b",secure:"c",nonce:"d"}
             let req = Request {path:"/wp-admin/options.php",method:.Post,user_id:1,caps:["manage_options"],

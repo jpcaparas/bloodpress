@@ -57,7 +57,7 @@ priv fn status_name(status: str) -> str {
     }
 }
 
-priv fn entry_table(posts: Vec<Post>, site: Site, req: Request, mut vm: Machine) -> str needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { DbError, PhpError } {
+priv fn entry_table(posts: Vec<Post>, site: Site, req: Request, mut vm: Machine) -> str needs { PhpHost } fails { DbError, PhpError } {
     if posts.is_empty() { return "<p class=\"empty\">No entries to show here.</p>" }
     let out = "<div class=\"listing\"><table><thead><tr><th>Title</th><th>Status</th><th>Author</th><th>Last edited</th></tr></thead><tbody>"
     let names: Map<u64,str> = []
@@ -94,7 +94,7 @@ priv fn entry_table(posts: Vec<Post>, site: Site, req: Request, mut vm: Machine)
     out
 }
 
-priv fn dashboard(site: Site, req: Request, mut vm: Machine) -> http.Response needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { DbError, PhpError } {
+priv fn dashboard(site: Site, req: Request, mut vm: Machine) -> http.Response needs { PhpHost } fails { DbError, PhpError } {
     let out = desk_start(site,req,"home","Overview")?
     let base = "${esc(site.base)}/wp-admin"
     out.push("<p class=\"kicker\">Workspace</p><h1>${esc(site.name)}</h1>")
@@ -124,7 +124,7 @@ priv fn dashboard(site: Site, req: Request, mut vm: Machine) -> http.Response ne
     desk_finish(out)
 }
 
-priv fn admin_entries(site: Site, req: Request, mut vm: Machine) -> http.Response needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { DbError, PhpError } {
+priv fn admin_entries(site: Site, req: Request, mut vm: Machine) -> http.Response needs { PhpHost } fails { DbError, PhpError } {
     let kind=req.param("post_type","post")
     let title=if kind=="page" { "Pages" } else { "Posts" }
     let create="Add $kind"
@@ -179,7 +179,7 @@ priv fn admin_entries(site: Site, req: Request, mut vm: Machine) -> http.Respons
     desk_finish(out)
 }
 
-pub fn admin_page(site: Site, req: Request, keys: SigningKeys, mut vm: Machine) -> http.Response needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { DbError, PhpError } {
+pub fn admin_page(site: Site, req: Request, keys: SigningKeys, mut vm: Machine) -> http.Response needs { PhpHost } fails { DbError, PhpError } {
     if !req.can("read") { return html(403,"Your account does not have access to this site.") }
     match req.path {
         "/wp-admin" | "/wp-admin/" | "/wp-admin/index.php" => dashboard(site,req,mut vm)?

@@ -1,6 +1,6 @@
 namespace bloodpress
 
-priv fn Machine.schedules(mut vm: Machine) -> Val needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+priv fn Machine.schedules(mut vm: Machine) -> Val needs { PhpHost } fails { PhpError } {
     let names=vm.apply("cron_schedules",arr([array()]),true)?.php_array()
     for (key,duration,label) in [("hourly",3600u64,"Hourly"),("twicedaily",43200,"Every twelve hours"),("daily",86400,"Daily"),("weekly",604800,"Weekly")] {
         names.put(key,obj([("interval",uint(duration)),("display",text(label))]).php_array())
@@ -19,7 +19,7 @@ priv fn Machine.cron_failure(mut vm: Machine, enabled: bool, code: str) -> Val {
     vm.registration_error(code,message)
 }
 
-priv fn Machine.php_schedule(mut vm: Machine, name: str, args: Val, now: u64) -> Val needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+priv fn Machine.php_schedule(mut vm: Machine, name: str, args: Val, now: u64) -> Val needs { PhpHost } fails { PhpError } {
     let recurring=name!="wp_schedule_single_event"
     let index=if recurring { 2u64 } else { 1u64 }
     let errors=args.at(index+2).truth()
@@ -52,7 +52,7 @@ priv fn Machine.php_schedule(mut vm: Machine, name: str, args: Val, now: u64) ->
     boolean(true)
 }
 
-priv fn Machine.php_unschedule(mut vm: Machine, name: str, args: Val) -> Val needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+priv fn Machine.php_unschedule(mut vm: Machine, name: str, args: Val) -> Val needs { PhpHost } fails { PhpError } {
     let all=name=="wp_unschedule_hook"
     let one=name=="wp_unschedule_event"
     let i=if one { 1u64 } else { 0u64 }
@@ -75,7 +75,7 @@ priv fn Machine.php_unschedule(mut vm: Machine, name: str, args: Val) -> Val nee
     if one { boolean(count!=0) } else { uint(count) }
 }
 
-pub fn Machine.schedule_api(mut vm: Machine, name: str, args: Val) -> Option<Val> needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+pub fn Machine.schedule_api(mut vm: Machine, name: str, args: Val) -> Option<Val> needs { PhpHost } fails { PhpError } {
     let result=match name {
         "wp_get_schedules" => vm.schedules()?
         "wp_schedule_single_event" | "wp_schedule_event" | "wp_reschedule_event" => vm.php_schedule(name,args,(vm.req.now/1000000000).to_u64())?

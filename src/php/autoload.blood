@@ -1,6 +1,6 @@
 namespace bloodpress
 
-pub fn Machine.load_declared(mut vm: Machine, key: str) -> bool needs { Db, std.sys.Fs, std.sys.Random, std.sys.Clock } fails { PhpError } {
+pub fn Machine.load_declared(mut vm: Machine, key: str) -> bool needs { PhpHost } fails { PhpError } {
     let (id,scope)=vm.pending_classes.lookup(key) ?? return false
     let _=vm.pending_classes.remove(key)
     let frame=vm.frame()
@@ -15,7 +15,7 @@ pub fn Machine.load_declared(mut vm: Machine, key: str) -> bool needs { Db, std.
 
 /// Each invocation sees the loaders that were registered at its start.
 /// A loader can include code or request a different class recursively.
-pub fn Machine.load_class(mut vm: Machine, raw: str) -> bool needs { Db, std.sys.Fs, std.sys.Random, std.sys.Clock } fails { PhpError } {
+pub fn Machine.load_class(mut vm: Machine, raw: str) -> bool needs { PhpHost } fails { PhpError } {
     let name = std.text.strip_prefix(raw,"\\") ?? raw.clone()
     let key = std.text.lower(name)
     if vm.classes.contains(key) || native_class(name) { return true }
@@ -58,7 +58,7 @@ pub fn Machine.implements_method(vm: Machine, class: str, method: str) -> bool {
     list_method_name(method) && vm.is_a(Val {kind:.Object,data:class.clone()},"WP_List_Table")
 }
 
-pub fn Machine.php_callable(mut vm: Machine, cb: Val) -> bool needs { Db, std.sys.Fs, std.sys.Random, std.sys.Clock } fails { PhpError } {
+pub fn Machine.php_callable(mut vm: Machine, cb: Val) -> bool needs { PhpHost } fails { PhpError } {
     let target = null()
     let method = ""
     if cb.kind is .Array {

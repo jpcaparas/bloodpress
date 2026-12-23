@@ -46,7 +46,7 @@ pub fn Machine.prepare_loop(mut vm: Machine) {
     vm.store_global("user_ID",uint(vm.req.user_id))
 }
 
-pub fn Machine.advance_post(mut vm: Machine) needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+pub fn Machine.advance_post(mut vm: Machine) needs { PhpHost } fails { PhpError } {
     if vm.cursor >= vm.archive.posts.len() { return }
     let query_id = vm.slot(0,"wp_query")
     let record = vm.cells[query_id].clone()
@@ -76,22 +76,22 @@ priv fn Machine.is_target(vm: Machine, value: Val, kind: bool) -> bool {
     false
 }
 
-pub fn Machine.filtered_title(mut vm: Machine, p: Post) -> str needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+pub fn Machine.filtered_title(mut vm: Machine, p: Post) -> str needs { PhpHost } fails { PhpError } {
     vm.apply("the_title",arr([text(texturize(p.title)),uint(p.id)]),true)?.php_string()
 }
 
-pub fn Machine.filtered_content(mut vm: Machine, p: Post) -> str needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+pub fn Machine.filtered_content(mut vm: Machine, p: Post) -> str needs { PhpHost } fails { PhpError } {
     let value = p.body(vm.site) ?? fail vm.error("Content rendering failed")
     vm.apply("the_content",arr([text(value)]),true)?.php_string()
 }
 
-pub fn Machine.filtered_excerpt(mut vm: Machine, p: Post) -> str needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+pub fn Machine.filtered_excerpt(mut vm: Machine, p: Post) -> str needs { PhpHost } fails { PhpError } {
     let post = vm.instance("WP_Post",p.php_fields())
     let plain = if p.password.is_empty() && !p.excerpt.is_empty() { p.excerpt.clone() } else { strip_tags(p.summary()).trim() }
     vm.apply("get_the_excerpt",arr([text(plain),post]),true)?.php_string()
 }
 
-pub fn Machine.loop_api(mut vm: Machine, name: str, args: Val) -> Option<Val> needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+pub fn Machine.loop_api(mut vm: Machine, name: str, args: Val) -> Option<Val> needs { PhpHost } fails { PhpError } {
     let a = args.at(0)
     let b = args.at(1)
     let c = args.at(2)

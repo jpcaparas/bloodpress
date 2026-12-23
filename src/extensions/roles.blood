@@ -18,7 +18,7 @@ pub fn Machine.role_objects(mut vm: Machine) -> Val needs { Db } {
     manager
 }
 
-priv fn Machine.save_roles(mut vm: Machine, manager: Val, entries: Val) -> bool needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+priv fn Machine.save_roles(mut vm: Machine, manager: Val, entries: Val) -> bool needs { PhpHost } fails { PhpError } {
     let id=number(manager.data)
     let current=vm.cells[id].get("roles")
     if php_equal(entries,current,true) { return true }
@@ -49,7 +49,7 @@ priv fn Machine.save_roles(mut vm: Machine, manager: Val, entries: Val) -> bool 
     true
 }
 
-pub fn Machine.role_api(mut vm: Machine, name: str, args: Val) -> Option<Val> needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+pub fn Machine.role_api(mut vm: Machine, name: str, args: Val) -> Option<Val> needs { PhpHost } fails { PhpError } {
     match name {
         "get_role" | "wp_roles" | "get_editable_roles" | "add_role" | "remove_role" => ()
         "user_can" => {
@@ -88,7 +88,7 @@ pub fn Machine.role_api(mut vm: Machine, name: str, args: Val) -> Option<Val> ne
     .Some(result)
 }
 
-pub fn Machine.role_method(mut vm: Machine, target: Val, class: str, method: str, args: Val) -> Val needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+pub fn Machine.role_method(mut vm: Machine, target: Val, class: str, method: str, args: Val) -> Val needs { PhpHost } fails { PhpError } {
     let manager=vm.role_objects()
     let id=number(manager.data)
     let group=class.eq_ignore_ascii_case("WP_Roles")
@@ -126,7 +126,7 @@ test "PHP role updates change the stored grants and refresh role instances" {
         defer std.r#test.TempDir.close_quiet(move tmp)
         let cfg=Config {sqlite:"${tmp.path()}/site.sqlite",writable:true,demo_password:"example for tests",url:"http://roles.test"}
         prepare_demo(cfg)?
-        provide { SQLite(cfg) } {
+        provide { PluginTransport.Offline, SQLite(cfg) } {
             let vm=Machine.for_site(Site.load(cfg)?,Request {},cfg)
             let result=vm.run_source(r#"<?php
                 $role=get_role('editor');
@@ -138,7 +138,7 @@ test "PHP role updates change the stored grants and refresh role instances" {
             "#,"roles.php")?
             assert result.json()==r#"[true,false,true,"Helper"]"#
         }
-        provide { SQLite(cfg) } {
+        provide { PluginTransport.Offline, SQLite(cfg) } {
             let vm=Machine.for_site(Site.load(cfg)?,Request {},cfg)
             assert vm.run_source("<?php return get_role('helper')->has_cap('sort_articles');","next.php")?.truth()
         }

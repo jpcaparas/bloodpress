@@ -149,7 +149,7 @@ priv fn Machine.object_list(vm: Machine, list: Val, filters: Val, op: str, field
     out
 }
 
-pub fn Machine.catalog_api(mut vm: Machine, name: str, args: Val) -> Option<Val> needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+pub fn Machine.catalog_api(mut vm: Machine, name: str, args: Val) -> Option<Val> needs { PhpHost } fails { PhpError } {
     match name {
         "wp_list_pluck" => return .Some(vm.object_list(args.at(0),array(),"",args.at(1),args.at(2)))
         "wp_list_filter" | "wp_filter_object_list" => return .Some(vm.object_list(args.at(0),args.at(1),args.at(2).data,args.at(3),null()))

@@ -19,7 +19,7 @@ priv fn Machine.read_option(vm: Machine, key: str) -> Option<Val> needs { Db } f
     .Some(maybe_decode(rows[0][0]))
 }
 
-pub fn Machine.options_api(mut vm: Machine, name: str, args: Val) -> Val needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+pub fn Machine.options_api(mut vm: Machine, name: str, args: Val) -> Val needs { PhpHost } fails { PhpError } {
     let key = args.at(0).php_string().trim()
     let v = args.at(1)
     let registered = vm.data.get("settings").get(key)
@@ -73,7 +73,7 @@ test "option arrays round trip and literal serialized text stays text" {
     assert maybe_decode(encoded).kind is .Text && maybe_decode(encoded).data == raw
 }
 
-pub fn Machine.theme_mod_api(mut vm: Machine, name: str, args: Val) -> Val needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+pub fn Machine.theme_mod_api(mut vm: Machine, name: str, args: Val) -> Val needs { PhpHost } fails { PhpError } {
     let option = text("theme_mods_${vm.theme}")
     let mods = vm.options_api("get_option",arr([option.clone(),array()]))?
     if !(mods.kind is .Array) { mods=array() }

@@ -73,7 +73,7 @@ pub fn Machine.sync_queries(mut vm: Machine) needs { Db } {
     vm.cells[slot].put("queries",log)
 }
 
-priv fn Machine.db_statement(mut vm: Machine, slot: u64, source: str) -> Val needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+priv fn Machine.db_statement(mut vm: Machine, slot: u64, source: str) -> Val needs { PhpHost } fails { PhpError } {
     let filtered=vm.apply("query",arr([text(source)]),true)?
     let query=filtered.php_string()
     vm.db_reset(slot)
@@ -112,7 +112,7 @@ priv fn Machine.db_statement(mut vm: Machine, slot: u64, source: str) -> Val nee
     uint(data.rows.len())
 }
 
-pub fn Machine.database_method(mut vm: Machine, receiver: Val, key: str, args: Val) -> Val needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+pub fn Machine.database_method(mut vm: Machine, receiver: Val, key: str, args: Val) -> Val needs { PhpHost } fails { PhpError } {
     if !(receiver.kind is .Handle) { fail vm.error("Database method needs an instance") }
     let slot=number(receiver.data)
     let input=args.at(0)
@@ -176,7 +176,7 @@ test "wpdb preserves formatted writes, per-query state, pagination totals and re
         defer std.r#test.TempDir.close_quiet(move tmp)
         let cfg=Config {sqlite:"${tmp.path()}/site.sqlite",prefix:"journal_",writable:true,demo_password:"example for tests",url:"http://journal.test"}
         prepare_demo(cfg)?
-        provide { SQLite(cfg) } {
+        provide { PluginTransport.Offline, SQLite(cfg) } {
             let vm=Machine.for_site(Site.load(cfg)?,Request {},cfg)
             let state=vm.run_source(r#"<?php
                 global $wpdb;
@@ -199,7 +199,7 @@ test "wpdb preserves formatted writes, per-query state, pagination totals and re
             assert state.json()==r#"[1,true,true,"2",1,"River",true,[["1","7"],["2","5"]],1]"#
         }
         cfg.writable=false
-        provide { SQLite(cfg) } {
+        provide { PluginTransport.Offline, SQLite(cfg) } {
             let vm=Machine.for_site(Site.load(cfg)?,Request {},cfg)
             let state=vm.run_source(r#"<?php
                 global $wpdb;
@@ -216,7 +216,7 @@ test "database profiling combines native and PHP work without copying bound valu
         let tmp=std.r#test.TempDir.with_prefix("bp-profiler")?
         defer std.r#test.TempDir.close_quiet(move tmp)
         let cfg=Config {sqlite:"${tmp.path()}/journal",prefix:"bp_",writable:true}
-        provide { SQLite(cfg) } {
+        provide { PluginTransport.Offline, SQLite(cfg) } {
             let vm=Machine.for_site(Site {},Request {},cfg)
             let _=scalar("SELECT 1",[])?
             assert Db.statements()==1 && Db.take_profile().is_empty()

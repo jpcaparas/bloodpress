@@ -1,6 +1,6 @@
 namespace bloodpress
 
-priv fn Machine.revision_limit(mut vm: Machine, p: Post) -> i64 needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+priv fn Machine.revision_limit(mut vm: Machine, p: Post) -> i64 needs { PhpHost } fails { PhpError } {
     let supported=vm.catalog_api("post_type_supports",arr([text(p.kind),text("revisions")]))? ?? boolean(false)
     let policy=vm.constants.get("WP_POST_REVISIONS")
     let limit=if policy.kind is .Null || policy.kind is .Bool && policy.truth() { -1i64 } else { policy.int() }
@@ -10,7 +10,7 @@ priv fn Machine.revision_limit(mut vm: Machine, p: Post) -> i64 needs { Db, std.
     vm.apply("wp_${p.kind}_revisions_to_keep",arr([count,item]),true)?.int()
 }
 
-pub fn Machine.revision_api(mut vm: Machine, name: str, args: Val) -> Option<Val> needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+pub fn Machine.revision_api(mut vm: Machine, name: str, args: Val) -> Option<Val> needs { PhpHost } fails { PhpError } {
     match name {
         "wp_get_post_revision" | "wp_is_post_revision" | "wp_is_post_autosave" | "wp_get_post_revisions" |
         "wp_get_post_autosave" | "wp_delete_post_revision" | "wp_revisions_to_keep" | "wp_revisions_enabled" => ()
@@ -72,7 +72,7 @@ test "PHP distinguishes ordinary revisions, per-user autosaves and the parent po
         defer std.r#test.TempDir.close_quiet(move tmp)
         let cfg=Config {sqlite:"${tmp.path()}/site.sqlite",prefix:"journal_",writable:true,demo_password:"example for tests",url:"http://journal.test"}
         prepare_demo(cfg)?
-        provide { SQLite(cfg) } {
+        provide { PluginTransport.Offline, SQLite(cfg) } {
             let site=Site.load(cfg)?
             let vm=Machine.for_site(site,Request {user_id:1},cfg)
             let p=get_post(1)? ?? fail NotFound {}

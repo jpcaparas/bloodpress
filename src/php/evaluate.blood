@@ -1,6 +1,6 @@
 namespace bloodpress
 
-pub fn Machine.eval(mut vm: Machine, id: u64) -> Val needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+pub fn Machine.eval(mut vm: Machine, id: u64) -> Val needs { PhpHost } fails { PhpError } {
     if id == 0 || !(vm.flow is .Normal) { return null() }
     vm.spend()?
     // Class construction through nested factories consumes several
@@ -97,7 +97,7 @@ priv fn Machine.name_value(vm: Machine, ins: Instruction) -> Val fails { PhpErro
     }
 }
 
-priv fn Machine.array_value(mut vm: Machine, ins: Instruction) -> Val needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+priv fn Machine.array_value(mut vm: Machine, ins: Instruction) -> Val needs { PhpHost } fails { PhpError } {
     let result = array()
     for pair in ins.kids {
         if pair == 0 { continue }
@@ -122,7 +122,7 @@ pub fn Val.php_key(v: Val) -> str {
     v.data.clone()
 }
 
-pub fn Machine.location(mut vm: Machine, id: u64) -> Location needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+pub fn Machine.location(mut vm: Machine, id: u64) -> Location needs { PhpHost } fails { PhpError } {
     let ins = vm.program.code[id].clone()
     match ins.op {
         .Variable => {
@@ -179,7 +179,7 @@ pub fn Machine.location(mut vm: Machine, id: u64) -> Location needs { Db, std.sy
     }
 }
 
-pub fn Machine.assign_id(mut vm: Machine, id: u64, value: Val) needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+pub fn Machine.assign_id(mut vm: Machine, id: u64, value: Val) needs { PhpHost } fails { PhpError } {
     if id == 0 { return }
     if vm.program.code[id].op is .Array {
         let entries = vm.program.code[id].kids.clone()
@@ -195,7 +195,7 @@ pub fn Machine.assign_id(mut vm: Machine, id: u64, value: Val) needs { Db, std.s
     vm.set_at(loc,value.clone(),false)
 }
 
-priv fn Machine.assign(mut vm: Machine, ins: Instruction) -> Val needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+priv fn Machine.assign(mut vm: Machine, ins: Instruction) -> Val needs { PhpHost } fails { PhpError } {
     let left = ins.kids[0]
     let right = ins.kids[1]
     let rhs = vm.program.code[right].clone()
@@ -225,7 +225,7 @@ priv fn Machine.assign(mut vm: Machine, ins: Instruction) -> Val needs { Db, std
     value
 }
 
-priv fn Machine.binary(mut vm: Machine, ins: Instruction) -> Val needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+priv fn Machine.binary(mut vm: Machine, ins: Instruction) -> Val needs { PhpHost } fails { PhpError } {
     let a = vm.eval(ins.kids[0])?
     match ins.data {
         "??" if !(a.kind is .Null) => return a
@@ -241,7 +241,7 @@ priv fn Machine.binary(mut vm: Machine, ins: Instruction) -> Val needs { Db, std
     php_binary(ins.data,a,b) ?? fail vm.error("Invalid operands for ${ins.data}")
 }
 
-priv fn Machine.unary(mut vm: Machine, ins: Instruction) -> Val needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+priv fn Machine.unary(mut vm: Machine, ins: Instruction) -> Val needs { PhpHost } fails { PhpError } {
     if ins.data=="@" {
         let saved=vm.reporting
         vm.reporting=saved & 4437

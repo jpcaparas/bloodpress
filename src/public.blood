@@ -22,7 +22,7 @@ priv fn masthead(site: Site, title: str, head: str, opening: str) -> str needs {
     out
 }
 
-pub fn front(req: Request, site: Site, mut vm: Machine) -> http.Response needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { DbError, PhpError } {
+pub fn front(req: Request, site: Site, mut vm: Machine) -> http.Response needs { PhpHost } fails { DbError, PhpError } {
     let a = public_query(req, site)?
     let extensions = !vm.content.is_empty()
     if extensions {

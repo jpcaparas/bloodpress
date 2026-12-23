@@ -24,7 +24,7 @@ priv fn object_term_rows(objects: Val, taxonomies: Val, settings: Val) -> Vec<Ve
     query(sql,params)?
 }
 
-priv fn Machine.read_object_terms(mut vm: Machine, ids: Val, tax: Val, options: Val) -> Val needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+priv fn Machine.read_object_terms(mut vm: Machine, ids: Val, tax: Val, options: Val) -> Val needs { PhpHost } fails { PhpError } {
     let objects=ids.php_array()
     let names=tax.php_array()
     let settings=parse_args(options,array())
@@ -95,7 +95,7 @@ priv fn store_object_terms(id: u64, input: Val, tax: str, append: bool, remove: 
     (tt_ids,old)
 }
 
-pub fn Machine.object_terms_api(mut vm: Machine, name: str, args: Val) -> Option<Val> needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+pub fn Machine.object_terms_api(mut vm: Machine, name: str, args: Val) -> Option<Val> needs { PhpHost } fails { PhpError } {
     match name {
         "wp_get_object_terms" | "wp_get_post_terms" | "wp_set_object_terms" | "wp_set_post_terms" |
         "wp_get_post_tags" | "wp_set_post_tags" | "wp_get_post_categories" | "wp_set_post_categories" |
@@ -139,7 +139,7 @@ test "PHP object terms accept names and ids with mismatched taxonomy row ids" {
         defer std.r#test.TempDir.close_quiet(move tmp)
         let cfg=Config {sqlite:"${tmp.path()}/site.sqlite",prefix:"journal_",writable:true,demo_password:"example for tests",url:"http://journal.test"}
         prepare_demo(cfg)?
-        provide { SQLite(cfg) } {
+        provide { PluginTransport.Offline, SQLite(cfg) } {
             let _=Db.query("INSERT INTO journal_terms(term_id,name,slug,term_group) VALUES(15,'Rain','rain',0)",[])?
             let _=Db.query("INSERT INTO journal_term_taxonomy(term_taxonomy_id,term_id,taxonomy,description,parent,count) VALUES(28,15,'post_tag','',0,0)",[])?
             let vm=Machine.for_site(Site.load(cfg)?,Request {user_id:1},cfg)

@@ -20,7 +20,7 @@ priv fn Machine.body_classes(vm: Machine) -> Vec<str> {
     classes
 }
 
-priv fn Machine.html_class(mut vm: Machine, name: str, args: Val) -> Val needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+priv fn Machine.html_class(mut vm: Machine, name: str, args: Val) -> Val needs { PhpHost } fails { PhpError } {
     let body = name.ends_with("body_class")
     let a = args.at(0)
     let class_name = if body { "body_class" } else { "post_class" }
@@ -79,7 +79,7 @@ priv fn Machine.navigation(vm: Machine, single: bool, args: Val) -> str needs { 
     "<nav class=\"navigation $kind-navigation\"><div class=\"nav-links\">$out</div></nav>"
 }
 
-pub fn Machine.presentation_api(mut vm: Machine, name: str, args: Val) -> Option<Val> needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+pub fn Machine.presentation_api(mut vm: Machine, name: str, args: Val) -> Option<Val> needs { PhpHost } fails { PhpError } {
     let a = args.at(0)
     let result = match name {
         "body_class" | "get_body_class" | "post_class" | "get_post_class" => vm.html_class(name,args)?

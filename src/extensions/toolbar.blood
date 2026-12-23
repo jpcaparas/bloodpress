@@ -1,7 +1,7 @@
 namespace bloodpress
 
 /// Nodes are stored by ID and attached to their parents at render time.
-pub fn Machine.bar_method(mut vm: Machine, receiver: Val, key: str, args: Val) -> Val needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+pub fn Machine.bar_method(mut vm: Machine, receiver: Val, key: str, args: Val) -> Val needs { PhpHost } fails { PhpError } {
     if !(receiver.kind is .Handle) { fail vm.error("A toolbar object is required") }
     let slot=number(receiver.data)
     let nodes=vm.cells[slot].get("nodes").php_array()
@@ -74,7 +74,7 @@ priv fn Machine.toolbar_markup(vm: Machine, nodes: Val) -> str {
     output
 }
 
-pub fn Machine.show_toolbar(mut vm: Machine) needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+pub fn Machine.show_toolbar(mut vm: Machine) needs { PhpHost } fails { PhpError } {
     if vm.data.has("toolbar_rendered") { return }
     vm.data.put("toolbar_rendered",boolean(true))
     let bar=vm.get_global("wp_admin_bar")

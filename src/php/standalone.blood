@@ -1,7 +1,9 @@
 namespace bloodpress
 
 /// Standalone PHP invocations have no CMS database connection.
-pub layer NoSite: Db {
+pub layer NoSite = { NoDatabase, PluginTransport.Offline }
+
+pub layer NoDatabase: Db {
     fn profile(_enabled: bool) {}
     fn statements() -> u64 { 0 }
     fn take_profile() -> Vec<StatementTime> { [] }

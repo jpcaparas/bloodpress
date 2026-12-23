@@ -1,6 +1,6 @@
 namespace bloodpress
 
-priv fn dispatch(raw: http.Request, cfg: Config, reg: Registry, keys: SigningKeys) -> http.Response needs { std.sys.Stdio, Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { DbError, PhpError } {
+priv fn dispatch(raw: http.Request, cfg: Config, reg: Registry, keys: SigningKeys) -> http.Response needs { std.sys.Stdio, PhpHost } fails { DbError, PhpError } {
     if cfg.setup {
         if setup_request(raw,cfg,keys)? is .Some(screen) { return private_page(screen) }
     }
@@ -66,14 +66,14 @@ priv fn dispatch(raw: http.Request, cfg: Config, reg: Registry, keys: SigningKey
     }
 }
 
-priv fn complete_browser(raw: http.Request, site: Site, req: Request, keys: SigningKeys, mut vm: Machine) -> http.Response needs { std.sys.Stdio, Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { DbError, PhpError } {
+priv fn complete_browser(raw: http.Request, site: Site, req: Request, keys: SigningKeys, mut vm: Machine) -> http.Response needs { std.sys.Stdio, PhpHost } fails { DbError, PhpError } {
     let page=browser_request(raw,site,req,keys,mut vm)?
     let res=vm.finish_page(move page)?
     vm.report_log()
     res
 }
 
-priv fn browser_request(raw: http.Request, site: Site, req: Request, keys: SigningKeys, mut vm: Machine) -> http.Response needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { DbError, PhpError } {
+priv fn browser_request(raw: http.Request, site: Site, req: Request, keys: SigningKeys, mut vm: Machine) -> http.Response needs { PhpHost } fails { DbError, PhpError } {
     if vm.flow is .Exit { return vm.web_response() }
     if req.path == "/wp-comments-post.php" { return private_page(post_comment_form(site,req,keys)?) }
     if req.path == "/wp-login.php" {
@@ -102,14 +102,14 @@ priv fn browser_request(raw: http.Request, site: Site, req: Request, keys: Signi
     page
 }
 
-priv fn handle_http(raw: http.Request, cfg: Config, reg: Registry, keys: SigningKeys) -> http.Response needs { std.sys.Stdio, std.sys.Net, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { DbError, PhpError } {
+priv fn handle_http(raw: http.Request, cfg: Config, reg: Registry, keys: SigningKeys) -> http.Response needs { PluginTransport, std.sys.Stdio, std.sys.Net, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { DbError, PhpError } {
     let path = std.text.from_utf8_slice(raw.path()) ?? return http.Response.status(400)
     if static_asset(path,cfg.assets) is .Some(response) { return response }
     if !cfg.sqlite.is_empty() { return provide { SQLite(cfg) } { dispatch(raw, cfg, reg, keys)? } }
     provide { MySQL(cfg) } { dispatch(raw, cfg, reg, keys)? }
 }
 
-priv layer Server(cfg: Config, reg: Registry, keys: SigningKeys): http.WorkerHandler needs { std.sys.Net, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Stdio } {
+priv layer Server(cfg: Config, reg: Registry, keys: SigningKeys): http.WorkerHandler needs { PluginTransport, std.sys.Net, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Stdio } {
     fn handle(_meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
         let page=handle_http(req, cfg, reg, keys) catch {
             PhpError { file, line, detail } => {
@@ -126,7 +126,7 @@ priv layer Server(cfg: Config, reg: Registry, keys: SigningKeys): http.WorkerHan
 }
 
 pub fn main() -> u8 {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, PluginTransport.Offline } {
         try {
             let args = std.os.args()
             let command = args.get_cloned(0) ?? "serve"

@@ -45,7 +45,7 @@ pub fn Machine.declare_function(mut vm: Machine, id: u64, owner: str) -> Val fai
     if closure { Val {kind:.Callback,data:key} } else { null() }
 }
 
-pub fn Machine.eval_args(mut vm: Machine, kids: Vec<u64>) -> Arguments needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+pub fn Machine.eval_args(mut vm: Machine, kids: Vec<u64>) -> Arguments needs { PhpHost } fails { PhpError } {
     vm.collect_args(kids,"")?
 }
 
@@ -62,7 +62,7 @@ priv fn output_argument(name: str, i: u64) -> bool {
     }
 }
 
-priv fn Machine.collect_args(mut vm: Machine, kids: Vec<u64>, name: str) -> Arguments needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+priv fn Machine.collect_args(mut vm: Machine, kids: Vec<u64>, name: str) -> Arguments needs { PhpHost } fails { PhpError } {
     let args = Arguments {}
     for i in 1..kids.len() {
         let id = kids[i]
@@ -92,7 +92,7 @@ priv fn Machine.collect_args(mut vm: Machine, kids: Vec<u64>, name: str) -> Argu
     args
 }
 
-pub fn Machine.call_function(mut vm: Machine, callback: PhpFunction, args: Arguments, receiver: Val) -> Val needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+pub fn Machine.call_function(mut vm: Machine, callback: PhpFunction, args: Arguments, receiver: Val) -> Val needs { PhpHost } fails { PhpError } {
     if vm.frames.len() > 128 { fail vm.error("PHP call depth exceeded") }
     let ins = vm.program.code[callback.node].clone()
     let called=if !args.called.is_empty() { args.called.clone() } else if receiver.kind is .Handle { vm.class_name(receiver) }
@@ -145,11 +145,11 @@ pub fn Machine.call_function(mut vm: Machine, callback: PhpFunction, args: Argum
     if ins.op is .Arrow { value } else { null() }
 }
 
-pub fn Machine.invoke(mut vm: Machine, callback: Val, args: Val) -> Val needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+pub fn Machine.invoke(mut vm: Machine, callback: Val, args: Val) -> Val needs { PhpHost } fails { PhpError } {
     vm.dispatch_call(callback,Arguments {items:args.clone()})?
 }
 
-pub fn Machine.dispatch_call(mut vm: Machine, cb: Val, args: Arguments) -> Val needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+pub fn Machine.dispatch_call(mut vm: Machine, cb: Val, args: Arguments) -> Val needs { PhpHost } fails { PhpError } {
     vm.spend()?
     let name = cb.data.clone()
     let receiver = null()
@@ -197,7 +197,7 @@ pub fn Machine.dispatch_call(mut vm: Machine, cb: Val, args: Arguments) -> Val n
     vm.builtin(key,args)?
 }
 
-pub fn Machine.call_node(mut vm: Machine, ins: Instruction, reference_target: u64 = 0) -> Val needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+pub fn Machine.call_node(mut vm: Machine, ins: Instruction, reference_target: u64 = 0) -> Val needs { PhpHost } fails { PhpError } {
     let target = vm.program.code[ins.kids[0]].clone()
     let callback = null()
     if target.op is .Name {
