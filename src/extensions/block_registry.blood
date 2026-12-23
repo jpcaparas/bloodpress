@@ -57,9 +57,68 @@ priv fn Machine.register_block(mut vm: Machine, input: str, args: Val) -> Val ne
     block
 }
 
+priv fn block_label(name: str) -> str {
+    if name.contains("/") { name.clone() } else { "core/$name" }
+}
+
+priv fn Block.php_block(block: Block) -> Val {
+    let inner=block.raw.clone()
+    let parts=array()
+    let children=array()
+    if !inner.is_empty() { parts.push(text(inner)) }
+    for child in block.children {
+        if child.name.is_empty() {
+            inner.push(child.raw)
+            parts.push(text(child.raw))
+        } else {
+            parts.push(null())
+            children.push(child.php_block())
+        }
+    }
+    let name=if block.name.is_empty() { null() } else { text(block_label(block.name)) }
+    let attrs=if block.attrs.is_empty() { array() } else { (parse_json(block.attrs) ?? array()).associative() }
+    obj([("blockName",name),("attrs",attrs),("innerBlocks",children),
+        ("innerHTML",text(inner)),("innerContent",parts)]).php_array()
+}
+
+priv fn Machine.block_content(vm: Machine, input: Val) -> str needs { Db } fails { PhpError } {
+    if input.kind is .Text { return input.data.clone() }
+    if input.kind is .Handle | .Object { return vm.deref(input).str_at("post_content") }
+    vm.post_arg(input)?.content
+}
+
+pub fn Machine.block_registry_method(mut vm: Machine, key: str, args: Val) -> Val fails { PhpError } {
+    let name=args.at(0).php_string()
+    match key {
+        "get_instance" => {
+            if !vm.data.has("block_registry") {
+                let registry=vm.instance("WP_Block_Type_Registry",object())
+                vm.data.put("block_registry",registry)
+            }
+            vm.data.get("block_registry")
+        }
+        "is_registered" => boolean(vm.data.get("blocks").has(name))
+        "get_registered" => vm.data.get("blocks").get(name)
+        "get_all_registered" => vm.data.get("blocks").php_array()
+        _ => fail vm.error("Unknown block registry method $key")
+    }
+}
+
 pub fn Machine.block_api(mut vm: Machine, name: str, args: Val) -> Option<Val> needs { PhpHost } fails { PhpError } {
     let a = args.at(0)
     let value = match name {
+        "has_blocks" => boolean(vm.block_content(a)?.contains("<!-- wp:"))
+        "has_block" => {
+            let content=vm.block_content(args.at(1))?
+            let full=block_label(a.php_string())
+            let short=std.text.strip_prefix(full,"core/") ?? full.clone()
+            boolean(content.contains("<!-- wp:$full ") || content.contains("<!-- wp:$short "))
+        }
+        "parse_blocks" => {
+            let list=array()
+            for block in parse_blocks(a.php_string()) { list.push(block.php_block()) }
+            list
+        }
         "register_block_type" | "register_block_type_from_metadata" => vm.register_block(a.data,args.at(1))?
         "unregister_block_type" => {
             let key = if a.kind is .Handle { vm.deref(a).str_at("name") } else { a.data.clone() }
@@ -110,5 +169,23 @@ test "block assets respect dependencies, inline order and editor context" {
         assert (html.find("scale.js") ?? 999) < (html.find("setLimits();") ?? 0)
         assert (html.find("setLimits();") ?? 999) < (html.find("plot.js") ?? 0)
         assert (html.find("plot.js") ?? 999) < (html.find("init();") ?? 0)
+    }
+}
+
+test "PHP block inspection preserves intervening markup and registered callback identity" {
+    provide { std.sys.Host, NoSite } {
+        let vm=Machine.new()
+        let result=vm.run_source(r#"<?php
+            $body='before<!-- wp:group --><div><!-- wp:journal/map {"offset":2} /--></div><!-- /wp:group -->';
+            $blocks=parse_blocks($body);
+            $group=$blocks[1];
+            $map=register_block_type('journal/map',['render_callback'=>function(){return 'map';}]);
+            $registry=WP_Block_Type_Registry::get_instance();
+            return [has_blocks($body),has_block('core/group',$body),has_block('journal/map',$body),
+               has_block('quote',$body),has_blocks('text'),$blocks[0]['blockName'],$group['blockName'],
+               $group['innerHTML'],$group['innerContent'],$group['innerBlocks'][0]['attrs']['offset'],
+               $registry->get_registered('journal/map')===$map,$map->is_dynamic()];
+        "#,"blocks.php")?
+        assert result.json()==r#"[true,true,true,false,false,null,"core/group","<div></div>",["<div>",null,"</div>"],2,true,true]"#
     }
 }

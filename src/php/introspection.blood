@@ -12,7 +12,7 @@ pub fn native_class(name: str) -> bool {
         "wp" | "wp_rewrite" | "wp_theme" | "wp_scripts" | "wp_styles" | "_wp_dependency" => true
         "reflectionfunction" | "reflectionmethod" | "reflectionparameter" | "reflectionclass" | "reflectionfunctionabstract" => true
         "datetime" | "datetimeimmutable" | "datetimezone" => true
-        "arrayiterator" | "arrayobject" | "wpdb" | "closure" | "generator" | "stdclass" | "exception" | "runtimeexception" | "wp_error" | "wp_role" | "wp_roles" | "wp_post_type" | "wp_taxonomy" | "wp_screen" | "wp_block_type" | "wp_filesystem_base" | "wp_filesystem_direct" | "wp_query" | "wp_user" | "wp_post" | "wp_term" | "wp_comment" | "wp_image_editor" | "wp_rest_controller" | "wp_rest_response" | "wp_rest_server" | "wp_rest_request" | "wp_admin_bar" | "wp_widget" | "wp_widget_factory" | "wp_http" | "wp_http_response" => true
+        "arrayiterator" | "arrayobject" | "wpdb" | "closure" | "generator" | "stdclass" | "exception" | "runtimeexception" | "wp_error" | "wp_role" | "wp_roles" | "wp_post_type" | "wp_taxonomy" | "wp_screen" | "wp_block_type_registry" | "wp_block_type" | "wp_filesystem_base" | "wp_filesystem_direct" | "wp_query" | "wp_user" | "wp_post" | "wp_term" | "wp_comment" | "wp_image_editor" | "wp_rest_controller" | "wp_rest_response" | "wp_rest_server" | "wp_rest_request" | "wp_admin_bar" | "wp_widget" | "wp_widget_factory" | "wp_http" | "wp_http_response" => true
         _ => intrinsic_interface(name) || !exception_parent(name).is_empty()
     }
 }
@@ -269,6 +269,7 @@ pub fn intrinsic(name: str) -> bool {
         "iterator_to_array" | "iterator_count" | "is_iterable" | "is_countable" => true
         "get_post_format" | "has_post_format" => true
         "wp_add_inline_script" | "wp_add_inline_style" | "wp_localize_script" => true
+        "parse_blocks" | "has_block" | "has_blocks" => true
         "register_block_type" | "register_block_type_from_metadata" | "unregister_block_type" | "wp_enqueue_registered_block_scripts_and_styles" => true
         "settings_fields" | "do_settings_fields" | "do_settings_sections" | "submit_button" | "get_submit_button" => true
         "wp_create_nonce" | "wp_verify_nonce" | "wp_nonce_field" => true

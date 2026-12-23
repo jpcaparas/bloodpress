@@ -92,6 +92,8 @@ pub fn Machine.native_method(mut vm: Machine, receiver: Val, class: str, method:
         let _=std.sys.IpAddr.parse(address) ?? return boolean(false)
         return if address.contains(":") { uint(6) } else { uint(4) }
     }
+    if class.eq_ignore_ascii_case("WP_Block_Type_Registry") { return vm.block_registry_method(key,args)? }
+    if class.eq_ignore_ascii_case("WP_Block_Type") && key=="is_dynamic" { return boolean(vm.php_callable(object.get("render_callback"))?) }
     if class.eq_ignore_ascii_case("WP_Widget_Factory") { return vm.factory_method(receiver,key,args)? }
     if class.eq_ignore_ascii_case("WP_Widget") || vm.is_a(receiver,"WP_Widget") { return vm.widget_method(receiver,key,args)? }
     if class.eq_ignore_ascii_case("WP_Admin_Bar") { return vm.bar_method(receiver,key,args)? }
