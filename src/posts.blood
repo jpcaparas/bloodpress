@@ -44,6 +44,11 @@ pub fn Post.link(p: Post, site: Site) -> str {
         if p.kind == "page" { return "$base/?page_id=${p.id}" }
         return "$base/?p=${p.id}"
     }
+    if p.kind=="attachment" {
+        if site.pattern.is_empty() || p.slug.is_empty() { return "$base/?attachment_id=${p.id}" }
+        let suffix = if site.pattern.ends_with("/") { "/" } else { "" }
+        return "$base/${p.slug}$suffix"
+    }
     if p.kind == "page" {
         if site.option("show_on_front") == "page" && number(site.option("page_on_front")) == p.id { return "$base/" }
         if site.pattern.is_empty() { return "$base/?page_id=${p.id}" }

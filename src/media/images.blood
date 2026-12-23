@@ -1,0 +1,154 @@
+namespace bloodpress
+
+pub struct SizeSpec {
+    key: str
+    width: u64
+    height: u64
+    crop: bool = false
+}
+
+pub struct Picture {
+    key: str
+    width: u64
+    height: u64
+    extension: str
+    bytes: Vec<u8>
+}
+
+pub fn Site.upload_url(site: Site) -> str {
+    let custom = site.option("upload_url_path")
+    if custom.starts_with("https://") || custom.starts_with("http://") { return no_slash(custom) }
+    "${site.base}/wp-content/uploads"
+}
+
+pub fn media_mime(ext: str) -> str {
+    match ext {
+        "png" => "image/png"
+        "jpg" | "jpeg" | "jpe" => "image/jpeg"
+        "webp" => "image/webp"
+        "gif" => "image/gif"
+        "pdf" => "application/pdf"
+        "txt" => "text/plain"
+        "mp3" => "audio/mpeg"
+        "mp4" | "m4v" => "video/mp4"
+        "ogg" | "oga" => "audio/ogg"
+        _ => ""
+    }
+}
+
+pub fn media_extension(name: str) -> str {
+    std.text.lower(std.path.extension(name) ?? "")
+}
+
+pub fn Upload.file_type(file: Upload) -> str {
+    if file.name.contains("/") || file.name.starts_with(".") || !extension_path(file.name) || file.name.len()>255 { return "" }
+    let mime = media_mime(media_extension(file.name))
+    if mime.is_empty() { return "" }
+    if !file.mime.is_empty() && file.mime!="application/octet-stream" && mime!=file.mime && !(mime=="image/jpeg" && file.mime=="image/jpg") { return "" }
+    let raw = file.bytes.view_of()
+    let valid = match mime {
+        "application/pdf" => std.bytes.starts_with(raw,"%PDF-") && std.bytes.find(raw,0,raw.len,"%%EOF") < raw.len
+        "text/plain" => (try std.text.from_utf8_slice(raw)).is_ok() && std.bytes.find(raw,0,raw.len,"\u{0}")==raw.len
+        "audio/mpeg" => raw.len>=10 && (std.bytes.starts_with(raw,"ID3") || (raw[0]==255 && (raw[1]&224u8)==224))
+        "audio/ogg" => raw.len>=28 && std.bytes.starts_with(raw,"OggS")
+        "video/mp4" => raw.len>=16 && std.bytes.starts_with(raw[4..raw.len],"ftyp")
+        _ => {
+            let header = image.inspect(raw,media_caps()) ?? return ""
+            header.format.mime()==mime && header.w<=16384 && header.h<=16384
+        }
+    }
+    if valid { mime } else { "" }
+}
+
+pub fn media_caps() -> image.Caps { image.Caps { max_pixels:24000000 } }
+
+priv fn size_limit(site: Site, key: str, fallback: u64) -> u64 {
+    let raw = std.num.parse_u64(site.option(key)) ?? fallback
+    std.num.min(4096,raw)
+}
+
+pub fn Site.picture_sizes(site: Site) -> Vec<SizeSpec> {
+    let sizes: Vec<SizeSpec> = []
+    for (key,w,h) in [("thumbnail",150u64,150u64),("medium",300,300),("medium_large",768,0),("large",1024,1024)] {
+        let crop = site.option("${key}_crop")
+        sizes.push(SizeSpec { key:key.clone(),width:size_limit(site,"${key}_size_w",w),
+            height:size_limit(site,"${key}_size_h",h),crop:crop=="1" || (crop.is_empty() && key=="thumbnail") })
+    }
+    for n in [1536u64,2048u64] { sizes.push(SizeSpec { key:"${n}x$n",width:n,height:n }) }
+    sizes
+}
+
+/// Returns the source rectangle size and output size. Never enlarge a source.
+pub fn SizeSpec.bounds(spec: SizeSpec, w: u64, h: u64) -> Option<(u64,u64,u64,u64)> {
+    if w==0 || h==0 || spec.width==0 && spec.height==0 { return .None }
+    let x = if spec.width>0 { std.num.min(w,spec.width) } else { w }
+    let y = if spec.height>0 { std.num.min(h,spec.height) } else { h }
+    if x==w && y==h { return .None }
+    if spec.crop && spec.width>0 && spec.height>0 {
+        let cw = std.num.min(w,(x*h+y/2)/y)
+        let ch = std.num.min(h,(y*w+x/2)/x)
+        return .Some((cw,ch,x,y))
+    }
+    if x*h <= y*w { return .Some((w,h,x,std.num.max(1,(h*x+w/2)/w))) }
+    .Some((w,h,std.num.max(1,(w*y+h/2)/h),y))
+}
+
+pub fn crop_picture(src: image.Image, left: u64, top: u64, w: u64, h: u64) -> image.Image fails { image.Error } {
+    let sw = src.w.to_u64()
+    let sh = src.h.to_u64()
+    if left>=sw || top>=sh || w==0 || h==0 || w>sw-left || h>sh-top { fail .Malformed }
+    let pixels = Vec.with_capacity_u8(w*h*4)
+    for row in top..top+h {
+        let start = 4*(row*sw+left)
+        pixels.push_bytes(src.pixels.view_of()[start..start+4*w])
+    }
+    image.Image { w:w.to_u32(),h:h.to_u32(),pixels }
+}
+
+pub fn encode_picture(src: image.Image, ext: str) -> Vec<u8> fails { image.Error } {
+    match ext {
+        "jpg" | "jpeg" | "jpe" => image.jpeg_encode(src,82)?
+        "webp" => image.webp_encode(src)?
+        "gif" => image.gif_encode(src)?
+        "png" => image.png_encode(src)?
+        _ => fail .Unsupported
+    }
+}
+
+pub fn make_picture(src: image.Image, spec: SizeSpec, extension: str) -> Option<Picture> {
+    let sw = src.w.to_u64()
+    let sh = src.h.to_u64()
+    let (cw,ch,w,h) = spec.bounds(sw,sh) ?? return .None
+    let cropped: Option<image.Image> = if cw==sw && ch==sh { .None } else { .Some(crop_picture(src,(sw-cw)/2,(sh-ch)/2,cw,ch) ?? return .None) }
+    let resized = if cropped is .Some(clip) { image.resize(clip,w.to_u32(),h.to_u32()) ?? return .None }
+        else { image.resize(src,w.to_u32(),h.to_u32()) ?? return .None }
+    let ext = extension.clone()
+    let bytes = encode_picture(resized,ext) ?? {
+        if ext!="gif" { return .None }
+        ext = "png"
+        image.png_encode(resized) ?? return .None
+    }
+    .Some(Picture {key:spec.key.clone(),width:w,height:h,extension:ext,bytes})
+}
+
+test "attachment dimensions preserve aspect and crop from the center" {
+    let spec = SizeSpec {key:"preview",width:300,height:300}
+    assert spec.bounds(2000,1000) == .Some((2000,1000,300,150))
+    assert spec.bounds(150,200).is_none()
+    spec.crop = true
+    assert spec.bounds(2000,1000) == .Some((1000,1000,300,300))
+    let src = image.Image {w:3,h:1,pixels:[1,2,3,255,4,5,6,255,7,8,9,255]}
+    let center = crop_picture(src,1,0,1,1)?
+    assert center.pixels[0] == 4
+    spec.width=1
+    spec.height=1
+    let small = make_picture(src,spec,"png") ?? fail DbError.Missing
+    let decoded = image.decode(small.bytes.view_of(),media_caps())?
+    assert decoded.pixels == center.pixels
+    let file = Upload {name:"Note.png",mime:"image/png",bytes:small.bytes.clone()}
+    assert file.file_type()=="image/png"
+    file.name="../note.png"
+    assert file.file_type().is_empty()
+    file.name="file.jpg"
+    assert file.file_type().is_empty()
+}

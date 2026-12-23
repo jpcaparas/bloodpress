@@ -14,6 +14,13 @@ pub fn embed_post(mut data: Val, p: Post, site: Site, req: Request) needs { Db }
         let comments = rest_comments(sub,site,.None)?
         included.put("replies",arr([comments.data]))
     }
+    if req.embed("wp:featuredmedia") && data.has("featured_media") {
+        let id = number(data.str_at("featured_media"))
+        if id>0 {
+            let media = rest_posts(Request {params:[("context","embed")]},site,"attachment",.Some(id))?
+            included.put("wp:featuredmedia",arr([media.data]))
+        }
+    }
     if req.embed("wp:term") && p.kind == "post" {
         let terms = array()
         for tax in ["category","post_tag"] {

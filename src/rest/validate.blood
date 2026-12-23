@@ -97,9 +97,21 @@ pub fn Request.invalid_posts(req: Request, kind: str, list: bool) -> Option<Rest
         let orderby: Vec<str> = ["author","date","id","include","modified","parent","relevance","slug","include_slugs","title"]
         if kind == "page" { orderby.push("menu_order") }
         issues.one_of(req, "orderby", orderby)
+        let media = kind=="attachment"
+        if media {
+            let choices: Vec<str> = ["image","video","text","application","audio"]
+            let types = req.values("media_type")
+            for i in 0..types.len() {
+                if choices.contains(types[i]) { continue }
+                issues.add("media_type","rest_not_in_enum","media_type[$i] is not one of image, video, text, application, and audio.",null())
+                break
+            }
+        }
         let private_statuses: Vec<str> = ["draft","private","pending","future","trash","any"]
+        if media { private_statuses.push("publish") }
+        let public_status = if media { "inherit" } else { "publish" }
         for status in req.values("status") {
-            if status != "publish" && !(kind == "attachment" && status == "inherit") && !(req.can_collection(kind) && private_statuses.contains(status)) {
+            if status != public_status && !(req.can_collection(kind) && private_statuses.contains(status)) {
                 issues.add("status","rest_forbidden_status","Status is forbidden.", obj([("status",uint(req.auth_status().to_u64()))]))
                 break
             }

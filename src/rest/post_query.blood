@@ -52,7 +52,8 @@ pub fn Request.post_selection(req: Request, kind: str, t: str) -> Selection {
     let status = req.values("status")
     if req.can_collection(kind) && !status.is_empty() {
         if status.contains("any") {
-            sel.add("p.post_status NOT IN ('inherit','trash','auto-draft')")
+            if kind=="attachment" { sel.add("p.post_status NOT IN ('trash','auto-draft')") }
+            else { sel.add("p.post_status NOT IN ('inherit','trash','auto-draft')") }
         } else {
             let marks: Vec<str> = []
             for s in status {
@@ -66,7 +67,7 @@ pub fn Request.post_selection(req: Request, kind: str, t: str) -> Selection {
             if req.editing() { sel.add("p.post_author=${req.user_id}") }
             else { sel.add("p.post_status='publish' OR p.post_author=${req.user_id}") }
         } else if !req.can("read_private_$noun") { sel.add("p.post_status!='private' OR p.post_author=${req.user_id}") }
-    } else if kind == "attachment" { sel.add("p.post_status IN ('inherit','publish')") }
+    } else if kind == "attachment" { sel.add("p.post_status='inherit'") }
     else { sel.add("p.post_status='publish'") }
     if !kind.is_empty() { sel.filter("p.post_type=?", kind) }
     sel.ids(req, "include", "p.ID", false)
@@ -76,6 +77,21 @@ pub fn Request.post_selection(req: Request, kind: str, t: str) -> Selection {
     if kind == "page" || kind == "attachment" {
         sel.ids(req, "parent", "p.post_parent", false)
         sel.ids(req, "parent_exclude", "p.post_parent", true)
+    }
+    if kind == "attachment" {
+        for key in ["media_type","mime_type"] {
+            let filters: Vec<str> = []
+            for value in req.values(key) {
+                if key=="media_type" {
+                    filters.push("p.post_mime_type LIKE ?")
+                    sel.params.push("$value/%")
+                } else {
+                    filters.push("p.post_mime_type=?")
+                    sel.params.push(value.clone())
+                }
+            }
+            if !filters.is_empty() { sel.add(std.text.join(filters," OR ")) }
+        }
     }
     if kind == "page" && req.has("menu_order") { sel.add("p.menu_order=${number(req.get("menu_order"))}") }
     sel.slugs(req,"p.post_name")

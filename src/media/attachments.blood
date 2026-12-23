@@ -1,0 +1,109 @@
+namespace bloodpress
+
+pub struct Attachment {
+    path: str
+    url: str
+    alt: str
+    details: Val
+}
+
+pub fn attachment(p: Post, info: PostInfo, site: Site) -> Attachment {
+    let path = info.meta.str_at("_wp_attached_file")
+    let url = p.guid.clone()
+    if extension_path(path) { url = "${site.upload_url()}/$path" }
+    else if path.starts_with("https://") || path.starts_with("http://") { url = path.clone() }
+    let meta = unserialize(info.meta.str_at("_wp_attachment_metadata")) ?? array()
+    if !(meta.kind is .Array) { meta = array() }
+    Attachment {path,url,alt:info.meta.str_at("_wp_attachment_image_alt"),details:meta}
+}
+
+pub fn get_attachment(id: u64, site: Site) -> Option<Attachment> needs { Db } fails { DbError } {
+    let p = get_post(id)? ?? return .None
+    if p.kind!="attachment" || p.status=="trash" { return .None }
+    let info = post_info([p.clone()])?
+    .Some(attachment(p,info[0],site))
+}
+
+pub fn Attachment.source(file: Attachment, size: str) -> str {
+    if size=="full" || size.is_empty() { return file.url.clone() }
+    let leaf = file.details.get("sizes").get(size).str_at("file")
+    if !extension_path(leaf) || leaf.contains("/") { return file.url.clone() }
+    let name = std.path.file_name(file.url) ?? return file.url.clone()
+    "${file.url[0..file.url.len()-name.len()]}$leaf"
+}
+
+pub fn Attachment.dimension(file: Attachment, size: str, key: str) -> u64 {
+    let sizes = file.details.get("sizes")
+    if sizes.has(size) { return number(sizes.get(size).str_at(key)) }
+    number(file.details.str_at(key))
+}
+
+pub fn Attachment.image_tag(file: Attachment, id: u64, size: str) -> str {
+    let w = file.dimension(size,"width")
+    let h = file.dimension(size,"height")
+    let dimensions = if w>0 && h>0 { " width=\"$w\" height=\"$h\"" } else { "" }
+    "<img$dimensions src=\"${esc(file.source(size))}\" alt=\"${esc(file.alt)}\" class=\"wp-image-$id\" loading=\"lazy\" decoding=\"async\">"
+}
+
+pub fn Attachment.api_details(file: Attachment, mime: str) -> Val {
+    let data = file.details.clone()
+    if data.items.is_empty() { return object() }
+    let sizes = data.get("sizes")
+    let result = object()
+    for i in 0..sizes.keys.len() {
+        let name = sizes.keys[i]
+        let size = sizes.at(i)
+        if size.has("mime-type") { size.put("mime_type",size.get("mime-type")); size.drop_key("mime-type") }
+        size.put("source_url",text(file.source(name)))
+        result.put(name,size)
+    }
+    if mime.starts_with("image/") && data.has("width") {
+        let full = obj([("file",text(std.path.file_name(file.path) ?? file.path.clone())),
+            ("width",data.get("width")),("height",data.get("height")),("mime_type",text(mime)),("source_url",text(file.url))])
+        result.put("full",full)
+    }
+    if !result.items.is_empty() { data.put("sizes",result) }
+    data
+}
+
+pub fn Attachment.missing_sizes(file: Attachment, site: Site) -> Val {
+    let result = array()
+    let w = number(file.details.str_at("width"))
+    let h = number(file.details.str_at("height"))
+    if w>16384 || h>16384 { return result }
+    let existing = file.details.get("sizes")
+    for spec in site.picture_sizes() {
+        if !existing.has(spec.key) && spec.bounds(w,h).is_some() { result.push(text(spec.key)) }
+    }
+    result
+}
+
+pub fn attachment_fields(mut data: Val, p: Post, info: PostInfo, site: Site, req: Request) {
+    let file = attachment(p,info,site)
+    let image_file = p.mime.starts_with("image/")
+    let edit = req.editing() && req.can_post("edit",p)
+    let caption = rendered(render_content(p.excerpt))
+    if edit { caption.put("raw",text(p.excerpt)) }
+    if !req.is_embed() {
+        let preview = if image_file { file.image_tag(p.id,"medium") } else { esc(p.title) }
+        let tag = "<p class=\"attachment\"><a href=\"${esc(file.url)}\">$preview</a></p>\n"
+        let description = rendered("$tag${render_content(p.content)}")
+        if edit { description.put("raw",text(p.content)) }
+        data.put("description",description)
+        data.put("comment_status",text(p.comments))
+        data.put("ping_status",text(p.pings))
+        data.put("template",text(info.meta.str_at("_wp_page_template")))
+        data.put("meta",array())
+        data.put("post",if p.parent==0 { null() } else { uint(p.parent) })
+        data.put("class_list",strings(p.classes(info)))
+    }
+    data.drop_key("password")
+    data.put("author",uint(p.author))
+    data.put("alt_text",text(file.alt))
+    data.put("caption",caption)
+    data.put("media_type",text(if image_file { "image" } else { "file" }))
+    data.put("mime_type",text(p.mime))
+    data.put("media_details",file.api_details(p.mime))
+    data.put("source_url",text(file.url))
+    if edit { data.put("missing_image_sizes",file.missing_sizes(site)) }
+}

@@ -1,0 +1,164 @@
+namespace bloodpress
+
+pub struct MediaFiles {
+    relative: str = ""
+    details: Val = array()
+    managed: Val = array()
+}
+
+pub fn media_stem(name: str) -> str {
+    let ext = std.path.extension(name) ?? return name.clone()
+    if name.len() <= ext.len() { return "" }
+    name[0..name.len()-ext.len()-1].clone()
+}
+
+priv fn safe_stem(name: str) -> str {
+    let stem = slugify(media_stem(name)).replace("%","")
+    if stem.len()>140 { stem = stem[0..140].clone() }
+    if stem.is_empty() { return "upload" }
+    stem
+}
+
+priv fn folder_for(site: Site, date: str) -> str {
+    if site.option("uploads_use_yearmonth_folders")=="0" || date.len()<10 || !date.is_ascii() { return "" }
+    if (try std.time.parse_date(date[0..10])).is_err() { return "" }
+    "${date[0..4]}/${date[5..7]}/"
+}
+
+/// Never follow a directory link below the content root. A path returned by
+/// this function may be opened with CreateNew or read with a no-follow open.
+pub fn upload_path(site: Site, relative: str, create: bool) -> Option<str> needs { std.sys.Fs } {
+    if site.content_dir.is_empty() || !extension_path(relative) || media_mime(media_extension(relative)).is_empty() { return .None }
+    let path = site.content_dir.clone()
+    if create { std.sys.Fs.make_dir_all(path) ?? return .None }
+    let parts = "uploads/$relative".split("/")
+    for part in parts {
+        if create && !(std.sys.Fs.exists(path) ?? return .None) { std.sys.Fs.create_dir(path) ?? return .None }
+        if !((std.sys.Fs.stat(path) ?? return .None).kind is .Dir) { return .None }
+        path = std.path.join(path,part)
+    }
+    .Some(path)
+}
+
+priv fn write_media(site: Site, path: str, ext: str, bytes: [u8]) -> str needs { std.sys.Fs } fails { DbError } {
+    for i in 0..1000 {
+        let suffix = if i==0 { "" } else { "-$i" }
+        let relative = "$path$suffix.$ext"
+        let file = upload_path(site,relative,true) ?? fail DbError.Transport
+        if std.sys.Fs.exists(file) ?? fail DbError.Transport { continue }
+        let fd = std.sys.Fs.open(file,.CreateNew) ?? {
+            if std.sys.Fs.exists(file) ?? false { continue }
+            fail DbError.Transport
+        }
+        let ok = (try std.sys.Fs.write_all(fd,bytes)).is_ok()
+        let closed = (try std.sys.Fs.close(move fd)).is_ok()
+        if ok && closed { return relative }
+        std.sys.Fs.remove(file) ?? ()
+        fail .Transport
+    }
+    fail .TooLarge
+}
+
+pub fn discard_files(site: Site, files: Val) needs { std.sys.Fs } {
+    for item in files.items {
+        let file = upload_path(site,item.data,false) ?? continue
+        let st = std.sys.Fs.stat(file) ?? continue
+        if st.kind is .File { std.sys.Fs.remove(file) ?? () }
+    }
+}
+
+priv fn image_defaults() -> Val {
+    let fields = array()
+    for name in ["aperture","credit","camera","caption","created_timestamp","copyright","focal_length","iso","shutter_speed","title","orientation"] {
+        fields.put(name,text(if name=="aperture" || name=="created_timestamp" || name=="focal_length" || name=="iso" || name=="shutter_speed" || name=="orientation" { "0" } else { "" }))
+    }
+    fields.put("keywords",array())
+    fields
+}
+
+pub fn MediaFiles.variants(mut files: MediaFiles, site: Site, picture: image.Image) needs { std.sys.Fs } fails { DbError } {
+    let sizes = files.details.get("sizes")
+    if !(sizes.kind is .Array) { sizes = array() }
+    let base = media_stem(files.relative)
+    let ext = media_extension(files.relative)
+    for spec in site.picture_sizes() {
+        if sizes.has(spec.key) { continue }
+        let small = make_picture(picture,spec,ext) ?? continue
+        let prefix = "$base-${small.width}x${small.height}"
+        let relative = write_media(site,prefix,small.extension,small.bytes.view_of())?
+        files.managed.push(text(relative))
+        let name = std.path.file_name(relative) ?? fail DbError.Encoding
+        let entry = array()
+        entry.put("file",text(name))
+        entry.put("width",uint(small.width))
+        entry.put("height",uint(small.height))
+        entry.put("mime-type",text(media_mime(small.extension)))
+        entry.put("filesize",uint(small.bytes.len()))
+        sizes.put(spec.key,entry)
+    }
+    files.details.put("sizes",sizes)
+}
+
+pub fn Upload.save(file: Upload, site: Site, date: str, mime: str) -> MediaFiles needs { std.sys.Fs } fails { DbError } {
+    let files = MediaFiles {}
+    let ext = media_extension(file.name)
+    if file.bytes.len() > MAX_UPLOAD || mime.is_empty() || file.file_type()!=mime { fail .Parameters }
+    let picture: Option<image.Image> = if mime.starts_with("image/") {
+        .Some(image.decode(file.bytes.view_of(),media_caps()) ?? fail DbError.Encoding)
+    } else { .None }
+    let prefix = "${folder_for(site,date)}${safe_stem(file.name)}"
+    files.relative = write_media(site,prefix,ext,file.bytes.view_of())?
+    files.managed.push(text(files.relative))
+    errdefer discard_files(site,files.managed)
+    if picture is .Some(img) {
+        files.details.put("width",uint(img.w.to_u64()))
+        files.details.put("height",uint(img.h.to_u64()))
+        files.details.put("file",text(files.relative))
+        files.details.put("image_meta",image_defaults())
+        files.variants(site,img)?
+    }
+    files.details.put("filesize",uint(file.bytes.len()))
+    files
+}
+
+pub fn MediaFiles.record(files: MediaFiles, id: u64) needs { Db } fails { DbError } {
+    set_post_meta(id,"_wp_attached_file",files.relative)?
+    set_post_meta(id,"_wp_attachment_metadata",files.details.serialized())?
+    set_post_meta(id,"_bp_media_files",files.managed.serialized())?
+}
+
+pub fn store_attachment(site: Site, move p: Post, args: Val, actor: u64, files: MediaFiles) -> Post needs { Db, std.sys.Fs } fails { DbError } {
+    errdefer discard_files(site,files.managed)
+    begin_write()?
+    errdefer rollback_write()
+    p.slug = unique_slug(p,p.slug)?
+    if p.id==0 {
+        if files.relative.is_empty() { fail .Missing }
+        p.guid = "${site.upload_url()}/${files.relative}"
+        insert_post_row(mut p,site)?
+        files.record(p.id)?
+    } else {
+        let current = get_post(p.id)? ?? fail DbError.Missing
+        if current.kind!="attachment" { fail .Parameters }
+        update_post_row(p)?
+    }
+    if args.has("alt_text") { set_post_meta(p.id,"_wp_attachment_image_alt",strip_tags(args.str_at("alt_text")).trim())? }
+    if actor>0 { set_post_meta(p.id,"_edit_last","$actor")? }
+    commit_write()?
+    p
+}
+
+/// Imported media may live in a shared library. Only unlink files for which
+/// this installation recorded an upload, and keep referenced originals.
+pub fn delete_attachment(site: Site, p: Post) needs { Db, std.sys.Fs } fails { DbError } {
+    begin_write()?
+    errdefer rollback_write()
+    let t = Db.prefix()
+    let managed = unserialize(post_meta(p.id,"_bp_media_files")?) ?? array()
+    let relative = post_meta(p.id,"_wp_attached_file")?
+    let shared = scalar("SELECT meta_id FROM ${t}postmeta WHERE post_id!=${p.id} AND meta_key='_wp_attached_file' AND meta_value=? LIMIT 1",[relative.clone()])?
+    let _ = Db.query("DELETE FROM ${t}postmeta WHERE meta_key='_thumbnail_id' AND meta_value=?",["${p.id}"])?
+    remove_post_records(p)?
+    commit_write()?
+    if shared.is_empty() { discard_files(site,managed) }
+}

@@ -109,7 +109,7 @@ pub fn post_document(p: Post, info: PostInfo, site: Site, req: Request) -> Val n
     let edit = req.editing() && req.can_post("edit",p)
     let readable = edit || (locked && std.crypto.ct_eq(p.password,req.get("password")))
     let visible = if readable && locked { Post { password: "", ..p.clone() } } else { p.clone() }
-    if (!embed || nav) && req.wants("content") {
+    if p.kind!="attachment" && (!embed || nav) && req.wants("content") {
         data.put("content",obj([("rendered",text(visible.body(site)?)),("protected",boolean(locked))]))
     }
     if edit {
@@ -125,6 +125,17 @@ pub fn post_document(p: Post, info: PostInfo, site: Site, req: Request) -> Val n
             body.put("block_version",uint(if p.content.contains("<!-- wp:") { 1 } else { 0 }))
             data.put("content",body)
         }
+    }
+    if p.kind=="attachment" {
+        attachment_fields(mut data,p,info,site,req)
+        if req.wants("_links") {
+            let links = post_links(p,info,site,req)
+            if p.parent>0 && get_post(p.parent)? is .Some(parent) {
+                links.put("up",arr([embedded_link(parent.api_link(site))]))
+            }
+            data.put("_links",links)
+        }
+        return data
     }
     if nav {
         if embed {
@@ -174,11 +185,12 @@ pub fn post_document(p: Post, info: PostInfo, site: Site, req: Request) -> Val n
 pub fn rest_posts(req: Request, site: Site, kind: str, id: Option<u64>) -> Rest needs { Db } fails { DbError } {
     if req.bad_body { return bad_json() }
     if !req.is_read() { return mutate_post(req,site,kind,id)? }
-    if req.invalid_posts(kind,id.is_none()) is .Some(e) { return e }
+    if id.is_none() && req.invalid_posts(kind,true) is .Some(e) { return e }
     if id is .Some(post_id) {
         let missing = rest_error(404, "rest_post_invalid_id", "Invalid post ID.")
         let p = get_post(post_id)? ?? return missing
         if p.kind != kind { return missing }
+        if req.invalid_posts(kind,false) is .Some(e) { return e }
         if req.editing() && !req.can_post("edit",p) { return rest_error(req.auth_status(),"rest_forbidden_context","Sorry, you are not allowed to edit this post.") }
         if !req.can_post("read",p) && !(kind == "attachment" && p.status == "inherit") {
             return rest_error(req.auth_status(), "rest_forbidden", "Sorry, you are not allowed to do that.")
