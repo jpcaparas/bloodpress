@@ -1,5 +1,12 @@
 namespace bloodpress
 
+/// Interpret exactly one layer before validation. Reconstructed attributes
+/// are escaped once, including those that already contain numeric references.
+pub fn attribute_text(raw: str) -> str {
+    if !raw.contains("&") { return raw.clone() }
+    html_string("html_entity_decode",arr([text(raw),uint(51)])).data
+}
+
 /// Read quoted or bare HTML attribute values, retaining the first occurrence
 /// of each name. Never replay raw attributes in reconstructed markup.
 pub fn tag_attributes(inside: str) -> Val {
@@ -27,9 +34,7 @@ pub fn tag_attributes(inside: str) -> Val {
         }
         if quoted && i==inside.len() { break }
         if !fields.has(key) {
-            let value = inside[from..i].clone().replace("&quot;","\"").replace("&#039;","'").replace("&#39;","'")
-                .replace("&lt;","<").replace("&gt;",">").replace("&amp;","&")
-            fields.put(key,text(value))
+            fields.put(key,text(attribute_text(inside[from..i].clone())))
         }
         if quoted { i+=1 }
         if fields.keys.len()>64 { break }

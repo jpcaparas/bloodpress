@@ -288,3 +288,16 @@ test "mapping a nested value preserves array keys and object identity" {
         assert result.json()==r#"[true,"Sky"," sea ","sea","room"]"#
     }
 }
+
+test "link helpers and markup filtering preserve one layer of encoded attributes" {
+    provide { std.sys.Host, NoSite } {
+        let vm=Machine.new()
+        let value=vm.run_source(r#"<?php
+            $url=esc_url(esc_url('/list?a=1&b=two'));
+            $link='<a href="'.$url.'" aria-label="Edit &#8220;Book&#8221;">Edit</a>';
+            return wp_kses($link,['a'=>['href'=>true,'aria-label'=>true]]);
+        "#,"labels.php")?
+        assert value.data==r#"<a href="/list?a=1&amp;b=two" aria-label="Edit “Book”">Edit</a>"#
+        assert attribute_text("a&amp;#65;b")=="a&#65;b"
+    }
+}
