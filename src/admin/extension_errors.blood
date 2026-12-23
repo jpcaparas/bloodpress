@@ -56,7 +56,7 @@ pub fn recovery_page(raw: http.Request, site: Site, req: Request, cfg: Config, k
     vm.skip_plugins=true
     let plugins=req.path=="/wp-admin/plugins.php"
     let disable=plugins && starting && req.method is .Post && req.get("action")=="deactivate"
-    if !disable && (!req.is_read() || req.has("page") || req.has("action") && req.path!="/wp-admin/post.php") {
+    if !disable && (!req.is_read() || req.has("page") || req.has("action") && !(req.path=="/wp-admin/post.php" && req.get("action")=="edit")) {
         let screen=desk_start(site,req,"","Extension error")?
         screen.push(notice)
         screen.push("<h1>This action stopped</h1><p>Check the site before trying again.</p>")
@@ -67,6 +67,14 @@ pub fn recovery_page(raw: http.Request, site: Site, req: Request, cfg: Config, k
     let page=if plugins || req.path=="/wp-admin/themes.php" {
         vm.manage_extensions(keys)?
     } else { admin_page(site,req,keys,mut vm)? }
+    if page.status==404 {
+        let screen=desk_start(site,req,"","Extension error")?
+        screen.push(notice)
+        screen.push("<h1>This screen needs an extension</h1><a href=\"${esc(site.base)}/wp-admin/\">Return to the overview</a>")
+        let stopped=desk_finish(screen)
+        stopped.status=500
+        return private_page(stopped)
+    }
     if page.status==200 {
         if std.mem.replace(mut page.body,.Empty) is .Text(document) {
             let marker=desk_workspace()

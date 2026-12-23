@@ -1,0 +1,133 @@
+namespace bloodpress
+
+pub fn Machine.editor_context(mut vm: Machine, p: Post) -> Val {
+    let subject=vm.instance("WP_Post",p.php_fields())
+    vm.post=p.clone()
+    vm.store_global("post",subject.clone())
+    vm.store_global("post_ID",uint(p.id))
+    vm.store_global("post_type",text(p.kind))
+    vm.store_global("typenow",text(p.kind))
+    let def=vm.get_global("wp_post_types").get(p.kind)
+    vm.store_global("post_type_object",def)
+    subject
+}
+
+pub fn Machine.register_panels(mut vm: Machine, p: Post, subject: Val) needs { PhpHost } fails { PhpError } {
+    let def=vm.deref(vm.get_global("wp_post_types").get(p.kind))
+    let callback=def.get("register_meta_box_cb")
+    if callback.truth() { let _=vm.invoke(callback,arr([subject.clone()]))? }
+    let _=vm.apply("add_meta_boxes",arr([text(p.kind),subject.clone()]),false)?
+    let _=vm.apply("add_meta_boxes_${p.kind}",arr([subject.clone()]),false)?
+    for area in ["normal","advanced","side"] {
+        let _=vm.apply("do_meta_boxes",arr([text(p.kind),text(area),subject.clone()]),false)?
+    }
+}
+
+pub fn Machine.collection_permission(mut vm: Machine, caps: Val, p: Post, creating: bool) -> bool needs { PhpHost } fails { PhpError } {
+    if !vm.allowed(arr([caps.get("edit_posts")]))? { return false }
+    if creating || p.status=="auto-draft" {
+        if !vm.allowed(arr([caps.get("create_posts")]))? { return false }
+    }
+    if p.author!=vm.req.user_id && !vm.allowed(arr([caps.get("edit_others_posts")]))? { return false }
+    if p.status=="publish" || p.status=="future" { return vm.allowed(arr([caps.get("edit_published_posts")]))? }
+    if p.status=="private" && p.author!=vm.req.user_id { return vm.allowed(arr([caps.get("edit_private_posts")]))? }
+    true
+}
+
+priv fn Machine.save_collection_entry(mut vm: Machine, p: Post, keys: SigningKeys, publish: bool) -> http.Response needs { PhpHost } fails { PhpError } {
+    let now=(vm.req.now/1000000000).to_u64()
+    if !vm.req.origin.is_empty() && vm.req.origin!=vm.site.origin() ||
+        !keys.valid_nonce(vm.req,"update-post_${p.id}",vm.req.get("_wpnonce"),now) {
+        return html(403,"This form has expired. Open the entry again.")
+    }
+    if vm.req.get("post_type")!=p.kind || number(vm.req.get("post_ID"))!=p.id || p.id==0 {
+        return html(400,"The form does not match this entry.")
+    }
+    let status=if vm.req.has("publish") || vm.req.get("post_status")=="publish" { "publish" } else { "draft" }
+    if status=="publish" && !publish { return html(403,"This account cannot publish this entry.") }
+    let input=obj([("ID",uint(p.id)),("post_type",text(p.kind)),("post_status",text(status))]).php_array()
+    if vm.req.has("post_title") { input.put("post_title",text(strip_tags(vm.req.get("post_title")).trim())) }
+    for (key,param) in [("post_content","content"),("post_excerpt","excerpt")] {
+        if !vm.req.has(param) { continue }
+        let value=vm.req.get(param)
+        input.put(key,text(if vm.req.can("unfiltered_html") { value.clone() } else { limited_post_html(value) }))
+    }
+    let fields=slash_fields(input,false,0)
+    let result=vm.post_write_api("wp_update_post",arr([fields,boolean(true)]))? ?? null()
+    if vm.flow is .Exit { return vm.web_response() }
+    if !result.truth() || vm.is_a(result,"WP_Error") { return html(400,"Add a title or content before saving.") }
+    let path="${vm.site.base}/wp-admin/post.php?post=${p.id}&action=edit&message=1"
+    let location=vm.apply("redirect_post_location",arr([text(path),uint(p.id)]),true)?
+    redirect(303,vm.site.redirect_target(location.php_string(),path))
+}
+
+pub fn Machine.collection_editor(mut vm: Machine, initial: Post, creating: bool, keys: SigningKeys) -> http.Response needs { PhpHost } fails { DbError, PhpError } {
+    let p=initial.clone()
+    let kind=p.kind
+    if vm.content.is_empty() || kind!=sanitize_key(kind) { return html(404,"Unknown collection.") }
+    let type=vm.deref(vm.get_global("wp_post_types").get(kind))
+    if !type.get("show_ui").truth() || type.get("_builtin").truth() { return html(404,"Unknown collection.") }
+    let caps=vm.deref(type.get("cap"))
+    if !Db.writable() || !vm.collection_permission(caps,p,creating)? { return html(403,"This account cannot edit the entry here.") }
+    let publish=vm.allowed(arr([caps.get("publish_posts")]))?
+    if vm.req.method is .Post {
+        if creating { return html(400,"Open a new entry before submitting.") }
+        let _=vm.editor_context(p)
+        return vm.save_collection_entry(p,keys,publish)?
+    }
+    if !(vm.req.method is .Get) { return http.Response.wrong_method("GET, POST") }
+    // The edit callbacks receive a real parent ID even before first save.
+    if creating {
+        p.status="auto-draft"
+        begin_write()?
+        errdefer rollback_write()
+        insert_post_row(mut p,vm.site)?
+        commit_write()?
+    }
+    let subject=vm.editor_context(p)
+    let labels=vm.deref(type.get("labels"))
+    let title=strip_tags(labels.str_at(if creating { "add_new_item" } else { "edit_item" }))
+    if title.is_empty() { title=strip_tags(labels.str_at("singular_name")) }
+    if title.is_empty() { title=strip_tags(labels.str_at("name")) }
+    vm.store_global("title",text(title))
+    vm.prepare_desk_head()?
+    vm.register_panels(p,subject)?
+    let base="${esc(vm.site.base)}/wp-admin"
+    let out=desk_start(vm.site,vm.req,"${kind}s",title)?
+    let nonce=keys.nonce_value(vm.req,"update-post_${p.id}",(vm.req.now/1000000000).to_u64())
+    out.push("<div class=\"wrap collection-editor\"><div class=\"row\"><h1>${esc(title)}</h1><a class=\"link\" href=\"$base/edit.php?post_type=$kind\">${esc(strip_tags(labels.str_at("name")))}</a></div>")
+    if vm.req.get("message")=="1" { out.push("<p class=\"notice notice-success\" role=\"status\">Saved.</p>") }
+    out.push("<form name=\"post\" id=\"post\" method=\"post\" action=\"$base/post.php\">")
+    for (key,value) in [("post_type",kind.clone()),("post_ID","${p.id}"),("action","editpost"),("_wpnonce",nonce),
+            ("original_post_status",p.status.clone()),("user_ID","${vm.req.user_id}")] {
+        out.push("<input type=\"hidden\" id=\"$key\" name=\"$key\" value=\"${esc(value)}\">")
+    }
+    let _=vm.apply("edit_form_top",arr([subject.clone()]),false)?
+    out.push(vm.drain())
+    out.push("<div id=\"poststuff\"><div id=\"post-body\"><div id=\"post-body-content\">")
+    let features=vm.get_global("_wp_post_type_features").get(kind)
+    if features.has("title") || !features.has("editor") {
+        let label=vm.apply("enter_title_here",arr([text("Title"),subject.clone()]),true)?
+        out.push("<div id=\"titlediv\"><label for=\"title\">${esc(strip_tags(label.php_string()))}</label><input type=\"text\" id=\"title\" name=\"post_title\" value=\"${esc(p.title)}\" autocomplete=\"off\"></div>")
+    }
+    let _=vm.apply("edit_form_after_title",arr([subject.clone()]),false)?
+    if features.has("editor") { let _=vm.editor_widget(arr([text(p.content),text("content")]))? }
+    if features.has("excerpt") { vm.write("<label for=\"excerpt\">Excerpt</label><textarea id=\"excerpt\" name=\"excerpt\">${esc(p.excerpt)}</textarea>")? }
+    let _=vm.apply("edit_form_after_editor",arr([subject.clone()]),false)?
+    out.push(vm.drain())
+    out.push("</div><div id=\"postbox-container-2\" class=\"postbox-container\">")
+    for area in ["normal","advanced"] { let _=vm.show_boxes(text(kind),area,subject)? }
+    let _=vm.apply("edit_form_advanced",arr([subject.clone()]),false)?
+    out.push(vm.drain())
+    out.push("</div><div id=\"postbox-container-1\" class=\"postbox-container\">")
+    let _=vm.show_boxes(text(kind),"side",subject)?
+    let _=vm.apply("post_submitbox_misc_actions",arr([subject.clone()]),false)?
+    out.push(vm.drain())
+    out.push("<div id=\"submitdiv\" class=\"row controls\"><button class=\"button\" id=\"save-post\" type=\"submit\" name=\"save\" value=\"draft\">Save draft</button>")
+    if publish {
+        let caption=if p.status=="publish" { "Save changes" } else { "Publish" }
+        out.push("<button class=\"button primary\" id=\"publish\" type=\"submit\" name=\"publish\" value=\"publish\">$caption</button>")
+    }
+    out.push("</div></div></div></div></form></div>")
+    desk_finish(out)
+}

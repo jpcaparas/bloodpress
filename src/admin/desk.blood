@@ -195,7 +195,7 @@ pub fn admin_page(site: Site, req: Request, keys: SigningKeys, mut vm: Machine) 
         "/wp-admin/edit-tags.php" | "/wp-admin/term.php" => admin_terms(site,req)?
         "/wp-admin/edit-comments.php" => admin_comments(site,req)?
         "/wp-admin/edit.php" => admin_entries(site,req,mut vm)?
-        "/wp-admin/post.php" | "/wp-admin/post-new.php" => editor_page(site,req,mut vm)?
+        "/wp-admin/post.php" | "/wp-admin/post-new.php" => editor_page(site,req,keys,mut vm)?
         _ => html(404,"This admin page is unavailable.")
     }
 }

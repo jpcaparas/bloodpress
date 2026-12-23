@@ -65,24 +65,41 @@ priv fn properties(p: Post, info: PostInfo, site: Site, req: Request) -> str nee
     out
 }
 
-pub fn editor_page(site: Site, req: Request, mut vm: Machine) -> http.Response needs { PhpHost } fails { DbError, PhpError } {
+pub fn editor_page(site: Site, req: Request, keys: SigningKeys, mut vm: Machine) -> http.Response needs { PhpHost } fails { DbError, PhpError } {
     let creating = req.path == "/wp-admin/post-new.php"
-    let kind = if req.get("post_type") == "page" { "page" } else { "post" }
+    let kind = req.param("post_type","post")
     let p = if creating { new_post(site,kind,req.user_id,req.now) }
-        else { get_post(number(req.get("post")))? ?? return html(404,"That entry is missing.") }
-    if !(p.kind == "post" || p.kind == "page") { return html(404,"This editor cannot open that content type.") }
+        else { get_post(number(req.param("post",req.get("post_ID"))))? ?? return html(404,"That entry is missing.") }
+    let action=req.get("action")
+    if !creating && (action=="trash" || action=="delete" || action=="untrash") {
+        if !(req.method is .Get | .Post) { return http.Response.wrong_method("GET, POST") }
+        if !req.origin.is_empty() && req.origin!=site.origin() ||
+            !keys.valid_nonce(req,"$action-post_${p.id}",req.get("_wpnonce"),(req.now/1000000000).to_u64()) {
+            return html(403,"This link has expired. Open the entry again.")
+        }
+        if !vm.may_remove_post(p)? { return html(403,"This account cannot remove this entry.") }
+        let result=if action=="delete" { vm.delete_entry(p,true)? } else { vm.recycle_entry(p,action=="untrash")? }
+        if vm.flow is .Exit { return vm.web_response() }
+        if !result.truth() { return html(409,"The entry could not be changed.") }
+        return redirect(303,"${site.base}/wp-admin/edit.php?post_type=${encode(p.kind)}")
+    }
+    if !(p.kind == "post" || p.kind == "page") { return vm.collection_editor(p,creating,keys)? }
     if !req.can_post("edit",p) { return html(403,"You can’t change this entry.") }
     let noun = "${p.kind}s"
     let label = if creating { "New ${p.kind}" } else { "Edit ${p.kind}" }
     let out = desk_start(site,req,noun,label)?
     let info = if creating { PostInfo {} } else { post_info([p.clone()])?[0].clone() }
+    if !vm.content.is_empty() {
+        vm.ensure_catalog()
+        let _=vm.editor_context(p)
+    }
     let classic = !vm.content.is_empty() && !vm.block_editor_for(p)?
     if !classic && !vm.content.is_empty() {
         vm.action("enqueue_block_assets")?
         vm.action("enqueue_block_editor_assets")?
-        vm.print_assets("styles",true)?
-        vm.print_assets("scripts",true)?
-        out.push(vm.drain())
+    }
+    if !vm.content.is_empty() {
+        vm.prepare_desk_head()?
     }
     let state = obj([("classic",boolean(classic)),("id",uint(p.id)),("type",text(p.kind)),("status",text(p.status)),("source",text(p.content)),
         ("canUpload",boolean(req.can("upload_files"))),("link",text(p.link(site))),("base",text("${site.base}/wp-admin")),("canPublish",boolean(req.can("publish_$noun")))])
