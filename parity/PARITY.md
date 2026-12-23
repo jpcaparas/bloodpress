@@ -1,6 +1,6 @@
 # Bloodpress parity
 
-**238 passed, 16 failed** across 254 paired requests.
+**279 passed, 16 failed** across 295 paired requests.
 
 Both servers receive the same method, path, query, supplied headers and body. Redirects stay visible. Each row compares status, Content-Type and Location. Transport ends there. Title compares the HTML title, with a content marker when indicated. Exact compares the UTF-8 body. REST checks Allow, pagination, robots, nosniff, Link, Vary and CORS headers. JSON compares the entire decoded body, including error messages, ignoring object order. HEAD checks for empty bodies. Differences show reference first and the first divergent JSON path where applicable.
 
@@ -66,6 +66,13 @@ These rows are a sample. They do not certify complete route or schema coverage, 
 | pass | `GET /wp-admin/themes.php` | transport |  |
 | pass | `GET /wp-admin/plugins.php` | transport |  |
 | pass | `GET /wp-admin/edit-comments.php` | transport |  |
+| pass | `GET /wp-admin/install.php` | transport |  |
+| pass | `GET /wp-admin/options-general.php` | transport |  |
+| pass | `GET /wp-admin/options-reading.php` | transport |  |
+| pass | `GET /wp-admin/options-writing.php` | transport |  |
+| pass | `GET /wp-admin/options-privacy.php` | transport |  |
+| pass | `GET /wp-admin/options-discussion.php` | transport |  |
+| pass | `GET /wp-admin/edit-tags.php?taxonomy=category` | transport |  |
 | pass | `GET /xmlrpc.php?rsd` | transport |  |
 | pass | `POST /xmlrpc.php (hello)` | exact |  |
 | pass | `POST /xmlrpc.php (signed addition)` | exact |  |
@@ -219,6 +226,23 @@ These rows are a sample. They do not certify complete route or schema coverage, 
 | pass | `GET /wp-json/wp/v2/users?who=authors` | REST JSON |  |
 | pass | `GET /wp-json/wp/v2/categories?post=1` | REST JSON |  |
 | pass | `GET /wp-json/wp/v2/categories?context=embed` | REST JSON |  |
+| pass | `GET /wp-json/wp/v2/categories?hide_empty=bad` | REST JSON |  |
+| pass | `GET /wp-json/wp/v2/categories?parent=none` | REST JSON |  |
+| pass | `GET /wp-json/wp/v2/categories?orderby=invalid` | REST JSON |  |
+| pass | `GET /wp-json/wp/v2/categories?context=edit` | REST JSON |  |
+| pass | `GET /wp-json/wp/v2/categories/99999?context=edit` | REST JSON |  |
+| pass | `GET /wp-json/wp/v2/categories?post=xyz` | REST JSON |  |
+| pass | `GET /wp-json/wp/v2/categories?post=0` | REST JSON |  |
+| pass | `GET /wp-json/wp/v2/categories?post=-1` | REST JSON |  |
+| pass | `GET /wp-json/wp/v2/categories?post=99999999` | REST JSON |  |
+| pass | `GET /wp-json/wp/v2/categories?post=3` | REST JSON |  |
+| pass | `GET /wp-json/wp/v2/tags?post=1` | REST JSON |  |
+| pass | `GET /wp-json/wp/v2/tags?post=2` | REST JSON |  |
+| pass | `GET /wp-json/wp/v2/wp_pattern_category?post=1` | REST JSON |  |
+| pass | `GET /wp-json/wp/v2/categories?post=1&context=edit` | REST JSON |  |
+| pass | `GET /wp-json/wp/v2/categories?include=1&hide_empty=1` | REST JSON |  |
+| pass | `GET /wp-json/wp/v2/tags?context=edit` | REST JSON |  |
+| pass | `GET /wp-json/wp/v2/wp_pattern_category?context=edit` | REST JSON |  |
 | pass | `GET /wp-json/wp/v2/categories/1?context=edit` | REST JSON |  |
 | pass | `GET /wp-json/wp/v2/search?type=bad` | REST JSON |  |
 | pass | `GET /wp-json/wp/v2/search?type=post-format` | REST JSON |  |
@@ -244,7 +268,7 @@ These rows are a sample. They do not certify complete route or schema coverage, 
 | FAIL | `OPTIONS /wp-json/wp/v2/pages` | REST JSON | body.endpoints[0].allow_batch missing |
 | FAIL | `OPTIONS /wp-json/wp/v2/comments` | REST JSON | body.endpoints[0].args.context.description missing |
 | FAIL | `OPTIONS /wp-json/wp/v2/users` | REST JSON | body.endpoints[0].allow_batch missing |
-| FAIL | `OPTIONS /wp-json/wp/v2/settings` | REST JSON | body.endpoints[1].args.title.title missing |
+| FAIL | `OPTIONS /wp-json/wp/v2/settings` | REST JSON | body.endpoints[1].args.title.description value |
 | pass | `POST /wp-json/wp/v2/posts {}` | REST JSON |  |
 | pass | `POST /wp-json/wp/v2/pages {}` | REST JSON |  |
 | pass | `POST /wp-json/wp/v2/posts/1 {}` | REST JSON |  |
@@ -264,6 +288,23 @@ These rows are a sample. They do not certify complete route or schema coverage, 
 | pass | `POST /wp-json/wp/v2/posts {"slug":4}` | REST JSON |  |
 | pass | `POST /wp-json/wp/v2/posts {"sticky":"yes"}` | REST JSON |  |
 | pass | `POST /wp-json/wp/v2/posts {"comment_status":"bad","ping_status":"bad"}` | REST JSON |  |
+| pass | `POST /wp-json/wp/v2/settings {}` | REST JSON |  |
+| pass | `POST /wp-json/wp/v2/settings {"email":"invalid","default_comment_status":"disabled"}` | REST JSON |  |
+| pass | `POST /wp-json/wp/v2/settings {"use_smilies":42}` | REST JSON |  |
+| pass | `POST /wp-json/wp/v2/settings {"default_post_format":0}` | REST JSON |  |
+| pass | `POST /wp-json/wp/v2/settings {"title":false,"description":[],"language":22}` | REST JSON |  |
+| pass | `POST /wp-json/wp/v2/categories {}` | REST JSON |  |
+| pass | `POST /wp-json/wp/v2/tags {"name":12}` | REST JSON |  |
+| pass | `POST /wp-json/wp/v2/categories {"name":"Sample","parent":"wrong"}` | REST JSON |  |
+| pass | `POST /wp-json/wp/v2/categories {"name":"Sample"}` | REST JSON |  |
+| pass | `POST /wp-json/wp/v2/tags {"name":"Sample"}` | REST JSON |  |
+| pass | `POST /wp-json/wp/v2/wp_pattern_category {"name":"Sample"}` | REST JSON |  |
+| pass | `POST /wp-json/wp/v2/categories/1 {}` | REST JSON |  |
+| pass | `POST /wp-json/wp/v2/categories/99999999 {}` | REST JSON |  |
+| pass | `PATCH /wp-json/wp/v2/settings {"posts_per_page":"none"}` | REST JSON |  |
+| pass | `DELETE /wp-json/wp/v2/categories/1?force=bad` | REST JSON |  |
+| pass | `DELETE /wp-json/wp/v2/tags/9999999` | REST JSON |  |
+| pass | `DELETE /wp-json/wp/v2/categories/9999999` | REST JSON |  |
 | pass | `GET /wp-json/wp/v2/posts?_wpnonce=unavailable` | REST JSON |  |
 | pass | `HEAD /wp-json/wp/v2/posts` | REST headers |  |
 | pass | `GET /wp-json/wp/v2/posts (with Origin)` | REST JSON |  |
