@@ -44,6 +44,25 @@ priv fn upload_types() -> Val {
 
 pub fn Machine.images_api(mut vm: Machine, name: str, args: Val) -> Option<Val> needs { PhpHost } fails { PhpError } {
     let result=match name {
+        "get_site_icon_url" | "site_icon_url" | "has_site_icon" => {
+            let check=name=="has_site_icon"
+            let size=if check || args.items.is_empty() { 512u64 } else { number(args.at(0).data) }
+            let blog=number(args.at(if check { 0 } else { 2 }).data)
+            let url=if check { "" } else { args.at(1).php_string() }
+            let icon=vm.options_api("get_option",arr([text("site_icon"),uint(0)]))?
+            let id=number(icon.data)
+            if id!=0 {
+                let attachment=get_attachment(id,vm.site) ?? fail vm.error("Could not load the site icon")
+                if attachment is .Some(file) {
+                    let key=if size>=512 { "full" } else { "site_icon-${size}x$size" }
+                    url=file.source(key)
+                }
+            }
+            let result=vm.apply("get_site_icon_url",arr([text(url),uint(size),uint(blog)]),true)?
+            if check { boolean(result.truth()) }
+            else if name=="site_icon_url" { vm.echo_text(esc(clean_link(result.php_string())))? }
+            else { result }
+        }
         "wp_basename" => {
             let path=args.at(0).php_string().replace("\\","/")
             let leaf=std.path.file_name(path) ?? ""
@@ -136,4 +155,16 @@ pub fn Machine.images_api(mut vm: Machine, name: str, args: Val) -> Option<Val> 
         _ => return .None
     }
     .Some(result)
+}
+
+test "site icons preserve fallback URLs and pass size and blog to the filter" {
+    provide { std.sys.Host, NoSite } {
+        let vm=Machine.new()
+        let result=vm.run_source(r#"<?php
+            $before=[has_site_icon(),get_site_icon_url(64,'/fallback.png')];
+            add_filter('get_site_icon_url',function($url,$size,$id){return "/$id/mark-$size.png";},10,3);
+            return [$before,has_site_icon(),get_site_icon_url(),get_site_icon_url(96,'',3)];
+        "#,"icon.php")?
+        assert result.json()==r#"[[false,"/fallback.png"],true,"/0/mark-512.png","/3/mark-96.png"]"#
+    }
 }

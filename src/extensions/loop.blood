@@ -172,7 +172,7 @@ pub fn Machine.loop_api(mut vm: Machine, name: str, args: Val) -> Option<Val> ne
         "the_id" => vm.echo_text("${vm.post.id}")?
         "get_the_id" => if vm.post.id == 0 { boolean(false) } else { uint(vm.post.id) }
         "get_queried_object_id" => uint(vm.archive.object_id)
-        "get_post" | "get_queried_object" => {
+        "get_post" | "get_page" | "get_queried_object" => {
             if name == "get_queried_object" && !singular {
                 let archive = vm.archive.clone()
                 if archive.kind == "author" {

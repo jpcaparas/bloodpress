@@ -84,7 +84,8 @@ pub fn intrinsic(name: str) -> bool {
         "register_rest_field" | "unregister_rest_field" | "network_home_url" | "network_site_url" => true
         "get_available_languages" | "is_locale_switched" | "switch_to_locale" | "restore_previous_locale" => true
         "restore_current_locale" => true
-        "get_posts" | "get_children" | "get_pages" | "wp_reset_postdata" => true
+        "get_site_icon_url" | "site_icon_url" | "has_site_icon" => true
+        "get_page" | "get_posts" | "get_children" | "get_pages" | "wp_reset_postdata" => true
         "wp_reset_query" | "setup_postdata" | "set_query_var" => true
         "set_exception_handler" | "restore_exception_handler" => true
         "_prime_post_caches" | "_prime_term_caches" | "_prime_comment_caches" | "cache_users" => true
