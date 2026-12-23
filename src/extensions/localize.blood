@@ -50,7 +50,9 @@ pub fn Machine.localize(mut vm: Machine, name: str, args: Val) -> Val needs { Ph
             params.items[0]=out.clone()
         }
     }
-    if name.starts_with("esc_") { out=text(esc(out.php_string())) }
+    if name.starts_with("esc_") {
+        out=vm.escaped_value(if name.starts_with("esc_attr") { "esc_attr" } else { "esc_html" },out)?
+    }
     if name=="_e" || name=="_ex" || name.ends_with("_e") { vm.echo_text(out.php_string())? } else { out }
 }
 

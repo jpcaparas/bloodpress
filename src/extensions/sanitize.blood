@@ -77,6 +77,88 @@ priv fn allowed_tag(input: str, rules: Val, protocols: Val) -> str {
     out
 }
 
+/// Preserve valid references already present in translated text or attributes.
+/// Character references use the XML character ranges accepted by the CMS.
+priv fn normalized_reference(token: str) -> str {
+    if !token.starts_with("#") {
+        match token {
+            "quot" | "apos" | "gt" | "lt" | "amp" => return "&$token;"
+            _ => if !html_reference(token).is_empty() { return "&$token;" }
+        }
+        return ""
+    }
+    let hex=token.starts_with("#x") || token.starts_with("#X")
+    let start=if hex { 2u64 } else { 1u64 }
+    let radix=if hex { 16u64 } else { 10u64 }
+    let value=0u64
+    let digits=start
+    for i in start..token.len() {
+        let digit=std.enc.hex_nibble(token.byte(i)) ?? return ""
+        if digit.to_u64()>=radix { return "" }
+        value=value*radix+digit.to_u64()
+        if value>1114111 { return "" }
+        if value==0 { digits+=1 }
+    }
+    if value<32 && value!=9 && value!=10 && value!=13 { return "" }
+    if value>=55296 && value<=57343 || value==65534 || value==65535 { return "" }
+    if hex { return "&#x${token[digits..token.len()]};" }
+    let pad=if value<10 { "00" } else if value<100 { "0" } else { "" }
+    "&#$pad$value;"
+}
+
+priv fn normalized_entities(raw: str) -> str {
+    let i=0u64
+    let out=""
+    while i<raw.len() {
+        let left=raw.find_from("&",i) ?? raw.len()
+        out.push(raw[i..left])
+        if left==raw.len() { break }
+        i=left+1
+        let end=i
+        while end<raw.len() && (std.text.is_ascii_alnum(raw.byte(end)) || raw.byte(end)==35) { end+=1 }
+        if end>i && end<raw.len() && raw.byte(end)==59 {
+            let reference=normalized_reference(raw[i..end])
+            if !reference.is_empty() {
+                out.push(reference)
+                i=end+1
+                continue
+            }
+        }
+        out.push("&amp;")
+    }
+    out
+}
+
+pub fn Machine.escaped_value(mut vm: Machine, context: str, input: Val) -> Val needs { PhpHost } fails { PhpError } {
+    let raw=input.php_string()
+    let textarea=context=="esc_textarea"
+    let value=if textarea || !raw.contains("&") { raw.clone() } else { normalized_entities(raw) }
+    let result=html_string("htmlspecialchars",arr([text(value),uint(3),text("UTF-8"),boolean(textarea)]))
+    let filter=if context=="esc_attr" { "attribute_escape" } else { context.clone() }
+    if !vm.has_hook(filter,null()).truth() && !vm.has_hook("all",null()).truth() { return result }
+    vm.apply(filter,arr([result,input.clone()]),true)?
+}
+
+test "localized references escape once in text and attributes and stay literal in textareas" {
+    provide { std.sys.Host, NoSite } {
+        let vm=Machine.new()
+        let result=vm.run_source(r#"<?php
+            $s="can&#8217;t & &quot; &amp; &apos; &unlisted; <'\" > &#65; &#X042;";
+            esc_html_e($s,'example');
+            add_filter("attribute_escape",function($safe,$raw){return $safe.':'.strlen($raw);},10,2);
+            return [esc_html__($s),esc_attr_x('A & B','label'),esc_attr('&gt;'),esc_textarea('&#65;'),
+                wp_kses_normalize_entities('<&#009; &#xD800; &#0; &unknown; &apos;>')];
+        "#,"escape.php")?
+        let expected="can&#8217;t &amp; &quot; &amp; &amp;apos; &amp;unlisted; &lt;&#039;&quot; &gt; &#065; &#x42;"
+        assert vm.drain()==expected
+        assert result.at(0).data==expected
+        assert result.at(1).data=="A &amp; B:5"
+        assert result.at(2).data=="&gt;:4"
+        assert result.at(3).data=="&amp;#65;"
+        assert result.at(4).data=="<&#009; &amp;#xD800; &amp;#0; &amp;unknown; &apos;>"
+    }
+}
+
 priv fn kses_text(data: str) -> str {
     html_string("htmlspecialchars",arr([text(data),uint(0),text("UTF-8"),boolean(false)])).data
 }
@@ -145,7 +227,7 @@ pub fn Machine.sanitize_api(mut vm: Machine, name: str, args: Val) -> Option<Val
         "wp_specialchars_decode" => return .Some(html_string("htmlspecialchars_decode",arr([args.at(0),if args.items.len()>1 { args.at(1) } else { uint(0) }])))
         "map_deep" => return .Some(vm.map_fields(args.at(0),args.at(1),0)?)
         "wp_kses_no_null" => return .Some(text(args.at(0).php_string().replace("\u{0}","")))
-        "wp_kses_normalize_entities" => return .Some(text(kses_text(args.at(0).php_string())))
+        "wp_kses_normalize_entities" => return .Some(text(normalized_entities(args.at(0).php_string())))
         "esc_sql" => return .Some(sql_escape_fields(args.at(0)))
         _ => {}
     }

@@ -1,7 +1,7 @@
 namespace bloodpress
 
 /// Named character references from HTML 4.01, section 24.
-priv fn html_reference(name: str) -> str {
+pub fn html_reference(name: str) -> str {
     match name {
         "AElig" => "\u{c6}"
         "Aacute" => "\u{c1}"

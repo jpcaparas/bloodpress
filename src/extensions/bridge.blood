@@ -149,7 +149,7 @@ pub fn Machine.cms_api(mut vm: Machine, name: str, args: Val) -> Val needs { Php
             let n=text(decimal_format(a.float(),b.int(),".",","))
             vm.apply(name,arr([n,a,b]),true)?
         }
-        "esc_html" | "esc_attr" | "esc_textarea" => text(esc(key))
+        "esc_html" | "esc_attr" | "esc_textarea" => vm.escaped_value(name,a)?
         "esc_url" => text(esc(clean_link(key)))
         "esc_url_raw" | "sanitize_url" => text(clean_link(key))
         "sanitize_title" => text(slugify(key))
