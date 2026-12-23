@@ -1,0 +1,85 @@
+namespace bloodpress
+
+pub fn User.php_fields(user: User) -> Val {
+    obj([("ID",uint(user.id)),("user_login",text(user.login)),("user_nicename",text(user.slug)),
+        ("user_email",text(user.email)),("user_url",text(user.url)),("user_registered",text(user.registered)),
+        ("display_name",text(user.name)),("description",text(user.bio))])
+}
+
+pub fn Machine.user_api(mut vm: Machine, name: str, args: Val) -> Option<Val> needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+    let a = args.at(0)
+    let b = args.at(1)
+    let result = match name {
+        "get_the_author_meta" | "the_author_meta" | "the_author" | "get_the_author" | "the_author_posts_link" | "the_author_link" | "get_the_author_link" | "get_the_author_posts_link" | "get_author_posts_url" => {
+            let id = if name == "get_author_posts_url" { number(a.data) } else if name.ends_with("_meta") && b.truth() { number(b.data) } else { vm.post.author }
+            let user = (get_user(id) ?? fail vm.error("Could not read author")) ?? return .Some(text(""))
+            if name == "get_author_posts_url" { return .Some(text(user.link(vm.site))) }
+            let label = vm.apply("the_author",arr([text(user.name)]),true)?.php_string()
+            if name.ends_with("_link") {
+                let link = if name.ends_with("_posts_link") { user.link(vm.site) } else { clean_link(user.url) }
+                if !link.is_empty() { label = "<a href=\"${esc(link)}\" rel=\"author\">${esc(label)}</a>" }
+            }
+            if name.ends_with("_meta") {
+                let fields = user.php_fields()
+                label = if fields.has(a.data) { fields.str_at(a.data) }
+                    else { user_meta(id,a.data) ?? fail vm.error("Could not read author field") }
+            }
+            if name.starts_with("the_") { vm.echo_text(label)? } else { text(label) }
+        }
+        "wp_get_current_user" | "get_userdata" => {
+            let id = if name=="wp_get_current_user" { vm.req.user_id } else { number(a.data) }
+            let found: Option<User> = if id > 0 { get_user(id) ?? fail vm.error("Could not read user") } else { .None }
+            if name == "get_userdata" && found.is_none() { return .Some(boolean(false)) }
+            let user = found ?? User {}
+            let data = user.php_fields()
+            let roles = if id > 0 { user_membership(vm.site,id) ?? fail vm.error("Could not read roles") } else { Membership {} }
+            data.put("roles",strings(roles.roles))
+            data.put("caps",roles.explicit)
+            data.put("allcaps",roles.grants)
+            vm.instance("WP_User",data)
+        }
+        _ => return .None
+    }
+    .Some(result)
+}
+
+pub fn Term.php_fields(t: Term) -> Val {
+    obj([("term_id",uint(t.id)),("name",text(t.name)),("slug",text(t.slug)),("taxonomy",text(t.taxonomy)),
+        ("description",text(t.description)),("parent",uint(t.parent)),("count",uint(t.count)),("filter",text("raw"))])
+}
+
+pub fn Machine.term_api(mut vm: Machine, name: str, args: Val) -> Option<Val> needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+    let a = args.at(0)
+    let b = args.at(1)
+    let result = match name {
+        "get_the_category" | "get_the_tags" | "get_the_terms" | "the_category" | "the_tags" | "get_the_category_list" | "get_the_tag_list" | "get_the_term_list" => {
+            let term_list = name == "get_the_term_list"
+            let tags = name.contains("tag")
+            let tax = if name=="get_the_terms" || term_list { b.data.clone() } else if tags { "post_tag" } else { "category" }
+            let objects = name=="get_the_category" || name=="get_the_tags" || name=="get_the_terms"
+            let id = if objects || term_list { vm.post_id(a) } else if name.ends_with("_list") { vm.post_id(args.at(if tags {3} else {2})) } else { vm.post.id }
+            let request = Request {params:[("post","$id"),("per_page","100")]}
+            let page = find_terms(request,tax,.None) ?? fail vm.error("Term lookup failed")
+            let list = array()
+            let links: Vec<str> = []
+            for row in page.rows {
+                let term = Term.from_row(row) ?? fail vm.error("Malformed term")
+                if objects { list.push(vm.instance("WP_Term",term.php_fields())) }
+                else { links.push("<a href=\"${esc(term.link(vm.site))}\" rel=\"tag\">${esc(term.name)}</a>") }
+            }
+            if objects {
+                if list.items.is_empty() && name != "get_the_category" { return .Some(boolean(false)) }
+                return .Some(list)
+            }
+            if links.is_empty() { return .Some(boolean(false)) }
+            let before = if term_list { args.at(2).data } else if tags { a.data.clone() } else { "" }
+            let sep = if term_list { args.at(3).data } else if tags { if args.items.len()<2 { ", " } else { b.data.clone() } } else { a.data.clone() }
+            let after = if term_list { args.at(4).data } else if tags { args.at(2).data } else { "" }
+            let out = if sep.is_empty() && tax == "category" { "<ul class=\"post-categories\"><li>${std.text.join(links,"</li><li>")}</li></ul>" }
+                else { "$before${std.text.join(links,sep)}$after" }
+            if name.starts_with("get_") { text(out) } else { vm.echo_text(out)? }
+        }
+        _ => return .None
+    }
+    .Some(result)
+}

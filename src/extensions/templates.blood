@@ -1,0 +1,153 @@
+namespace bloodpress
+
+pub fn Archive.templates(a: Archive, front_page: bool, searching: bool) -> Vec<str> {
+    let names: Vec<str> = []
+    if a.missing { names.push("404.php") }
+    else if searching { names.push("search.php") }
+    else {
+        if front_page { names.push("front-page.php") }
+        if a.single && !a.posts.is_empty() {
+            let post = a.posts[0]
+            if post.kind == "page" {
+                names.push("page-${post.slug}.php")
+                names.push("page-${post.id}.php")
+                names.push("page.php")
+            } else {
+                if post.kind == "attachment" { names.push("attachment.php") }
+                names.push("single-${post.kind}-${post.slug}.php")
+                names.push("single-${post.kind}.php")
+                names.push("single.php")
+            }
+            names.push("singular.php")
+        } else if a.heading.is_empty() { names.push("home.php") }
+        else { names.push("archive.php") }
+    }
+    names.push("index.php")
+    names
+}
+
+pub fn Machine.locate(vm: Machine, names: Vec<str>) -> str needs { std.sys.Fs } {
+    for file in names {
+        if !extension_path(file) { continue }
+        for key in [vm.theme.clone(),vm.template.clone()] {
+            if key.is_empty() || key == "folio" { continue }
+            let path = "${vm.content}/themes/$key/$file"
+            if std.sys.Fs.exists(path) ?? false { return path }
+        }
+    }
+    ""
+}
+
+pub fn Machine.load_template(mut vm: Machine, file: str, once: bool, args: Val) -> Val needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+    if file.is_empty() { return boolean(false) }
+    if vm.frames.len() >= 128 { fail vm.error("Template depth exceeded") }
+    let frame = PhpFrame {name:"load_template"}
+    for key in ["posts","post","wp_query","wp_the_query","wpdb","wp_version","id","authordata","comment","comments","user_ID"] {
+        frame.slots.insert(key.clone(),vm.slot(0,key))
+    }
+    frame.slots.insert("args",vm.cell(args.clone()))
+    vm.frames.push(frame)
+    let _ = vm.apply("wp_before_load_template",arr([text(file),boolean(once),args.clone()]),false)?
+    let _ = vm.run_file(file,once)?
+    let _ = vm.apply("wp_after_load_template",arr([text(file),boolean(once),args.clone()]),false)?
+    let _ = vm.frames.pop() ?? fail vm.error("Missing template scope")
+    null()
+}
+
+pub fn Machine.searching(vm: Machine) -> bool {
+    vm.req.has("s") || vm.req.path.starts_with("/search/")
+}
+
+pub fn Machine.front_page(vm: Machine) -> bool {
+    if vm.archive.missing || vm.searching() { return false }
+    if vm.site.option("show_on_front") == "page" {
+        return vm.archive.single && !vm.archive.posts.is_empty() && vm.archive.posts[0].id == number(vm.site.option("page_on_front"))
+    }
+    !vm.archive.single && vm.archive.heading.is_empty()
+}
+
+pub fn Machine.render_theme(mut vm: Machine) -> bool needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+    let names = vm.archive.templates(vm.front_page(),vm.searching())
+    if vm.archive.single && !vm.archive.missing && !vm.archive.posts.is_empty() {
+        let file = post_meta(vm.archive.posts[0].id,"_wp_page_template") ?? fail vm.error("Could not load template setting")
+        if file.ends_with(".php") && extension_path(file) {
+            let preferred: Vec<str> = [file.clone()]
+            for item in names { preferred.push(item.clone()) }
+            names = preferred
+        }
+    }
+    let path = vm.locate(names)
+    let choice = vm.apply("template_include",arr([text(path)]),true)?
+    if choice.data.is_empty() { return false }
+    let file = std.path.normalize(choice.php_string())
+    if !file.starts_with("${vm.content}/") || !file.ends_with(".php") { fail vm.error("Invalid template path") }
+    let _ = vm.load_template(file,true,array())?
+    if vm.flow is .Throw { fail vm.error("Uncaught exception rendering template") }
+    true
+}
+
+pub fn Machine.template_api(mut vm: Machine, name: str, args: Val) -> Option<Val> needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+    let a = args.at(0)
+    let b = args.at(1)
+    let result = match name {
+        "get_header" | "get_footer" | "get_sidebar" | "get_template_part" => {
+            let part = name == "get_template_part"
+            let stem = if part { a.php_string() } else { std.text.strip_prefix(name,"get_") ?? "" }
+            let variant = if part { b.php_string() } else { a.php_string() }
+            let params = if part { args.at(2).php_array() } else { b.php_array() }
+            let names: Vec<str> = []
+            if !variant.is_empty() { names.push("$stem-$variant.php") }
+            names.push("$stem.php")
+            if part {
+                let _ = vm.apply("get_template_part_$stem",arr([a.clone(),b.clone(),params.clone()]),false)?
+                let _ = vm.apply(name,arr([a.clone(),b.clone(),strings(names),params.clone()]),false)?
+            } else { let _ = vm.apply(name,arr([a.clone(),params.clone()]),false)? }
+            let file = vm.locate(names)
+            vm.load_template(file,!part,params)?
+        }
+        "locate_template" => {
+            let files: Vec<str> = []
+            for item in a.php_array().items { files.push(item.php_string()) }
+            let path = vm.locate(files)
+            if b.truth() && !path.is_empty() {
+                let _ = vm.load_template(path,args.items.len()<3 || args.at(2).truth(),args.at(3).php_array())?
+            }
+            text(path)
+        }
+        "get_theme_file_path" | "get_theme_file_uri" | "get_parent_theme_file_path" | "get_parent_theme_file_uri" => {
+            let file = std.text.strip_prefix(a.data,"/") ?? a.data.clone()
+            if !file.is_empty() && !extension_path(file) { return .Some(text("")) }
+            let key = if name.starts_with("get_parent") || !(std.sys.Fs.exists("${vm.content}/themes/${vm.theme}/$file") ?? false) { vm.template.clone() } else { vm.theme.clone() }
+            let base = if name.ends_with("_uri") { "${vm.site.base}/wp-content" } else { vm.content.clone() }
+            text(url_join("$base/themes/$key",file))
+        }
+        "is_child_theme" => boolean(vm.theme != vm.template)
+        "wp_head" => { vm.theme_head()?; null() }
+        "wp_body_open" => { vm.action("wp_body_open")?; null() }
+        "wp_footer" => { vm.action("wp_footer")?; vm.print_assets("scripts",true)?; null() }
+        "get_language_attributes" | "language_attributes" => {
+            let value = "lang=\"${esc(vm.bloginfo("language"))}\""
+            if name == "language_attributes" { vm.echo_text(value)? } else { text(value) }
+        }
+        "get_search_form" => {
+            let out = "<form role=\"search\" action=\"${esc(vm.site.home)}/\" method=\"get\"><label>Search <input type=\"search\" name=\"s\" value=\"${esc(vm.req.get("s"))}\"></label><button type=\"submit\">Go</button></form>"
+            let value = vm.apply("get_search_form",arr([text(out),a.clone()]),true)?
+            if a.has("echo") && !a.get("echo").truth() { value } else { vm.echo_text(value.php_string())? }
+        }
+        "get_search_query" => text(if args.items.is_empty() || a.truth() { esc(vm.req.get("s")) } else { vm.req.get("s") })
+        "wp_nav_menu" => {
+            let pages = page_list(vm.site,0) ?? fail vm.error("Could not list pages")
+            let value = vm.apply("wp_nav_menu",arr([text(pages),a.clone()]),true)?
+            if a.has("echo") && !a.get("echo").truth() { value } else { vm.write(value.php_string())?; null() }
+        }
+        _ => return .None
+    }
+    .Some(result)
+}
+
+test "template hierarchy chooses the most specific files before fallbacks" {
+    let a = Archive {single:true,posts:[Post {id:4,kind:"page",slug:"about"}]}
+    assert a.templates(true,false) == ["front-page.php","page-about.php","page-4.php","page.php","singular.php","index.php"]
+    assert Archive {missing:true}.templates(false,false) == ["404.php","index.php"]
+    assert Archive {}.templates(true,false) == ["front-page.php","home.php","index.php"]
+}

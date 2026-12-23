@@ -119,6 +119,15 @@ pub fn Machine.cms_api(mut vm: Machine, name: str, args: Val) -> Val needs { Db,
         "wp_json_encode" => text(vm.deref(a).json())
         "is_wp_error" => boolean(vm.class_name(a) == "WP_Error")
         "absint" => uint(number(std.text.strip_prefix(key,"-") ?? key.clone()))
-        _ => vm.theme_setup_api(name,args) ?? fail vm.error("Unknown PHP function $name")
+        _ => {
+            if vm.theme_setup_api(name,args) is .Some(value) { return value }
+            if vm.template_api(name,args)? is .Some(value) { return value }
+            if vm.loop_api(name,args)? is .Some(value) { return value }
+            if vm.time_api(name,args) is .Some(value) { return value }
+            if vm.presentation_api(name,args)? is .Some(value) { return value }
+            if vm.user_api(name,args)? is .Some(value) { return value }
+            if vm.term_api(name,args)? is .Some(value) { return value }
+            fail vm.error("Unknown PHP function $name")
+        }
     }
 }

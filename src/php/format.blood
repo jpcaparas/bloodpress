@@ -1,0 +1,77 @@
+namespace bloodpress
+
+pub fn php_format(pattern: str, args: Val) -> Option<str> {
+    let out = ""
+    let i: u64 = 0
+    let cursor: u64 = 0
+    while i < pattern.len() {
+        let found = pattern.find_from("%",i) ?? pattern.len()
+        out.push(pattern[i..found])
+        if found == pattern.len() { break }
+        i = found + 1
+        if i >= pattern.len() { return .None }
+        if pattern.byte(i) == 37 { out.push("%"); i += 1; continue }
+        let start = i
+        while i < pattern.len() && std.text.is_ascii_digit(pattern.byte(i)) { i += 1 }
+        let index = cursor
+        if i > start && i < pattern.len() && pattern.byte(i) == 36 {
+            let n = number(pattern[start..i])
+            if n == 0 { return .None }
+            index = n - 1
+            i += 1
+        } else { i = start; cursor += 1 }
+        let left = false
+        let plus = false
+        let pad = " "
+        while i < pattern.len() {
+            let flag = pattern.byte(i)
+            if flag == 45 { left = true }
+            else if flag == 43 { plus = true }
+            else if flag == 48 { pad = "0" }
+            else if flag != 32 { break }
+            i += 1
+        }
+        let digits = i
+        while i < pattern.len() && std.text.is_ascii_digit(pattern.byte(i)) { i += 1 }
+        let width = number(pattern[digits..i])
+        if width > 1048576 || i >= pattern.len() { return .None }
+        let precision: u64 = 16777216
+        if pattern.byte(i) == 46 {
+            i += 1
+            let at = i
+            while i < pattern.len() && std.text.is_ascii_digit(pattern.byte(i)) { i += 1 }
+            precision = number(pattern[at..i])
+        }
+        if i >= pattern.len() || index >= args.items.len() { return .None }
+        let v = args.at(index)
+        let code = pattern.byte(i)
+        let value = match code {
+            115 => {
+                let s = v.php_string()
+                let end = std.num.min(s.len(),precision)
+                while !s.is_char_boundary(end) { end -= 1 }
+                s[0..end].clone()
+            }
+            100 | 117 => "${v.int()}"
+            99 => std.text.from_scalar((v.int() & 255).to_u32())
+            102 | 70 | 103 | 71 => "${v.float()}"
+            _ => return .None
+        }
+        if plus && code != 115 && !value.starts_with("-") { value = "+$value" }
+        if value.len() < width {
+            let extra = std.text.repeat(pad,width-value.len())
+            if left { value.push(extra) } else { value = "$extra$value" }
+        }
+        if out.len()+value.len() > 16777216 { return .None }
+        out.push(value)
+        i += 1
+    }
+    .Some(out)
+}
+
+test "PHP formatting handles translated argument order and field width" {
+    let params = arr([text("page"),uint(12)])
+    assert (php_format(r#"%2$04d %1$s %%"#,params) ?? "") == "0012 page %"
+    assert (php_format("%-6s:%d",params) ?? "") == "page  :12"
+    assert php_format("%s",array()).is_none()
+}

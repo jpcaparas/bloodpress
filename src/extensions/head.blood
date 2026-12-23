@@ -1,0 +1,75 @@
+namespace bloodpress
+
+priv fn Machine.print_asset(mut vm: Machine, group: str, handle: str, footer: bool, depth: u64) needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+    if depth > 64 || vm.data.get("printed_$group").has(handle) { return }
+    let item = vm.data.get(group).get(handle)
+    if item.at(0).data.is_empty() { return }
+    let extra = item.at(3)
+    let deferred = if extra.kind is .Array { extra.get("in_footer").truth() } else { extra.truth() }
+    if group == "scripts" && deferred && !footer && depth == 0 { return }
+    vm.register_item("printed_$group",handle,boolean(true))
+    for dep in item.at(1).items { vm.print_asset(group,dep.data,footer,depth+1)? }
+    let url = item.at(0).data
+    if !url.starts_with("/") && !url.contains("://") { url = url_join(vm.site.base,url) }
+    let version = item.at(2)
+    if !(version.kind is .Null) || item.items.len() < 3 {
+        let token = if version.truth() { version.php_string() } else { vm.bloginfo("version") }
+        url.push(if url.contains("?") { "&ver=" } else { "?ver=" })
+        url.push(encode(token))
+    }
+    let style = group == "styles"
+    let type = if style { "style" } else { "script" }
+    let src = vm.apply("${type}_loader_src",arr([text(url),text(handle)]),true)?.php_string()
+    let safe = esc(clean_link(src))
+    if safe.is_empty() { return }
+    let id = esc(handle)
+    let body = if style {
+        let media = if extra.data.is_empty() { "all" } else { esc(extra.data) }
+        "<link rel=\"stylesheet\" id=\"$id-css\" href=\"$safe\" media=\"$media\">\n"
+    } else { "<script id=\"$id-js\" src=\"$safe\"></script>\n" }
+    let markup = vm.apply("${type}_loader_tag",arr([text(body),text(handle),text(src),extra]),true)?
+    vm.write(markup.php_string())?
+}
+
+pub fn Machine.print_assets(mut vm: Machine, group: str, footer: bool) needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+    let queue = vm.data.get("enqueue_$group")
+    for key in queue.keys { vm.print_asset(group,key,footer,0)? }
+}
+
+pub fn Machine.theme_head(mut vm: Machine) needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+    vm.action("wp_enqueue_scripts")?
+    if vm.data.get("supports").has("title-tag") {
+        let pre = vm.apply("pre_get_document_title",arr([text("")]),true)?.php_string()
+        if pre.is_empty() {
+            let sep = vm.apply("document_title_separator",arr([text("–")]),true)?.php_string()
+            let pieces = array()
+            if vm.archive.missing { pieces.put("title",text("Missing page")) }
+            else if vm.archive.single { pieces.put("title",text(vm.archive.posts[0].title)) }
+            else if !vm.archive.heading.is_empty() { pieces.put("title",text(vm.archive.heading)) }
+            else { pieces.put("title",text(vm.site.name)) }
+            if vm.front_page() { pieces.put("tagline",text(vm.site.option("blogdescription"))) }
+            else { pieces.put("site",text(vm.site.name)) }
+            let parts = vm.apply("document_title_parts",arr([pieces]),true)?
+            let items: Vec<str> = []
+            for part in parts.items { if part.truth() { items.push(part.php_string()) } }
+            pre = std.text.join(items," $sep ")
+        }
+        let title = vm.apply("document_title",arr([text(pre)]),true)?
+        vm.write("<title>${esc(title.php_string())}</title>\n")?
+    }
+    if vm.data.get("supports").has("automatic-feed-links") {
+        let feed = esc(vm.bloginfo("rss2_url"))
+        vm.write("<link rel=\"alternate\" type=\"application/rss+xml\" href=\"$feed\">\n")?
+    }
+    vm.print_assets("styles",false)?
+    vm.print_assets("scripts",false)?
+    vm.action("wp_head")?
+}
+
+pub fn Machine.drain(mut vm: Machine) -> str { std.mem.replace(mut vm.output,"") }
+
+pub fn Machine.web_response(mut vm: Machine) -> http.Response {
+    let response = html(vm.response_status,vm.drain())
+    for (key,value) in vm.headers { response = response.with_added_header(key,value) }
+    response
+}

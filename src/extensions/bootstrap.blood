@@ -129,3 +129,10 @@ pub fn Machine.switch_theme(mut vm: Machine, selected: Extension) needs { Db, st
     vm.template = parent
     let _ = vm.apply("switch_theme",arr([text(selected.name),text(selected.key),text(old)]),false)?
 }
+
+pub fn web_machine(site: Site, req: Request, cfg: Config) -> Machine needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+    if cfg.content.is_empty() || !(std.sys.Fs.exists(cfg.content) ?? false) { return Machine {} }
+    let vm = Machine.for_site(site,req,cfg)
+    vm.load_extensions()?
+    vm
+}

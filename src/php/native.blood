@@ -56,6 +56,12 @@ pub fn Machine.builtin(mut vm: Machine, name: str, args: Arguments) -> Val needs
             vm.constants.put(a.data,b)
             boolean(true)
         }
+        "printf" | "sprintf" | "vprintf" | "vsprintf" => {
+            let items = if name.starts_with("v") { b.clone() } else { args.items.tail(1) }
+            let output = php_format(a.php_string(),items) ?? fail vm.error("Invalid format or missing argument to $name")
+            if name == "printf" || name == "vprintf" { vm.write(output)?; uint(output.len()) }
+            else { text(output) }
+        }
         "count" | "sizeof" => uint(a.items.len())
         "strlen" => uint(a.php_string().len())
         "strtolower" => text(std.text.lower(a.php_string()))

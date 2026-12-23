@@ -63,11 +63,11 @@ pub fn redirect(status: u16, location: str) -> http.Response {
     html(status, "").with_header("Location", location).with_header("X-Redirect-By", "Bloodpress")
 }
 
-priv fn masthead(site: Site, title: str) -> str needs { Db } fails { DbError } {
+priv fn masthead(site: Site, title: str, head: str, opening: str) -> str needs { Db } fails { DbError } {
     let home = esc(site.home)
     let label = esc(site.name)
     let out = "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><title>$title</title>"
-    out.push("<link rel=\"icon\" href=\"/bp-assets/brand/favicon.svg\"><link rel=\"stylesheet\" href=\"/bp-assets/folio.css\"><link rel=\"alternate\" type=\"application/rss+xml\" href=\"$home/feed/\"></head><body>")
+    out.push("<link rel=\"icon\" href=\"/bp-assets/brand/favicon.svg\"><link rel=\"stylesheet\" href=\"/bp-assets/folio.css\"><link rel=\"alternate\" type=\"application/rss+xml\" href=\"$home/feed/\">$head</head><body>$opening")
     out.push("<header class=\"mast\"><a class=\"identity\" href=\"$home/\">$label</a><nav>")
     let menu = Selection { where_sql: "p.post_type='page' AND p.post_status='publish' AND p.post_parent=0", order: "p.menu_order,p.post_title", limit: 12 }
     for p in menu.posts()? {
@@ -77,16 +77,34 @@ priv fn masthead(site: Site, title: str) -> str needs { Db } fails { DbError } {
     out
 }
 
-pub fn front(req: Request, site: Site) -> http.Response needs { Db } fails { DbError } {
+pub fn front(req: Request, site: Site, mut vm: Machine) -> http.Response needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { DbError, PhpError } {
     let a = public_query(req, site)?
+    let extensions = !vm.content.is_empty()
+    if extensions {
+        vm.archive = a.clone()
+        if a.missing { vm.response_status = 404 }
+        vm.prepare_loop()?
+        vm.action("wp")?
+        vm.action("template_redirect")?
+        if vm.flow is .Exit { return vm.web_response() }
+    }
     if !a.redirect.is_empty() { return redirect(301, a.redirect) }
+    if extensions && vm.render_theme()? { return vm.web_response() }
     let home = esc(site.home)
     let name = esc(site.name)
     let title = if a.missing { "Missing page &#8211; $name" }
         else if a.single { "${esc(a.posts[0].title)} &#8211; $name" }
         else if !a.heading.is_empty() { "${esc(a.heading)} &#8211; $name" }
         else { name.clone() }
-    let out = masthead(site, title)?
+    let head = ""
+    let opening = ""
+    if extensions {
+        vm.theme_head()?
+        head = vm.drain()
+        vm.action("wp_body_open")?
+        opening = vm.drain()
+    }
+    let out = masthead(site,title,head,opening)?
     out.push("<main>")
     if a.missing {
         out.push("<h1>There’s no page here.</h1><p><a href=\"$home/\">Back to $name</a></p>")
@@ -100,13 +118,26 @@ pub fn front(req: Request, site: Site) -> http.Response needs { Db } fails { DbE
         let date = esc(p.date.split(" ")[0])
         let level = if a.single { "h1" } else { "h2" }
         let content = if a.single { p.body(site)? } else { p.summary() }
-        out.push("<article id=\"post-${p.id}\"><time datetime=\"$date\">$date</time><section><$level><a href=\"$href\">${esc(p.title)}</a></$level><div class=\"entry\">$content</div>")
+        let label = esc(p.title)
+        if extensions {
+            vm.advance_post()?
+            label = vm.filtered_title(p)?
+            content = vm.apply(if a.single { "the_content" } else { "the_excerpt" },arr([text(content)]),true)?.php_string()
+            out.push(vm.drain())
+        }
+        out.push("<article id=\"post-${p.id}\"><time datetime=\"$date\">$date</time><section><$level><a href=\"$href\">$label</a></$level><div class=\"entry\">$content</div>")
         if !a.single { out.push("<a class=\"read\" href=\"$href\">Read entry <span>↗</span></a>") }
         out.push("</section></article>")
     }
     if a.more { out.push("<a href=\"$home/page/${a.page+1}/\">Earlier entries →</a>") }
     if a.page > 1 { out.push("<a href=\"$home/?paged=${a.page-1}\">← Later entries</a>") }
-    out.push("</main><footer><b>$name</b><a href=\"$home/feed/\">RSS</a><a href=\"${esc(site.base)}/wp-admin/\">Bloodpress</a></footer></body></html>")
+    out.push("</main><footer><b>$name</b><a href=\"$home/feed/\">RSS</a><a href=\"${esc(site.base)}/wp-admin/\">Bloodpress</a></footer>")
+    if extensions {
+        vm.action("wp_footer")?
+        vm.print_assets("scripts",true)?
+        out.push(vm.drain())
+    }
+    out.push("</body></html>")
     let status: u16 = if a.missing { 404 } else { 200 }
     let response = html(status, out).with_header("Link", "<${site.home}/wp-json/>; rel=\"https://api.w.org/\"")
     if a.single && !a.missing {

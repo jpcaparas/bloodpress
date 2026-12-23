@@ -1,0 +1,206 @@
+namespace bloodpress
+
+pub fn Post.php_fields(p: Post) -> Val {
+    obj([("ID",uint(p.id)),("post_author",text("${p.author}")),("post_date",text(p.date)),
+        ("post_date_gmt",text(p.gmt)),("post_content",text(p.content)),("post_title",text(p.title)),
+        ("post_excerpt",text(p.excerpt)),("post_status",text(p.status)),("comment_status",text(p.comments)),
+        ("ping_status",text(p.pings)),("post_password",text(p.password)),("post_name",text(p.slug)),
+        ("to_ping",text("")),("pinged",text("")),("post_modified",text(p.modified)),
+        ("post_modified_gmt",text(p.modified_gmt)),("post_content_filtered",text("")),
+        ("post_parent",uint(p.parent)),("guid",text(p.guid)),("menu_order",integer(p.menu_order)),
+        ("post_type",text(p.kind)),("post_mime_type",text(p.mime)),("comment_count",text("${p.comment_count}")),
+        ("filter",text("raw"))])
+}
+
+pub fn Machine.post_id(vm: Machine, value: Val) -> u64 {
+    if value.kind is .Object | .Handle { return number(vm.deref(value).str_at("ID")) }
+    if !value.truth() { return vm.post.id }
+    number(value.data)
+}
+
+pub fn Machine.post_arg(vm: Machine, value: Val) -> Post needs { Db } fails { PhpError } {
+    let id = vm.post_id(value)
+    if id == vm.post.id { return vm.post.clone() }
+    let found = get_post(id) ?? fail vm.error("Could not read post")
+    found ?? Post {kind:""}
+}
+
+pub fn Machine.prepare_loop(mut vm: Machine) needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+    let posts = array()
+    for p in vm.archive.posts { posts.push(vm.instance("WP_Post",p.php_fields())) }
+    vm.store_global("posts",posts.clone())
+    vm.store_global("post",posts.at(0))
+    if !vm.archive.posts.is_empty() { vm.post = vm.archive.posts[0].clone() }
+    let info = obj([("posts",posts.clone()),("post",posts.at(0)),("post_count",uint(posts.items.len())),
+        ("current_post",integer(-1)),("is_404",boolean(vm.archive.missing)),
+        ("is_singular",boolean(vm.archive.single && !vm.archive.missing)),("is_search",boolean(vm.searching())),
+        ("is_home",boolean(!vm.archive.single && !vm.archive.missing && vm.archive.heading.is_empty())),
+        ("query_vars",vm.req.payload().php_array())])
+    let main_query = vm.instance("WP_Query",info)
+    vm.store_global("wp_query",main_query.clone())
+    vm.store_global("wp_the_query",main_query)
+    vm.store_global("user_ID",uint(vm.req.user_id))
+}
+
+pub fn Machine.advance_post(mut vm: Machine) needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+    if vm.cursor >= vm.archive.posts.len() { return }
+    let query_id = vm.slot(0,"wp_query")
+    let record = vm.cells[query_id].clone()
+    if vm.cursor == 0 { let _ = vm.apply("loop_start",arr([record.clone()]),false)? }
+    let all = vm.slot(0,"posts")
+    let current = vm.cells[all].at(vm.cursor)
+    vm.post = vm.archive.posts[vm.cursor].clone()
+    vm.store_global("post",current.clone())
+    vm.store_global("id",uint(vm.post.id))
+    if record.kind is .Handle {
+        let id = number(record.data)
+        vm.cells[id].put("post",current.clone())
+        vm.cells[id].put("in_the_loop",boolean(true))
+        vm.cells[id].put("current_post",uint(vm.cursor))
+    }
+    vm.cursor += 1
+    let _ = vm.apply("the_post",arr([current,record]),false)?
+}
+
+priv fn Machine.is_target(vm: Machine, value: Val, kind: bool) -> bool {
+    if !value.truth() { return true }
+    let post = vm.archive.posts[0]
+    for item in value.php_array().items {
+        if kind && item.data == post.kind { return true }
+        if !kind && (item.data == "${post.id}" || item.data == post.slug || item.data == post.title) { return true }
+    }
+    false
+}
+
+pub fn Machine.filtered_title(mut vm: Machine, p: Post) -> str needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+    vm.apply("the_title",arr([text(texturize(p.title)),uint(p.id)]),true)?.php_string()
+}
+
+pub fn Machine.filtered_content(mut vm: Machine, p: Post) -> str needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+    let value = p.body(vm.site) ?? fail vm.error("Content rendering failed")
+    vm.apply("the_content",arr([text(value)]),true)?.php_string()
+}
+
+pub fn Machine.filtered_excerpt(mut vm: Machine, p: Post) -> str needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+    let post = vm.instance("WP_Post",p.php_fields())
+    let plain = if p.password.is_empty() && !p.excerpt.is_empty() { p.excerpt.clone() } else { strip_tags(p.summary()).trim() }
+    vm.apply("get_the_excerpt",arr([text(plain),post]),true)?.php_string()
+}
+
+pub fn Machine.loop_api(mut vm: Machine, name: str, args: Val) -> Option<Val> needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+    let a = args.at(0)
+    let b = args.at(1)
+    let c = args.at(2)
+    let singular = vm.archive.single && !vm.archive.missing && !vm.archive.posts.is_empty()
+    let home = !vm.archive.single && vm.archive.heading.is_empty() && !vm.archive.missing
+    let result = match name {
+        "have_posts" => {
+            if vm.cursor < vm.archive.posts.len() { return .Some(boolean(true)) }
+            if vm.cursor > 0 {
+                let slot = vm.slot(0,"wp_query")
+                let q = vm.cells[slot].clone()
+                let _ = vm.apply("loop_end",arr([q.clone()]),false)?
+                if q.kind is .Handle {
+                    vm.cells[number(q.data)].put("in_the_loop",boolean(false))
+                    vm.cells[number(q.data)].put("current_post",integer(-1))
+                }
+                vm.cursor = 0
+            }
+            boolean(false)
+        }
+        "rewind_posts" => { vm.cursor = 0; null() }
+        "the_post" => { vm.advance_post()?; null() }
+        "in_the_loop" => boolean(vm.cursor > 0)
+        "is_singular" => boolean(singular && vm.is_target(a,true))
+        "is_single" => boolean(singular && vm.archive.posts[0].kind == "post" && vm.is_target(a,false))
+        "is_page" => boolean(singular && vm.archive.posts[0].kind == "page" && vm.is_target(a,false))
+        "is_attachment" => boolean(singular && vm.archive.posts[0].kind == "attachment" && vm.is_target(a,false))
+        "is_front_page" => boolean(vm.front_page())
+        "is_home" => boolean(home)
+        "is_404" => boolean(vm.archive.missing)
+        "is_search" => boolean(vm.searching())
+        "is_archive" => boolean(!vm.archive.heading.is_empty() && !vm.searching())
+        "is_author" => boolean(vm.req.path.starts_with("/author/") || vm.req.has("author"))
+        "is_category" => boolean(vm.req.path.starts_with("/category/") || vm.req.has("cat"))
+        "is_tag" => boolean(vm.req.path.starts_with("/tag/") || vm.req.has("tag"))
+        "is_paged" => boolean(vm.archive.page > 1)
+        "is_preview" => boolean(vm.req.has("preview") && vm.req.user_id > 0)
+        "is_feed" => boolean(vm.req.path.ends_with("/feed/") || vm.req.has("feed"))
+        "is_main_query" => {
+            let q = vm.slot(0,"wp_query")
+            let main = vm.slot(0,"wp_the_query")
+            boolean(php_equal(vm.cells[q],vm.cells[main],true))
+        }
+        "get_query_var" => if vm.req.has(a.data) { text(vm.req.get(a.data)) } else if a.data == "paged" && vm.archive.page > 1 { uint(vm.archive.page) } else if args.items.len()>1 { b } else { text("") }
+        "the_id" => vm.echo_text("${vm.post.id}")?
+        "get_the_id" => if vm.post.id == 0 { boolean(false) } else { uint(vm.post.id) }
+        "get_queried_object_id" => uint(if singular { vm.archive.posts[0].id } else { 0 })
+        "get_post" | "get_queried_object" => {
+            let post = vm.post_arg(a)?
+            if post.id == 0 || name == "get_queried_object" && !singular { return .Some(null()) }
+            let fields = post.php_fields()
+            if b.data == "ARRAY_A" { fields.php_array() }
+            else if b.data == "ARRAY_N" { arr(fields.items.clone()) }
+            else { vm.instance("WP_Post",fields) }
+        }
+        "get_post_field" => vm.post_arg(b)?.php_fields().get(a.data)
+        "get_post_type" | "get_post_status" => {
+            let post = vm.post_arg(a)?
+            if post.id == 0 { boolean(false) } else { text(if name == "get_post_type" { post.kind.clone() } else { post.status.clone() }) }
+        }
+        "get_permalink" | "the_permalink" | "get_the_permalink" => {
+            let post = vm.post_arg(a)?
+            if post.id == 0 { return .Some(boolean(false)) }
+            let tag = if post.kind == "page" { "page_link" } else { "post_link" }
+            let target = if post.kind == "page" { uint(post.id) } else { vm.instance("WP_Post",post.php_fields()) }
+            let link = vm.apply(tag,arr([text(post.link(vm.site)),target,b.clone()]),true)?
+            if name == "the_permalink" { vm.echo_text(esc(clean_link(link.data)))? } else { link }
+        }
+        "get_the_title" | "the_title" | "the_title_attribute" => {
+            let which = if name == "get_the_title" { a.clone() } else if name == "the_title_attribute" { a.get("post") } else { null() }
+            let post = vm.post_arg(which)?
+            let title = vm.filtered_title(post)?
+            if name == "get_the_title" { text(title) }
+            else if name == "the_title_attribute" {
+                let value = esc(strip_tags(title))
+                if a.has("echo") && !a.get("echo").truth() { text(value) } else { vm.echo_text(value)? }
+            } else {
+                let value = if title.is_empty() { "" } else { "${a.php_string()}$title${b.php_string()}" }
+                if args.items.len() < 3 || c.truth() { vm.echo_text(value)? } else { text(value) }
+            }
+        }
+        "get_the_content" => {
+            let post = vm.post_arg(c)?
+            if post.password.is_empty() { text(post.content) } else { text("") }
+        }
+        "the_content" => {
+            let post = vm.post.clone()
+            let value = vm.filtered_content(post)?
+            vm.echo_text(value)?
+        }
+        "get_the_excerpt" | "the_excerpt" => {
+            let post = vm.post_arg(a)?
+            let value = vm.filtered_excerpt(post)?
+            if name=="get_the_excerpt" { text(value) }
+            else {
+                let markup = vm.apply("the_excerpt",arr([text(render_content(value))]),true)?
+                vm.echo_text(markup.php_string())?
+            }
+        }
+        "post_password_required" => boolean(!vm.post_arg(a)?.password.is_empty())
+        "comments_open" => boolean(vm.post_arg(a)?.comments == "open")
+        "pings_open" => boolean(vm.post_arg(a)?.pings == "open")
+        "has_post_thumbnail" | "get_post_thumbnail_id" => {
+            let id = vm.post_id(a)
+            let thumb = number(post_meta(id,"_thumbnail_id") ?? fail vm.error("Could not read thumbnail"))
+            if name=="has_post_thumbnail" { boolean(thumb > 0) } else { uint(thumb) }
+        }
+        "the_date" | "the_time" | "the_modified_date" | "the_modified_time" => {
+            let value = vm.time_api("get_$name",args) ?? text("")
+            let body = if name.ends_with("date") { "${b.php_string()}${value.data}${c.php_string()}" } else { value.data.clone() }
+            vm.echo_text(body)?
+        }
+        _ => return .None
+    }
+    .Some(result)
+}

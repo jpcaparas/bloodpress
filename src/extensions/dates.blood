@@ -1,0 +1,92 @@
+namespace bloodpress
+
+pub fn two_digits(v: u64) -> str { if v < 10 { "0$v" } else { "$v" } }
+
+pub fn date_offset(site: Site) -> i64 {
+    let raw = std.num.parse_f64(site.option("gmt_offset")) ?? 0.0
+    if raw >= -14.0 && raw <= 14.0 { (raw * 60.0).to_i64() } else { 0 }
+}
+
+pub fn date_text(sql: str, pattern: str, offset: i64) -> str {
+    if sql.len() < 19 || !sql.is_ascii() { return "" }
+    let date = std.time.parse_date(sql[0..10]) ?? return ""
+    let weekday = std.time.weekday(date)
+    let day = number(sql[8..10])
+    let hour = number(sql[11..13])
+    let half = (hour+11)%12 + 1
+    let sign = if offset < 0 { "-" } else { "+" }
+    let delta = if offset < 0 { (0i64-offset).to_u64() } else { offset.to_u64() }
+    let hh = two_digits(delta/60)
+    let mm = two_digits(delta%60)
+    let out = ""
+    let escaped = false
+    for scalar in pattern.chars() {
+        let c = std.text.from_scalar(scalar)
+        if escaped { out.push(c); escaped = false; continue }
+        if c == "\\" { escaped = true; continue }
+        let piece = match c {
+            "Y" => sql[0..4].clone()
+            "y" => sql[2..4].clone()
+            "F" => std.time.month_long(date.month)
+            "M" => std.time.month_short(date.month)
+            "m" => sql[5..7].clone()
+            "n" => "${number(sql[5..7])}"
+            "d" => sql[8..10].clone()
+            "j" => "$day"
+            "S" => match day { 1 | 21 | 31 => "st", 2 | 22 => "nd", 3 | 23 => "rd", _ => "th" }
+            "l" => std.time.weekday_long(weekday)
+            "D" => std.time.weekday_short(weekday)
+            "H" => sql[11..13].clone()
+            "G" => "$hour"
+            "h" => two_digits(half)
+            "g" => "$half"
+            "i" => sql[14..16].clone()
+            "s" => sql[17..19].clone()
+            "a" => if hour < 12 { "am" } else { "pm" }
+            "A" => if hour < 12 { "AM" } else { "PM" }
+            "P" => "$sign$hh:$mm"
+            "O" => "$sign$hh$mm"
+            "Z" => "${offset*60}"
+            "c" => "${sql[0..10]}T${sql[11..19]}$sign$hh:$mm"
+            "r" => "${std.time.weekday_short(weekday)}, ${sql[8..10]} ${std.time.month_short(date.month)} ${sql[0..4]} ${sql[11..19]} $sign$hh$mm"
+            "U" => "${std.time.days_from_civil(date)*86400 + (hour*3600+number(sql[14..16])*60+number(sql[17..19])).to_i64() - offset*60}"
+            _ => c.clone()
+        }
+        out.push(piece)
+    }
+    out
+}
+
+pub fn Machine.time_api(vm: Machine, name: str, args: Val) -> Option<Val> needs { std.sys.Clock } {
+    let format = args.at(0).php_string()
+    let b = args.at(1)
+    let offset = date_offset(vm.site)
+    let value = match name {
+        "time" => integer(std.sys.Clock.wall().ns / 1000000000)
+        "date_i18n" | "wp_date" | "gmdate" | "date" | "current_time" => {
+            let gmt = name == "gmdate" || name == "date" || name == "current_time" && b.truth() || name == "date_i18n" && args.at(2).truth()
+            if gmt { offset = 0 }
+            let now = if b.kind is .Int && name != "current_time" { b.int() } else { std.sys.Clock.wall().ns / 1000000000 }
+            let adjusted = now.checked_add(offset*60) ?? return .Some(boolean(false))
+            if name=="current_time" && (format == "timestamp" || format == "U") { return .Some(integer(adjusted)) }
+            let sql = sql_date(adjusted.checked_mul(1000000000) ?? return .Some(boolean(false)))
+            if name=="current_time" && format == "mysql" { text(sql) }
+            else { text(date_text(sql,format,offset)) }
+        }
+        "get_the_date" | "get_the_modified_date" | "get_the_time" | "get_the_modified_time" => {
+            let sql = if name.contains("modified") { vm.post.modified.clone() } else { vm.post.date.clone() }
+            let fmt = if format.is_empty() { vm.site.option(if name.ends_with("date") { "date_format" } else { "time_format" }) } else { format.clone() }
+            text(date_text(sql,fmt,offset))
+        }
+        _ => return .None
+    }
+    .Some(value)
+}
+
+test "PHP display dates use the site offset and calendar without process locale" {
+    let sql = "2026-02-01 15:02:07"
+    assert date_text(sql,"l, F jS, Y g:i a",345) == "Sunday, February 1st, 2026 3:02 pm"
+    assert date_text(sql,"c",-210) == "2026-02-01T15:02:07-03:30"
+    assert date_text(sql,"Y-m-d\\TH:i:sP",0) == "2026-02-01T15:02:07+00:00"
+    assert date_text("1970-01-01 00:00:00","U",0) == "0"
+}

@@ -1,6 +1,6 @@
 namespace bloodpress
 
-priv fn dispatch(raw: http.Request, cfg: Config, reg: Registry, keys: SigningKeys) -> http.Response needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { DbError } {
+priv fn dispatch(raw: http.Request, cfg: Config, reg: Registry, keys: SigningKeys) -> http.Response needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { DbError, PhpError } {
     let site = Site.load(cfg)?
     let req = request(raw, site) ?? return http.Response.status(400)
     if req.path.starts_with("/wp-content/") { return content_asset(req.path,cfg.content) }
@@ -15,20 +15,25 @@ priv fn dispatch(raw: http.Request, cfg: Config, reg: Registry, keys: SigningKey
                 return private_page(rest_error(403,"rest_cookie_invalid_nonce","Cookie check failed").response(req,site))
             }
         }
+        let vm = web_machine(site,req,cfg)?
+        if vm.flow is .Exit { return vm.web_response() }
+        if !vm.content.is_empty() { vm.action("rest_api_init")? }
         let res = api_request(reg,site,req,route)?.response(req,site)
         if req.user_id != 0 { return private_page(res.with_header("X-WP-Nonce",req.rest_nonce)) }
         return res
     }
     restore_session(mut req,site,keys,cookies,!req.admin(),now)?
+    let vm = web_machine(site,req,cfg)?
+    if vm.flow is .Exit { return vm.web_response() }
     if req.path == "/wp-login.php" { return private_page(login_page(raw,req,site,keys)?) }
     if req.admin() {
         if req.user_id == 0 { return private_page(sign_in_redirect(raw,site)) }
         return private_page(admin_page(site,req)?)
     }
-    front(req, site)?
+    front(req, site, mut vm)?
 }
 
-priv fn handle_http(raw: http.Request, cfg: Config, reg: Registry, keys: SigningKeys) -> http.Response needs { std.sys.Net, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { DbError } {
+priv fn handle_http(raw: http.Request, cfg: Config, reg: Registry, keys: SigningKeys) -> http.Response needs { std.sys.Net, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { DbError, PhpError } {
     let path = std.text.from_utf8_slice(raw.path()) ?? return http.Response.status(400)
     if static_asset(path) is .Some(response) { return response }
     if !cfg.sqlite.is_empty() { return provide { SQLite(cfg) } { dispatch(raw, cfg, reg, keys)? } }
@@ -39,6 +44,10 @@ priv layer Server(cfg: Config, reg: Registry, keys: SigningKeys): http.App needs
     fn routes(mut _b: http.RouterBuilder) fails { http.RouteConflict } {}
     fn handle(mut req: http.Request) -> http.Response {
         handle_http(req, cfg, reg, keys) catch {
+            PhpError { file, line, detail } => {
+                std.sys.Stdio.eprintln("$file:$line: $detail")
+                http.Response.text(500, "Bloodpress could not run an extension.")
+            }
             e => {
                 std.sys.Stdio.eprintln("Bloodpress: $e")
                 http.Response.text(500, "Bloodpress could not load this site.")

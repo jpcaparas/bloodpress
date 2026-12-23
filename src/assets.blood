@@ -69,4 +69,3 @@ pub fn content_asset(path: str, root: str) -> http.Response needs { std.sys.Fs }
         .with_header("X-Content-Type-Options","nosniff")
         .with_header("Cache-Control","public, max-age=300")
 }
-

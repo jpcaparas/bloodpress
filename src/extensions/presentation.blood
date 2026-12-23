@@ -1,0 +1,131 @@
+namespace bloodpress
+
+priv fn Machine.body_classes(vm: Machine) -> Vec<str> {
+    let classes: Vec<str> = []
+    if vm.front_page() { classes.push("home") }
+    if vm.archive.missing { classes.push("error404") }
+    else if vm.archive.single {
+        let p = vm.archive.posts[0]
+        if p.kind == "page" { classes.push("page"); classes.push("page-id-${p.id}"); classes.push("page-template-default") }
+        else { classes.push("single"); classes.push("single-${p.kind}"); classes.push("postid-${p.id}") }
+    } else if vm.searching() {
+        classes.push("search")
+        classes.push(if vm.archive.posts.is_empty() { "search-no-results" } else { "search-results" })
+    } else if !vm.archive.heading.is_empty() { classes.push("archive") }
+    else { classes.push("blog") }
+    if vm.archive.page > 1 { classes.push("paged"); classes.push("paged-${vm.archive.page}") }
+    if vm.req.user_id > 0 { classes.push("logged-in") }
+    if !vm.template.is_empty() { classes.push("wp-theme-${vm.template}") }
+    if vm.theme != vm.template { classes.push("wp-child-theme-${vm.theme}") }
+    classes
+}
+
+priv fn Machine.html_class(mut vm: Machine, name: str, args: Val) -> Val needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+    let body = name.ends_with("body_class")
+    let a = args.at(0)
+    let class_name = if body { "body_class" } else { "post_class" }
+    let post = vm.post_arg(args.at(1))?
+    let classes = if body { vm.body_classes() } else {
+        let info = post_info([post.clone()]) ?? fail vm.error("Post metadata unavailable")
+        post.classes(info[0])
+    }
+    let extra = if a.kind is .Array { a.clone() } else { strings(a.data.split(" ")) }
+    for item in extra.items {
+        if !item.data.is_empty() && !classes.contains(item.data) { classes.push(item.data.clone()) }
+    }
+    let values = vm.apply(class_name,arr([strings(classes),a.clone(),uint(post.id)]),true)?
+    if name.starts_with("get_") { return values }
+    let tokens: Vec<str> = []
+    for item in values.items { tokens.push(item.php_string()) }
+    vm.echo_text("class=\"${esc(std.text.join(tokens," "))}\"")?
+}
+
+pub fn adjacent_post(p: Post, previous: bool) -> Option<Post> needs { Db } fails { DbError } {
+    let op = if previous { "<" } else { ">" }
+    let order = if previous { "DESC" } else { "ASC" }
+    let sel = Selection {limit:1,order:"p.post_date $order,p.ID $order"}
+    sel.filter("p.post_type=?",p.kind)
+    sel.add("p.post_status='publish'")
+    sel.add("p.post_date $op ? OR (p.post_date = ? AND p.ID $op ${p.id})")
+    sel.params.push(p.date.clone())
+    sel.params.push(p.date.clone())
+    sel.posts()?.get_cloned(0)
+}
+
+priv fn Machine.navigation(vm: Machine, single: bool, args: Val) -> str needs { Db } fails { PhpError } {
+    let out = ""
+    for previous in [true,false] {
+        let kind = if previous { "prev" } else { "next" }
+        let label = args.str_at("${kind}_text")
+        let url = ""
+        if single {
+            let found = adjacent_post(vm.post,previous) ?? fail vm.error("Post navigation unavailable")
+            let p = found ?? continue
+            if label.is_empty() { label = "%title" }
+            label = label.replace("%title",esc(p.title))
+            url = p.link(vm.site)
+        } else if previous && vm.archive.more {
+            url = "${vm.site.home}/page/${vm.archive.page+1}/"
+            if label.is_empty() { label = "Older posts" }
+        } else if !previous && vm.archive.page > 1 {
+            url = if vm.archive.page == 2 { "${vm.site.home}/" } else { "${vm.site.home}/page/${vm.archive.page-1}/" }
+            if label.is_empty() { label = "Newer posts" }
+        } else { continue }
+        let class = if previous { "nav-previous" } else { "nav-next" }
+        out.push("<div class=\"$class\"><a rel=\"$kind\" href=\"${esc(url)}\">$label</a></div>")
+    }
+    if out.is_empty() { return "" }
+    let kind = if single { "post" } else { "posts" }
+    "<nav class=\"navigation $kind-navigation\"><div class=\"nav-links\">$out</div></nav>"
+}
+
+pub fn Machine.presentation_api(mut vm: Machine, name: str, args: Val) -> Option<Val> needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+    let a = args.at(0)
+    let result = match name {
+        "body_class" | "get_body_class" | "post_class" | "get_post_class" => vm.html_class(name,args)?
+        "the_post_navigation" | "the_posts_navigation" | "get_the_posts_navigation" | "get_the_post_navigation" => {
+            let out = vm.navigation(name.ends_with("post_navigation"),a)?
+            if name.starts_with("the_") { vm.echo_text(out)? } else { text(out) }
+        }
+        "edit_post_link" | "get_edit_post_link" => {
+            if !vm.req.can_post("edit",vm.post) { return .Some(null()) }
+            let url = "${vm.site.base}/wp-admin/post.php?post=${vm.post.id}&action=edit"
+            if name=="get_edit_post_link" { text(url) }
+            else {
+                let label = if a.data.is_empty() { "Edit" } else { a.data.clone() }
+                vm.echo_text("${args.at(1).data}<a class=\"post-edit-link\" href=\"${esc(url)}\">$label</a>${args.at(2).data}")?
+            }
+        }
+        "wp_link_pages" => {
+            let parts = vm.post.content.split("<!--nextpage-->")
+            let markup = ""
+            if parts.len() > 1 {
+                let links: Vec<str> = []
+                let url = vm.post.link(vm.site)
+                for i in 1..parts.len()+1 {
+                    let href = if i==1 { url.clone() } else { url_join(url,"$i/") }
+                    links.push("<a href=\"${esc(href)}\">$i</a>")
+                }
+                markup = "<p>${std.text.join(links," ")}</p>"
+            }
+            if !a.has("echo") || a.get("echo").truth() { vm.write(markup)? }
+            text(markup)
+        }
+        "the_archive_title" | "get_the_archive_title" => {
+            let title = vm.apply("get_the_archive_title",arr([text(vm.archive.heading)]),true)?.php_string()
+            if name.starts_with("the_") { vm.echo_text("${a.data}$title${args.at(1).data}")? } else { text(title) }
+        }
+        "is_active_sidebar" | "dynamic_sidebar" => {
+            let map = maybe_decode(vm.site.option("sidebars_widgets"))
+            let widgets = map.get(a.data)
+            if name == "is_active_sidebar" { boolean(!widgets.items.is_empty()) }
+            else {
+                let _ = vm.apply("dynamic_sidebar_before",arr([a.clone(),boolean(widgets.truth())]),false)?
+                let _ = vm.apply("dynamic_sidebar_after",arr([a.clone(),boolean(widgets.truth())]),false)?
+                boolean(false)
+            }
+        }
+        _ => return .None
+    }
+    .Some(result)
+}
