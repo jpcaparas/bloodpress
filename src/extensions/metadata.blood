@@ -29,8 +29,7 @@ priv fn Machine.metadata_read(mut vm: Machine, kind: str, id: u64, key: str, sin
         return result
     }
     if records.is_empty() {
-        let fallback = if single { text("") } else { array() }
-        return vm.apply("default_${kind}_metadata",arr([fallback,uint(id),text(key),boolean(single),text(kind)]),true)?
+        return vm.meta_fallback(kind,id,key,single)?
     }
     if single { return maybe_decode(records[0][1]) }
     for row in records { result.push(maybe_decode(row[1])) }
@@ -69,7 +68,10 @@ priv fn Machine.metadata_write(mut vm: Machine, operation: str, kind: str, id: u
     let id_field = if kind=="user" { "umeta_id" } else { "meta_id" }
     let value = slash_fields(vm.deref(input),true,0)
     if operation!="delete" {
-        value = vm.apply("sanitize_${kind}_meta_$key",arr([value,text(key),text(kind),text("")]),true)?
+        let subtype=if vm.get_global("wp_meta_keys").has(kind) || vm.has_hook("sanitize_${kind}_meta_$key",null()).truth() {
+            vm.meta_subtype(kind,id)?
+        } else { "" }
+        value = vm.meta_sanitize(kind,key,value,subtype)?
     }
     let pre = vm.apply("${operation}_${kind}_metadata",arr([null(),uint(id),text(key),value.clone(),extra.clone()]),true)?
     if !(pre.kind is .Null) { return pre }
@@ -165,6 +167,19 @@ test "plugin metadata uses multiple rows, sanitization and per-site options" {
                 return [$duplicate,$before,get_post_meta(1,'ink',true),get_user_option('palette'),get_theme_mod('paper')['color']];
             "#,"meta.php")?
             assert values.json()==r#"[false,["red","blue"],"green",["gold","blue"],"bone"]"#
+            let fields=vm.run_source(r#"<?php
+                $kind=get_object_subtype('post',1);
+                $added=register_post_meta($kind,'caption',['single'=>true, 'default'=>'Untitled','sanitize_callback'=>'strtoupper']);
+                $keys=get_registered_meta_keys('post',$kind);
+                $default=get_post_meta(1,'caption',true);
+                update_post_meta(1,'caption','Birds');
+                $first=get_post_meta(1,'caption',true);
+                $gone=unregister_post_meta($kind,'caption');
+                update_post_meta(1,'caption','Boats');
+                return [$added,$keys['caption']['object_subtype']===$kind,$default,$first,$gone,
+                    registered_meta_key_exists('post','caption',$kind),get_post_meta(1,'caption',true)];
+            "#,"fields.php")?
+            assert fields.json()==r#"[true,true,"Untitled","BIRDS",true,false,"Boats"]"#
         }
     }
 }

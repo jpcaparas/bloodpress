@@ -1,0 +1,101 @@
+namespace bloodpress
+
+pub fn Machine.meta_subtype(mut vm: Machine, kind: str, id: u64) -> str needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+    let prefix=Db.prefix()
+    let sql=match kind {
+        "post" => "SELECT post_type FROM ${prefix}posts WHERE ID=$id"
+        "term" => "SELECT taxonomy FROM ${prefix}term_taxonomy WHERE term_id=$id"
+        "comment" => "SELECT comment_type FROM ${prefix}comments WHERE comment_ID=$id"
+        _ => ""
+    }
+    let type=if sql.is_empty() { "" } else { scalar(sql,[]) ?? fail vm.error("Could not determine metadata subtype") }
+    vm.apply("get_object_subtype_$kind",arr([text(type),uint(id)]),true)?.php_string()
+}
+
+priv fn meta_filter(action: str, kind: str, key: str, subtype: str) -> str {
+    let tag="${action}_${kind}_meta_$key"
+    if subtype.is_empty() { tag } else { "${tag}_for_$subtype" }
+}
+
+pub fn Machine.meta_sanitize(mut vm: Machine, kind: str, key: str, value: Val, subtype: str) -> Val needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+    let tag=meta_filter("sanitize",kind,key,subtype)
+    if !subtype.is_empty() && !vm.has_hook(tag,null()).truth() { tag=meta_filter("sanitize",kind,key,"") }
+    vm.apply(tag,arr([value.clone(),text(key),text(kind),text(subtype)]),true)?
+}
+
+pub fn Machine.meta_fallback(mut vm: Machine, kind: str, id: u64, key: str, single: bool) -> Val needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+    let fallback=if single { text("") } else { array() }
+    let types=vm.get_global("wp_meta_keys").get(kind)
+    if types.truth() {
+        let sub=vm.meta_subtype(kind,id)?
+        let spec=types.get(sub).get(key)
+        if !spec.truth() { spec=types.get("").get(key) }
+        if spec.has("default") {
+            fallback=if single { spec.get("default") } else { arr([spec.get("default")]) }
+        }
+    }
+    vm.apply("default_${kind}_metadata",arr([fallback,uint(id),text(key),boolean(single),text(kind)]),true)?
+}
+
+priv fn Machine.meta_protected(mut vm: Machine, key: str, kind: str) -> Val needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+    vm.apply("is_protected_meta",arr([boolean(key.starts_with("_")),text(key),text(kind)]),true)?
+}
+
+pub fn Machine.meta_schema_api(mut vm: Machine, name: str, args: Val) -> Option<Val> needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+    let kind=args.at(0).php_string()
+    let key=args.at(1).php_string()
+    let spec=args.at(2)
+    let sub=""
+    let remove=false
+    match name {
+        "get_object_subtype" => return .Some(text(vm.meta_subtype(kind,number(key))?))
+        "is_protected_meta" => return .Some(vm.meta_protected(kind,key)?)
+        "sanitize_meta" => return .Some(vm.meta_sanitize(kind,key,spec,args.at(3).php_string())?)
+        "get_metadata_default" => return .Some(vm.meta_fallback(kind,number(key),spec.php_string(),args.at(3).truth())?)
+        "get_registered_meta_keys" => return .Some(vm.get_global("wp_meta_keys").get(kind).get(key).php_array())
+        "registered_meta_key_exists" => return .Some(boolean(vm.get_global("wp_meta_keys").get(kind).get(spec.php_string()).has(key)))
+        "register_post_meta" | "unregister_post_meta" | "register_term_meta" | "unregister_term_meta" => {
+            sub=kind.clone()
+            kind=if name.ends_with("_post_meta") { "post" } else { "term" }
+            remove=name.starts_with("unregister")
+        }
+        "register_meta" => {
+            if !(spec.kind is .Array) && vm.php_callable(spec)? {
+                spec=obj([("sanitize_callback",spec),("auth_callback",args.at(3))]).php_array()
+            }
+            sub=spec.str_at("object_subtype")
+        }
+        "unregister_meta_key" => { sub=spec.php_string(); remove=true }
+        _ => return .None
+    }
+    if kind.is_empty() || key.is_empty() { return .Some(boolean(false)) }
+    let types=vm.get_global("wp_meta_keys").get(kind).php_array()
+    let keys=types.get(sub).php_array()
+    let previous=keys.get(key)
+    if remove && !previous.truth() { return .Some(boolean(false)) }
+    if !remove {
+        let defaults=obj([("object_subtype",text(sub)),("type",text("string")),("label",text("")),("description",text("")),
+            ("single",boolean(false)),("sanitize_callback",null()),("auth_callback",null()),
+            ("show_in_rest",boolean(false)),("revisions_enabled",boolean(false))]).php_array()
+        spec=parse_args(spec,defaults)
+        spec.put("object_subtype",text(sub))
+        spec=vm.apply("register_meta_args",arr([spec,text(kind),text(key),defaults]),true)?
+        if spec.get("revisions_enabled").truth() && kind!="post" { return .Some(boolean(false)) }
+        let rest=spec.get("show_in_rest")
+        if rest.truth() && spec.str_at("type")=="array" && !rest.get("schema").has("items") { return .Some(boolean(false)) }
+        if !spec.get("auth_callback").truth() {
+            let protected=vm.meta_protected(key,kind)?.truth()
+            spec.put("auth_callback",text(if protected { "__return_false" } else { "__return_true" }))
+        }
+    }
+    for (action,n) in [("sanitize",4u64),("auth",6u64)] {
+        let tag=meta_filter(action,kind,key,sub)
+        let field="${action}_callback"
+        if previous.get(field).truth() { let _=vm.remove_hook(tag,previous.get(field),10) }
+        if !remove && spec.get(field).truth() { vm.add_hook(tag,spec.get(field),10,n) }
+    }
+    if remove { keys.drop_key(key) } else { keys.put(key,spec) }
+    types.put(sub,keys)
+    vm.register_global("wp_meta_keys",kind,types)
+    .Some(boolean(true))
+}

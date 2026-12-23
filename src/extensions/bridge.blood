@@ -57,6 +57,7 @@ pub fn Machine.cms_api(mut vm: Machine, name: str, args: Val) -> Val needs { Db,
         "get_option" | "update_option" | "add_option" | "delete_option" => vm.options_api(name,args)?
         "bloginfo" => { let s = vm.bloginfo(key); vm.echo_text(esc(s))? }
         "get_bloginfo" => text(vm.bloginfo(key))
+        "wp_get_wp_version" => text(vm.bloginfo("version"))
         "get_locale" | "determine_locale" => text(vm.bloginfo("language").replace("-","_"))
         "get_stylesheet" => text(vm.theme)
         "get_template" => text(vm.template)
@@ -132,6 +133,7 @@ pub fn Machine.cms_api(mut vm: Machine, name: str, args: Val) -> Val needs { Db,
             if vm.image_write_api(name,args)? is .Some(value) { return value }
             if vm.schedule_api(name,args)? is .Some(value) { return value }
             if vm.sanitize_api(name,args)? is .Some(value) { return value }
+            if vm.meta_schema_api(name,args)? is .Some(value) { return value }
             if vm.block_api(name,args)? is .Some(value) { return value }
             if vm.preference_api(name,args)? is .Some(value) { return value }
             if vm.theme_setup_api(name,args) is .Some(value) { return value }
