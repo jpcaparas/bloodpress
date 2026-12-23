@@ -36,13 +36,16 @@ priv fn Machine.select_posts(mut vm: Machine, q: Val, input: Val) -> Val needs {
     vars=vm.cells[id].get("query_vars")
     let sel=php_post_selection(vars,vm.site)
     let filters=!vars.get("suppress_filters").truth()
+    let fields=vars.str_at("fields")
+    let filtered=filters && vm.has_query_filters()
+    let statement=if filtered { vm.filtered_select(sel,q,fields,!vars.get("no_found_rows").truth())? } else { "" }
     let list=vm.apply("posts_pre_query",arr([null(),q.clone()]),true)?
     let found=number(vm.cells[id].str_at("found_posts"))
     let pages=number(vm.cells[id].str_at("max_num_pages"))
-    let fields=vars.str_at("fields")
     if list.kind is .Null {
         list=array()
-        if fields=="ids" || fields=="id=>parent" {
+        if filtered { list=vm.filtered_posts(statement,fields,mut found)? }
+        else if fields=="ids" || fields=="id=>parent" {
             let columns=if fields=="ids" { "p.ID" } else { "p.ID,p.post_parent" }
             let sql="SELECT $columns FROM ${Db.prefix()}posts p WHERE ${sel.where_sql} ORDER BY ${sel.order} LIMIT ${sel.limit} OFFSET ${sel.offset}"
             let rows=query(sql,sel.params) ?? fail vm.error("Could not read post identifiers")
@@ -56,7 +59,7 @@ priv fn Machine.select_posts(mut vm: Machine, q: Val, input: Val) -> Val needs {
         }
         if !vars.get("no_found_rows").truth() && list.truth() {
             let all=sel.limit==9223372036854775807u64
-            found=if all { list.items.len() } else { sel.count() ?? fail vm.error("Could not count posts") }
+            if !filtered { found=if all { list.items.len() } else { sel.count() ?? fail vm.error("Could not count posts") } }
             if filters { found=number(vm.apply("found_posts",arr([uint(found),q.clone()]),true)?.data) }
             if !all { pages=(found+sel.limit-1)/sel.limit }
         }

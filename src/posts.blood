@@ -23,7 +23,7 @@ pub struct Post {
     comment_count: u64 = 0
 }
 
-priv const POST_FIELDS: str = "p.ID,p.post_author,p.post_date,p.post_date_gmt,p.post_content,p.post_title,p.post_excerpt,p.post_status,p.comment_status,p.ping_status,p.post_password,p.post_name,p.post_modified,p.post_modified_gmt,p.post_parent,p.guid,p.menu_order,p.post_type,p.post_mime_type,p.comment_count"
+pub const POST_FIELDS: str = "p.ID,p.post_author,p.post_date,p.post_date_gmt,p.post_content,p.post_title,p.post_excerpt,p.post_status,p.comment_status,p.ping_status,p.post_password,p.post_name,p.post_modified,p.post_modified_gmt,p.post_parent,p.guid,p.menu_order,p.post_type,p.post_mime_type,p.comment_count"
 
 pub fn Post.from_row(row: Vec<str>) -> Post fails { DbError } {
     if row.len() != 20 { fail .Protocol }

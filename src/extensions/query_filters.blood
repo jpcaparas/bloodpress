@@ -1,0 +1,127 @@
+namespace bloodpress
+
+/// Render a PHP-facing WHERE clause with the site's real table name.
+/// Internal placeholders are expanded once. After callbacks, plugin_sql
+/// separates literals into bindings again before the query reaches Db.
+priv fn Selection.php_where(sel: Selection, table: str) -> Option<str> {
+    let expr=sel.where_sql.replace("p.","$table.")
+    if expr.starts_with("1=1") { expr=expr[3..expr.len()].clone() }
+    let parts=expr.split("?")
+    if parts.len()!=sel.params.len()+1 { return .None }
+    let sql=parts[0].clone()
+    for i in 0..sel.params.len() {
+        sql.push("'${sql_escape(sel.params[i])}'")
+        sql.push(parts[i+1])
+    }
+    .Some(sql)
+}
+
+pub fn Machine.has_query_filters(vm: Machine) -> bool {
+    for h in vm.hooks {
+        match h.tag {
+            "posts_where" | "posts_join" | "posts_where_paged" | "posts_join_paged" | "posts_groupby" |
+            "posts_orderby" | "posts_distinct" | "post_limits" | "posts_fields" | "posts_clauses" |
+            "posts_clauses_request" | "posts_request" => return true
+            _ => ()
+        }
+    }
+    false
+}
+
+pub fn Machine.filtered_select(mut vm: Machine, sel: Selection, q: Val, fields: str, count: bool) -> str needs { PhpHost } fails { PhpError } {
+    let table="${Db.prefix()}posts"
+    let columns=match fields {
+        "ids" => "$table.ID"
+        "id=>parent" => "$table.ID,$table.post_parent"
+        _ => POST_FIELDS.replace("p.","$table.")
+    }
+    let where_sql=sel.php_where(table) ?? fail vm.error("Unbalanced post query placeholders")
+    let all=sel.limit==9223372036854775807u64 && sel.offset==0
+    let limits=if all { "" } else { "LIMIT ${sel.offset}, ${sel.limit}" }
+    let clauses=obj([("where",text(where_sql)),("join",text("")),("groupby",text("")),
+        ("orderby",text(sel.order.replace("p.","$table."))),("distinct",text("")),
+        ("fields",text(columns)),("limits",text(limits))]).php_array()
+    for (name,key) in [("posts_where","where"),("posts_join","join"),("posts_where_paged","where"),
+            ("posts_groupby","groupby"),("posts_join_paged","join"),("posts_orderby","orderby"),
+            ("posts_distinct","distinct"),("post_limits","limits"),("posts_fields","fields")] {
+        if vm.has_hook(name,null()).truth() {
+            let part=vm.apply(name,arr([clauses.get(key),q.clone()]),true)?
+            clauses.put(key,part)
+        }
+    }
+    for hook in ["posts_clauses","posts_clauses_request"] {
+        if vm.has_hook(hook,null()).truth() { clauses=vm.apply(hook,arr([clauses,q.clone()]),true)? }
+    }
+    let select=if count && !all { "SELECT SQL_CALC_FOUND_ROWS" } else { "SELECT" }
+    let sql="$select ${clauses.str_at("distinct")} ${clauses.str_at("fields")} FROM $table ${clauses.str_at("join")} WHERE 1=1 ${clauses.str_at("where")}"
+    for (key,prefix) in [("groupby","GROUP BY "),("orderby","ORDER BY "),("limits","")] {
+        let part=clauses.str_at(key)
+        if !part.is_empty() { sql.push(" $prefix$part") }
+    }
+    let filtered=vm.apply("posts_request",arr([text(sql),q.clone()]),true)?
+    vm.cells[number(q.data)].put("request",filtered.clone())
+    filtered.php_string()
+}
+
+pub fn Machine.filtered_posts(mut vm: Machine, statement: str, fields: str, mut total: u64) -> Val needs { PhpHost } fails { PhpError } {
+    let query=vm.apply("query",arr([text(statement)]),true)?.php_string()
+    let sql=plugin_sql(query,Db.sqlite()) ?? fail vm.error("Invalid filtered post query")
+    if sql.command!="SELECT" { fail vm.error("A post query must select rows") }
+    let (result,count)=read_plugin_table(sql,0) ?? fail vm.error("Could not retrieve filtered posts")
+    vm.sync_queries()
+    total=count
+    let list=array()
+    for row in result.rows {
+        if row.is_empty() { continue }
+        if fields=="ids" { list.push(uint(number(row[0]))) }
+        else if fields=="id=>parent" && row.len()>1 { list.put(row[0],uint(number(row[1]))) }
+        else {
+            let data=object()
+            for i in 0..std.num.min(row.len(),result.columns.len()) {
+                let key=result.columns[i]
+                let value=match key {
+                    "ID" | "post_parent" => uint(number(row[i]))
+                    "menu_order" => integer(std.num.parse_i64(row[i]) ?? 0)
+                    _ => text(row[i])
+                }
+                data.put(key,value)
+            }
+            data.put("filter",text("raw"))
+            list.push(vm.instance("WP_Post",data))
+        }
+    }
+    list
+}
+
+test "post clause hooks see prefixed tables and keep bound values distinct across custom queries" {
+    provide { std.sys.Host } {
+        let tmp=std.r#test.TempDir.with_prefix("bp-filter")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let cfg=Config {sqlite:"${tmp.path()}/db.sqlite",prefix:"blog_",writable:true,demo_password:"example for tests",url:"http://journal.test"}
+        prepare_demo(cfg)?
+        provide { PluginTransport.Offline, SQLite(cfg) } {
+            let vm=Machine.for_site(Site.load(cfg)?,Request {user_id:1,now:std.sys.Clock.wall().ns},cfg)
+            let result=vm.run_source(r#"<?php
+                register_post_type('catalog',['public'=>true]);
+                foreach(['Ferry','Ship','Boat'] as $label) {
+                    wp_insert_post(['post_type'=>'catalog','post_status'=>'publish',
+                        'post_title'=>$label,'post_excerpt'=>wp_slash("$label's ? \\ ship")]);
+                }
+                add_filter('posts_where',function($where,$q){
+                    global $wpdb;
+                    if($q->get('match')) $where.=$wpdb->prepare(" AND {$wpdb->posts}.post_excerpt=%s",$q->get('match'));
+                    return $where;
+                },10,2);
+                add_filter('posts_orderby',function(){global $wpdb;return "$wpdb->posts.post_title ASC";});
+                $args=['post_type'=>'catalog','posts_per_page'=>1];
+                $q=new WP_Query($args);
+                $args['match']="Ship's ? \\ ship";
+                $one=get_posts($args+['suppress_filters'=>false]);
+                $all=get_posts(['posts_per_page'=>-1]+$args);
+                return [$q->posts[0]->post_title,$q->found_posts,$q->max_num_pages,$one[0]->post_title,
+                    count($all),strpos($q->request,'blog_posts.post_title ASC')!==false];
+            "#,"filter.php")?
+            assert result.json()==r#"["Boat",3,3,"Ship",3,true]"#
+        }
+    }
+}

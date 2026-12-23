@@ -1,6 +1,6 @@
 namespace bloodpress
 
-priv fn read_plugin_table(sql: PluginSQL, found: u64) -> (Table,u64) needs { Db } fails { DbError } {
+pub fn read_plugin_table(sql: PluginSQL, found: u64) -> (Table,u64) needs { Db } fails { DbError } {
     let command=sql.command
     let compact=std.text.upper(sql.statement).replace(" ","")
     if compact=="SELECTFOUND_ROWS()" { return (Table {columns:["FOUND_ROWS()"],rows:[["$found"]]},found) }
