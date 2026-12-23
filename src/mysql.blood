@@ -166,9 +166,61 @@ priv fn mysql_execute(fd: std.os.Fd, sql: str) -> Table needs { std.sys.Net } fa
     result
 }
 
-pub layer MySQL(cfg: Config): Db needs { std.sys.Net, std.sys.Clock } fails { DbError } {
-    let fd: std.os.Fd = mysql_open(cfg)?
-    defer mysql_close(move fd)
+/// One idle queue per server and database configuration. CLI commands
+/// close their only connection. An HTTP worker owns its socket exclusively
+/// until the request finishes, including all hook and transaction work.
+pub shareable service Sessions {
+    fn take(cfg: Config) -> std.os.Fd from {} fails { DbError }
+    fn recycle(move fd: std.os.Fd)
+}
+
+pub layer Sessions.Direct: Sessions needs { std.sys.Net } {
+    fn take(cfg: Config) -> std.os.Fd fails { DbError } { mysql_open(cfg)? }
+    fn recycle(move fd: std.os.Fd) { mysql_close(move fd) }
+}
+
+/// COM_RESET_CONNECTION clears session variables, temporary tables and
+/// pending results. A failed or expired socket is replaced before the first
+/// statement. Never retry a statement that may already have been executed.
+priv fn mysql_reset(fd: std.os.Fd) needs { std.sys.Net } fails { DbError } {
+    let reset: Vec<u8>=[31]
+    send_packet(fd,0,reset)?
+    let p=Packets {data:std.bytes.Bytes.new(),seq:1}
+    if p.next(fd)?[0]!=0 { fail .Protocol }
+}
+
+pub layer Sessions.Pool(idle: std.sync.Channel<std.os.Fd>): Sessions needs { std.sys.Net } {
+    fn take(cfg: Config) -> std.os.Fd fails { DbError } {
+        if idle.try_recv() is .Ok(fd) {
+            if (try mysql_reset(fd)).is_ok() { return fd }
+            mysql_close(move fd)
+        }
+        mysql_open(cfg)?
+    }
+    fn recycle(move fd: std.os.Fd) {
+        match idle.try_send(move fd) {
+            .Ok(_) => ()
+            .Err(problem) => match problem {
+                .Full { item } => mysql_close(move item)
+                .Closed { item } => mysql_close(move item)
+            }
+        }
+    }
+}
+
+priv fn start_session(cfg: Config) -> std.os.Fd from {} needs { Sessions } fails { DbError } {
+    Sessions.take(cfg)?
+}
+
+priv fn finish_session(move fd: std.os.Fd, failed: Atomic<bool>, transaction: Atomic<bool>) needs { std.sys.Net, Sessions } {
+    if !Atomic.load(failed,.Relaxed) && !Atomic.load(transaction,.Relaxed) { Sessions.recycle(move fd) } else { mysql_close(move fd) }
+}
+
+pub layer MySQL(cfg: Config): Db needs { std.sys.Net, std.sys.Clock, Sessions } fails { DbError } {
+    let fd: std.os.Fd = start_session(cfg)?
+    let failed: Atomic<bool> = Atomic.new(false)
+    let transaction: Atomic<bool> = Atomic.new(false)
+    defer finish_session(move fd,failed,transaction)
     let logging: Atomic<bool> = Atomic.new(false)
     let counter: Atomic<u64> = Atomic.new(0u64)
     let samples: Mutex<Vec<StatementTime>> = Mutex.new<Vec<StatementTime>>([])
@@ -181,7 +233,14 @@ pub layer MySQL(cfg: Config): Db needs { std.sys.Net, std.sys.Clock } fails { Db
         let start=if Atomic.load(logging,.Relaxed) { std.sys.Clock.wall().ns } else { 0i64 }
         defer record_statement(samples,sql,start)
         if !cfg.writable && !sql.starts_with("SELECT ") { fail .ReadOnly }
-        mysql_execute(fd, bind_mysql(sql, params)?)?
+        let statement=bind_mysql(sql, params)?
+        // Close failed sessions and abandoned transactions when the
+        // request ends. An idle connection must never hold row locks.
+        errdefer Atomic.store(failed,true,.Relaxed)
+        let result=mysql_execute(fd,statement)?
+        if sql=="BEGIN" || sql=="START TRANSACTION" { Atomic.store(transaction,true,.Relaxed) }
+        if sql=="COMMIT" || sql=="ROLLBACK" { Atomic.store(transaction,false,.Relaxed) }
+        result
     }
     fn prefix() -> str { cfg.prefix.clone() }
     fn writable() -> bool { cfg.writable }

@@ -53,6 +53,8 @@ Compose secrets directory private.
 - `src/main.blood` wires the HTTP application and commands. `site.blood`
   resolves site settings and the request mount. `serving.blood` runs the
   HTTP worker pool. Keep request state local to the worker handling it.
+  HTTP requests borrow one MariaDB connection at a time through `Sessions.Pool`
+  in `mysql.blood`. CLI commands use `Sessions.Direct`.
   `listener.blood`, `visitor.blood` and `auth/attempts.blood` handle bind
   settings, trusted forwarding and the shared failed sign-in limit.
 - `src/storage.blood` defines the database service. Its implementations live in

@@ -163,7 +163,7 @@ pub fn doctor(cfg: Config) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio,
         return 1
     }
     let connected=try {
-        if cfg.sqlite.is_empty() { provide { MySQL(cfg) } { database_check(cfg)? } }
+        if cfg.sqlite.is_empty() { provide { Sessions.Direct, MySQL(cfg) } { database_check(cfg)? } }
         else { provide { SQLite(cfg) } { database_check(cfg)? } }
     } catch { e => { db_problem(e); false } }
     if !connected || !good { return 1 }

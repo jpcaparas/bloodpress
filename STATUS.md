@@ -88,6 +88,8 @@ is still unverified.
   This needs BP_WRITE=1, BP_URL and an unused table prefix.
 - The same post queries run on SQLite and MariaDB. The latter uses native
   password authentication over local TCP. Keep it on a trusted host.
+  HTTP workers share a bounded pool of MariaDB connections. Each checkout
+  resets session state. Failed and uncommitted connections close on return.
 - Login by username or email works on writable SQLite and MariaDB copies.
   The desk shows live counts, recent edits, post and page lists, status filters
   and search. Logout revokes the stored session. REST cookie requests use
@@ -188,7 +190,9 @@ All ten extensions in the plugin checks activated and started on SQLite
 from the CLI and the Plugins screen. All forty public home, overview,
 Plugins and Posts checks returned 200. Yoast’s eleven local menu
 destinations opened. Its production-mode setup wizard finished SEO and link
-indexing on SQLite. Editing a post refreshed its public metadata.
+indexing on SQLite. Editing a post refreshed its public metadata. The post
+editor opens with Yoast active, but its analysis and block controls still
+need JavaScript APIs.
 Two links returned outbound redirects. The browser
 rejected a certificate on the vendor site. See the
 [workflow checks](docs/plugin-compatibility.md) for the scope of each result.
