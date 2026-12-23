@@ -101,7 +101,22 @@ pub fn saved_document(p: Post, site: Site, req: Request) -> Rest needs { Db } fa
     rest_ok(post_document(p,info[0],site,req.as_editor())?).allowed(std.text.join(post_verbs(p,req),", "))
 }
 
-pub fn mutate_post(req: Request, site: Site, kind: str, id: Option<u64>) -> Rest needs { Db } fails { DbError } {
+/// The REST after-insert hooks see updates to any registered extra fields.
+pub fn Machine.finish_rest_write(mut vm: Machine, request: Val) needs { PhpHost } fails { PhpError } {
+    let pending=vm.data.get("after_rest_insert")
+    if !pending.truth() { return }
+    vm.data.drop_key("after_rest_insert")
+    let subject=pending.at(0)
+    let post=vm.deref(subject)
+    let creating=pending.at(1).truth()
+    let _=vm.apply("rest_after_insert_${post.str_at("post_type")}",arr([subject.clone(),request.clone(),boolean(creating)]),false)?
+    let _=vm.apply("wp_after_insert_post",arr([post.get("ID"),subject,boolean(!creating),pending.at(2)]),false)?
+}
+
+pub fn Machine.mutate_post(mut vm: Machine, req: Request, site: Site, kind: str, id: Option<u64>, request: Val) -> Rest needs { PhpHost } fails { DbError, PhpError } {
+    if req.bad_body { return bad_json() }
+    let hooks=!vm.content.is_empty()
+    let rest=hooks && request.kind is .Handle
     let args = req.payload()
     let creating = id.is_none()
     let allow = if req.can_collection(kind) { "GET, POST" } else { "GET" }
@@ -122,18 +137,56 @@ pub fn mutate_post(req: Request, site: Site, kind: str, id: Option<u64>) -> Rest
     }
     if !Db.writable() { return rest_error(403,"rest_forbidden","This site is open for reading only.") }
     if req.method is .Delete {
-        if args.flag("force") {
-            let previous = saved_document(p,site,req)?
-            erase_post(p)?
-            return rest_ok(obj([("deleted",boolean(true)),("previous",previous.data)])).allowed("")
+        let result=if args.flag("force") {
+            let previous=saved_document(p,site,req)?
+            if hooks {
+                if !vm.delete_entry(p,true)?.truth() { return rest_error(500,"rest_cannot_delete","The entry could not be deleted.") }
+            } else { erase_post(p)? }
+            rest_ok(obj([("deleted",boolean(true)),("previous",previous.data)])).allowed("")
+        } else {
+            if p.status=="trash" { return rest_error(410,"rest_already_trashed","The post has already been deleted.").allowed(allow) }
+            let trashed=if hooks {
+                if !vm.recycle_entry(p,false)?.truth() { return rest_error(500,"rest_cannot_delete","The entry could not be trashed.") }
+                get_post(p.id)? ?? fail DbError.Missing
+            } else { trash_post(p.clone(),site,req.now)? }
+            saved_document(trashed,site,req)?
         }
-        if p.status == "trash" { return rest_error(410,"rest_already_trashed","The post has already been deleted.").allowed(allow) }
-        let trashed = trash_post(p,site,req.now)?
-        return saved_document(trashed,site,req)?
+        if rest && vm.has_hook("rest_delete_$kind",null()).truth() {
+            let subject=vm.instance("WP_Post",p.php_fields())
+            let response=vm.construct_native("WP_REST_Response",arr([result.data.clone(),uint(result.status.to_u64())])) ?? fail vm.error("Cannot create response")
+            let _=vm.apply("rest_delete_$kind",arr([subject,response,request.clone()]),false)?
+        }
+        return result
     }
+    let before=if hooks && !creating { p.clone() } else { Post {} }
     if prepare_post(mut p,args,site,req)? is .Some(error) { return error.allowed(allow) }
+    if rest && vm.has_hook("rest_pre_insert_$kind",null()).truth() {
+        let object=vm.instance("stdClass",p.php_fields())
+        let value=vm.apply("rest_pre_insert_$kind",arr([object,request.clone()]),true)?
+        if vm.is_a(value,"WP_Error") { return vm.as_rest(value,allow) }
+        post_from_fields(mut p,vm.deref(value))
+    }
+    if hooks && vm.has_hook("wp_insert_post_data",null()).truth() {
+        let fields=slash_fields(p.php_fields().php_array(),false,0)
+        let columns=fields.clone()
+        for key in ["ID","filter","comment_count"] { columns.drop_key(key) }
+        let data=vm.apply("wp_insert_post_data",arr([columns,fields.clone(),fields,boolean(!creating)]),true)?
+        post_from_fields(mut p,slash_fields(data,true,0))
+    }
+    if hooks && !creating && vm.has_hook("pre_post_update",null()).truth() {
+        let _=vm.apply("pre_post_update",arr([uint(p.id),p.php_fields().php_array()]),false)?
+    }
     if args.has("sticky") { args.put("sticky",boolean(args.flag("sticky"))) }
     let saved = save_post(p,site,args,req.user_id)?
+    if hooks {
+        vm.post_saved(saved,before,!rest)?
+        if rest {
+            let subject=vm.instance("WP_Post",saved.php_fields())
+            let _=vm.apply("rest_insert_$kind",arr([subject.clone(),request.clone(),boolean(creating)]),false)?
+            let previous=if creating { null() } else { vm.instance("WP_Post",before.php_fields()) }
+            vm.data.put("after_rest_insert",arr([subject,boolean(creating),previous]))
+        }
+    }
     let result = saved_document(saved,site,req)?
     if creating {
         result.status = 201

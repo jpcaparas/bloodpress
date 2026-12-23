@@ -107,6 +107,7 @@ pub fn Machine.rest_response(mut vm: Machine, reg: Registry, route: str) -> Rest
         else {
             let reply=api_request(reg,vm.site.clone(),vm.req.clone(),route,mut vm,req)?
             vm.extra_fields(route,req,mut reply)?
+            if reply.status>=200 && reply.status<300 && !vm.req.is_read() { vm.finish_rest_write(req)? }
             reply
         }
     if !vm.has_hook("rest_post_dispatch",null()).truth() { return result }

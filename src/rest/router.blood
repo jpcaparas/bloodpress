@@ -48,6 +48,16 @@ pub fn api_request(reg: Registry, site: Site, req: Request, route: str, mut vm: 
             return rest_history(req,site,kind,number(path[3]),path[4],revision)?
         }
         if path.len() == 3 || id.is_some() {
+            if !req.is_read() {
+                let kind=match path[2] {
+                    "posts" => "post"
+                    "pages" => "page"
+                    "blocks" => "wp_block"
+                    "navigation" => "wp_navigation"
+                    _ => ""
+                }
+                if !kind.is_empty() { return vm.mutate_post(req,site,kind,id,request)? }
+            }
             match path[2] {
                 "posts" => return rest_posts(req,site,"post",id)?
                 "pages" => return rest_posts(req,site,"page",id)?

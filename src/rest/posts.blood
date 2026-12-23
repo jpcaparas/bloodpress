@@ -184,7 +184,7 @@ pub fn post_document(p: Post, info: PostInfo, site: Site, req: Request) -> Val n
 
 pub fn rest_posts(req: Request, site: Site, kind: str, id: Option<u64>) -> Rest needs { Db } fails { DbError } {
     if req.bad_body { return bad_json() }
-    if !req.is_read() { return mutate_post(req,site,kind,id)? }
+    if !req.is_read() { return no_route() }
     if id.is_none() && req.invalid_posts(kind,true) is .Some(e) { return e }
     if id is .Some(post_id) {
         let missing = rest_error(404, "rest_post_invalid_id", "Invalid post ID.")

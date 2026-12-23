@@ -4,7 +4,7 @@ priv fn Machine.post_write_error(mut vm: Machine, errors: bool, code: str, messa
     if errors { vm.registration_error(code,message) } else { uint(0) }
 }
 
-priv fn post_from_fields(mut p: Post, data: Val) {
+pub fn post_from_fields(mut p: Post, data: Val) {
     p.author=number(data.str_at("post_author"))
     p.title=data.str_at("post_title")
     p.content=data.str_at("post_content")

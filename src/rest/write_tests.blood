@@ -43,3 +43,51 @@ test "authenticated content edits round trip while drafts stay out of public rea
         }
     }
 }
+
+test "native REST post hooks see saved fields, prior values and trash events in order" {
+    provide { std.sys.Host } {
+        let tmp=std.r#test.TempDir.with_prefix("bp-hooks")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let cfg=Config {sqlite:"${tmp.path()}/db.sqlite",content:tmp.path().clone(),prefix:"stories_",url:"http://journal.test",writable:true,demo_password:"example for tests"}
+        prepare_demo(cfg)?
+        provide { PluginTransport.Offline, SQLite(cfg) } {
+            let site=Site.load(cfg)?
+            let reg=core_routes()?
+            let req=Request {method:.Post,now:std.sys.Clock.wall().ns,json:obj([("title",text("Heading")),("custom",text("River"))])}
+            req.identify(site,1)?
+            let vm=Machine.for_site(site,req,cfg)
+            let _=vm.run_source(r#"<?php
+                $events=[];
+                add_filter('rest_pre_insert_post', function($post,$request){
+                    $post->post_title.='!';
+                    return $post;
+                },10,2);
+                register_rest_field('post','custom',['update_callback'=>function($value,$post){
+                    global $events;
+                    $events[]='field';
+                    update_post_meta($post->ID,'custom',$value);
+                }]);
+                add_action('save_post',function($id,$post,$update){global $events; $events[]=$post->post_status;},10,3);
+                add_action('rest_insert_post',function($post,$request,$new){global $events; $events[]=$new;},10,3);
+                add_action('rest_after_insert_post',function($post){
+                    global $events;
+                    $events[]=get_post_meta($post->ID,'custom',true);
+                });
+                add_action('wp_after_insert_post',function($id,$post,$update,$old){
+                    global $events;
+                    $events[]=$old ? $old->post_title : 'new';
+                },10,4);
+                add_action('rest_delete_post',function($post){global $events; $events[]='delete';});
+            "#,"observe.php")?
+            let result=vm.rest_response(reg,"/wp/v2/posts")?
+            assert result.status==201 && result.data.get("title").str_at("raw")=="Heading!"
+            let url="/wp/v2/posts/${result.data.str_at("id")}"
+            vm.req.json=obj([("title",text("Next"))])
+            assert vm.rest_response(reg,url)?.status==200
+            vm.req.json=object()
+            vm.req.method=.Delete
+            assert vm.rest_response(reg,url)?.status==200
+            assert vm.get_global("events").json()==r#"["draft",true,"field","River","new","draft",false,"River","Heading!","trash","Next!","delete"]"#
+        }
+    }
+}
