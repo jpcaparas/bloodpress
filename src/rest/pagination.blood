@@ -1,0 +1,52 @@
+namespace bloodpress
+
+pub struct Page {
+    size: u64 = 10
+    index: u64 = 1
+    offset: u64 = 0
+}
+
+pub fn Request.paging(req: Request) -> Page {
+    let size = std.num.clamp(number(req.param("per_page", "10")), 1, 100)
+    let index = std.num.clamp(number(req.param("page", "1")), 1, 1000000000)
+    let offset = if req.has("offset") { std.num.min(number(req.get("offset")), 100000000000) } else { size * (index - 1) }
+    Page { size, index, offset }
+}
+
+priv fn page_link(site: Site, route: str, req: Request, page: u64, rel: str) -> str {
+    let fields: Vec<str> = []
+    let set = false
+    for (key, value) in req.params {
+        if key == "rest_route" { continue }
+        if key == "page" {
+            fields.push("page=$page")
+            set = true
+        } else { fields.push("${encode(key)}=${encode(value)}") }
+    }
+    if !set { fields.push("page=$page") }
+    let sep = if site.pattern.is_empty() { "&" } else { "?" }
+    "<${site.api()}$route$sep${std.text.join(fields, "&")}>; rel=\"$rel\""
+}
+
+pub fn collection(move data: Val, total: u64, req: Request, site: Site, route: str) -> Rest {
+    let page = req.paging()
+    let pages = (total + page.size - 1) / page.size
+    let out = Rest { data, headers: [("X-WP-Total", "$total"), ("X-WP-TotalPages", "$pages")] }
+    if page.index > 1 { out.links.push(page_link(site, route, req, std.num.min(pages, page.index - 1), "prev")) }
+    if page.index < pages { out.links.push(page_link(site, route, req, page.index + 1, "next")) }
+    out
+}
+
+pub fn digits(s: str) -> bool {
+    if s.is_empty() { return false }
+    for c in s.chars() { if c < '0' || c > '9' { return false } }
+    true
+}
+
+pub fn sql_ids(values: Vec<str>) -> str {
+    let ids: Vec<str> = []
+    for value in values {
+        if digits(value) { ids.push("${number(value)}") }
+    }
+    if ids.is_empty() { "0" } else { std.text.join(ids, ",") }
+}

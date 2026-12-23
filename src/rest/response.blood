@@ -1,0 +1,160 @@
+namespace bloodpress
+
+pub struct Rest {
+    data: Val = Val {}
+    status: u16 = 200
+    allow: str = "GET"
+    links: Vec<str> = []
+    headers: Vec<(str, str)> = []
+}
+
+pub fn Site.api(s: Site) -> str {
+    if s.pattern.is_empty() { return "${s.home}/?rest_route=" }
+    "${s.home}/wp-json"
+}
+
+pub fn rest_ok(move data: Val) -> Rest { Rest { data } }
+
+pub fn rest_error(status: u16, code: str, message: str) -> Rest {
+    let info = obj([("status", uint(status.to_u64()))])
+    Rest { status, data: obj([("code", text(code)), ("message", text(message)), ("data", info)]), allow: "" }
+}
+
+pub fn Rest.allowed(move r: Rest, verbs: str) -> Rest {
+    Rest { allow: verbs.clone(), ..r }
+}
+
+pub fn no_route() -> Rest {
+    rest_error(404, "rest_no_route", "No route was found matching the URL and request method.")
+}
+
+pub fn bad_json() -> Rest {
+    let out = rest_error(400, "rest_invalid_json", "Invalid JSON body passed.").allowed("GET")
+    out.data.put("data", obj([("status", uint(400)), ("json_error_code", uint(4)), ("json_error_message", text("Syntax error"))]))
+    out
+}
+
+pub fn Request.values(r: Request, key: str) -> Vec<str> {
+    let result: Vec<str> = []
+    for (k, val) in r.params {
+        if k == key {
+            result.clear()
+            for part in val.split(",") {
+                if !part.trim().is_empty() { result.push(part.trim()) }
+            }
+        } else if k == "$key[]" || (k.starts_with("$key[") && k.ends_with("]")) {
+            result.push(val.clone())
+        }
+    }
+    result
+}
+
+pub fn Request.param(r: Request, key: str, default_value: str) -> str {
+    if r.has(key) { r.get(key) } else { default_value.clone() }
+}
+
+pub fn Request.is_read(r: Request) -> bool { r.method is .Get | .Head }
+
+pub fn Request.is_embed(r: Request) -> bool { r.get("context") == "embed" }
+
+pub fn Request.embed(r: Request, rel: str) -> bool {
+    let fields = r.values("_embed")
+    (r.has("_embed") && fields.is_empty()) || fields.contains(rel)
+}
+
+pub fn Request.wants(r: Request, key: str) -> bool {
+    let fields = r.values("_fields")
+    if fields.is_empty() { return true }
+    for field in fields {
+        if field == key || field.starts_with("$key.") { return true }
+    }
+    false
+}
+
+pub fn project(value: Val, fields: Vec<str>) -> Val {
+    if fields.is_empty() { return value.clone() }
+    if value.kind is .Array && value.is_list() {
+        let out = array()
+        for v in value.items { out.push(project(v, fields)) }
+        return out
+    }
+    if !(value.kind is .Object | .Array) { return value.clone() }
+    let out = object()
+    for i in 0..value.keys.len() {
+        let name = value.keys[i].clone()
+        if fields.contains(name) {
+            out.put(name, value.items[i].clone())
+            continue
+        }
+        let children: Vec<str> = []
+        for path in fields {
+            if path.starts_with("$name.") {
+                children.push(path[name.len() + 1..path.len()].clone())
+            }
+        }
+        if !children.is_empty() { out.put(name, project(value.items[i], children)) }
+    }
+    out
+}
+
+pub fn Rest.response(r: Rest, req: Request, site: Site) -> http.Response {
+    let fields = req.values("_fields")
+    let status = r.status
+    let data = if fields.is_empty() || status >= 400 { r.data.clone() } else { project(r.data, fields) }
+    let headers = r.headers.clone()
+    if !r.allow.is_empty() { headers.push(("Allow", r.allow.clone())) }
+    if req.has("_envelope") {
+        let meta = object()
+        for (name, value) in headers { meta.put(name, text(value)) }
+        data = obj([("body", data), ("status", uint(status.to_u64())), ("headers", meta)])
+        status = 200
+    }
+    let body = if status == 204 { "" } else { data.json() }
+    let response = http.Response.text(status, body)
+        .with_content_type("application/json; charset=UTF-8")
+        .with_header("X-Robots-Tag", "noindex")
+        .with_header("X-Content-Type-Options", "nosniff")
+        .with_header("Access-Control-Expose-Headers", "X-WP-Total, X-WP-TotalPages, Link")
+        .with_header("Access-Control-Allow-Headers", "Authorization, X-WP-Nonce, Content-Disposition, Content-MD5, Content-Type")
+    if r.links.is_empty() {
+        response = response.with_header("Link", "<${site.api()}/>; rel=\"https://api.w.org/\"")
+    } else {
+        for link in r.links { response = response.with_added_header("Link", link) }
+    }
+    if req.method is .Get || !req.origin.is_empty() { response = response.with_header("Vary", "Origin") }
+    if !req.origin.is_empty() {
+        response = response.with_header("Access-Control-Allow-Origin", req.origin)
+            .with_header("Access-Control-Allow-Credentials", "true")
+            .with_header("Access-Control-Allow-Methods", "OPTIONS, GET, POST, PUT, PATCH, DELETE")
+    }
+    for (key, value) in headers { response = response.with_header(key, value) }
+    response
+}
+
+pub fn rest_link(href: str) -> Val { obj([("href", text(href))]) }
+
+pub fn self_link(href: str, verbs: Vec<str>) -> Val {
+    let link = rest_link(href)
+    link.put("targetHints", obj([("allow", strings(verbs))]))
+    arr([link])
+}
+
+pub fn embedded_link(href: str) -> Val {
+    obj([("embeddable", boolean(true)), ("href", text(href))])
+}
+
+pub fn curies() -> Val {
+    arr([obj([("name", text("wp")), ("href", text("https://api.w.org/{rel}")), ("templated", boolean(true))])])
+}
+
+test "REST field selection traverses collections and nested objects" {
+    let items = arr([obj([("id", uint(2)), ("title", obj([("rendered", text("Note")), ("raw", text("private"))]))])])
+    assert project(items, ["title.rendered"]).json() == r#"[{"title":{"rendered":"Note"}}]"#
+    assert project(items, ["no_match"]).json() == "[{}]"
+}
+
+test "array parameters retain bracketed values and repeated scalar precedence" {
+    let req = Request { params: http.Form.parse("include=10&include=11,12&tags%5B%5D=4&tags%5B%5D=9") }
+    assert req.values("include") == ["11","12"]
+    assert req.values("tags") == ["4","9"]
+}

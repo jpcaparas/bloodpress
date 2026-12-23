@@ -50,6 +50,9 @@ pub struct Request {
     path: str = "/"
     params: Vec<(str, str)> = []
     method: http.Method = .Get
+    origin: str = ""
+    json: Val = Val {}
+    bad_body: bool = false
 }
 
 pub fn Request.get(req: Request, key: str) -> str {
@@ -68,7 +71,17 @@ pub fn Request.has(req: Request, key: str) -> bool {
 pub fn request(raw: http.Request, site: Site) -> Request fails { std.Malformed } {
     let path = std.text.from_utf8_slice(raw.path())?
     let params = http.Form.parse(std.text.from_utf8_slice(raw.query())?)
-    Request { path: site.local(path), params, method: raw.method() }
+    let req = Request { path: site.local(path), params, method: raw.method(), origin: raw.header("Origin") ?? "" }
+    if !raw.body_bytes().is_empty() {
+        let content = std.text.lower(raw.header("Content-Type") ?? "")
+        if content.contains("application/json") || content.contains("+json") {
+            if parse_json(std.text.from_utf8_slice(raw.body_bytes())?) is .Some(value) { req.json = value }
+            else { req.bad_body = true }
+        } else if content.contains("application/x-www-form-urlencoded") {
+            for pair in http.Form.parse(std.text.from_utf8_slice(raw.body_bytes())?) { req.params.push(pair.clone()) }
+        }
+    }
+    req
 }
 
 test "subdirectory mounts have a segment boundary" {

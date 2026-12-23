@@ -1,0 +1,155 @@
+namespace bloodpress
+
+pub fn api_date(date: str) -> Val {
+    if date.is_empty() || date.starts_with("0000-") { return null() }
+    text(date.replace(" ", "T"))
+}
+
+pub fn posts_base(kind: str) -> str {
+    match kind {
+        "post" => "posts"
+        "page" => "pages"
+        "attachment" => "media"
+        "wp_navigation" => "navigation"
+        "wp_block" => "blocks"
+        _ => kind.clone()
+    }
+}
+
+pub fn Post.api_link(p: Post, site: Site) -> str {
+    "${site.api()}/wp/v2/${posts_base(p.kind)}/${p.id}"
+}
+
+priv fn post_links(p: Post, info: PostInfo, site: Site) -> Val {
+    let api = "${site.api()}/wp/v2"
+    let href = p.api_link(site)
+    let base = posts_base(p.kind)
+    let links = obj([
+        ("self", self_link(href, ["GET"])),
+        ("collection", arr([rest_link("$api/$base")])),
+        ("about", arr([rest_link("$api/types/${p.kind}")]))
+    ])
+    if p.author > 0 { links.put("author", arr([embedded_link("$api/users/${p.author}")])) }
+    links.put("replies", arr([embedded_link("$api/comments?post=${p.id}")]))
+    if p.kind != "attachment" {
+        let history = "$href/revisions"
+        links.put("version-history", arr([obj([("count",uint(info.revisions)),("href",text(history))])]))
+        if info.previous != 0 {
+            links.put("predecessor-version", arr([obj([("id",uint(info.previous)),("href",text("$history/${info.previous}"))])]))
+        }
+    }
+    if p.parent > 0 && p.kind == "page" {
+        links.put("up", arr([embedded_link("$api/pages/${p.parent}")]))
+    }
+    let image = number(info.meta.str_at("_thumbnail_id"))
+    if image != 0 { links.put("wp:featuredmedia",arr([embedded_link("$api/media/$image")])) }
+    if p.kind != "attachment" {
+        links.put("wp:attachment", arr([rest_link("$api/media?parent=${p.id}")]))
+    }
+    if p.kind == "post" {
+        let terms = array()
+        for (name, taxonomy) in [("categories","category"),("tags","post_tag")] {
+            let term = embedded_link("$api/$name?post=${p.id}")
+            term.put("taxonomy",text(taxonomy))
+            terms.push(term)
+        }
+        links.put("wp:term",terms)
+    }
+    if links.has("wp:term") || links.has("wp:attachment") || image != 0 { links.put("curies",curies()) }
+    links
+}
+
+pub fn Post.classes(p: Post, info: PostInfo) -> Vec<str> {
+    let result: Vec<str> = ["post-${p.id}", p.kind.clone(), "type-${p.kind}", "status-${p.status}"]
+    if p.kind == "post" { result.push("format-${info.format}") }
+    if !p.password.is_empty() { result.push("post-password-required") }
+    if number(info.meta.str_at("_thumbnail_id")) > 0 { result.push("has-post-thumbnail") }
+    result.push("hentry")
+    for term in info.terms { result.push(term.clone()) }
+    result
+}
+
+pub fn rendered(value: str) -> Val { obj([("rendered",text(value))]) }
+
+pub fn post_document(p: Post, info: PostInfo, site: Site, req: Request) -> Val {
+    let embed = req.is_embed()
+    let data = obj([("id",uint(p.id)),("date",api_date(p.date))])
+    if !embed {
+        data.put("date_gmt",api_date(p.gmt))
+        data.put("guid",rendered(p.guid))
+        data.put("modified",api_date(p.modified))
+        data.put("modified_gmt",api_date(p.modified_gmt))
+    }
+    data.put("slug",text(p.slug))
+    if !embed { data.put("status",text(p.status)) }
+    data.put("type",text(p.kind))
+    data.put("link",text(p.link(site)))
+    data.put("title",rendered(texturize(p.title)))
+    let locked = !p.password.is_empty()
+    if !embed && req.wants("content") {
+        data.put("content",obj([("rendered",text(p.render())),("protected",boolean(locked))]))
+    }
+    if req.wants("excerpt") {
+        data.put("excerpt",obj([("rendered",text(p.summary())),("protected",boolean(locked))]))
+    }
+    data.put("author",uint(p.author))
+    data.put("featured_media",uint(number(info.meta.str_at("_thumbnail_id"))))
+    if !embed {
+        if p.kind == "page" {
+            data.put("parent",uint(p.parent))
+            data.put("menu_order",integer(p.menu_order))
+        }
+        data.put("comment_status",text(p.comments))
+        data.put("ping_status",text(p.pings))
+        if p.kind == "post" {
+            let sticky = site.option("sticky_posts")
+            data.put("sticky",boolean(sticky.contains(";i:${p.id};")))
+        }
+        let template = info.meta.str_at("_wp_page_template")
+        data.put("template",text(if template == "default" { "" } else { template.clone() }))
+        if p.kind == "post" { data.put("format",text(info.format)) }
+        data.put("meta",obj([("footnotes",text(info.meta.str_at("footnotes")))]))
+        if p.kind == "post" {
+            data.put("categories",info.categories.clone())
+            data.put("tags",info.tags.clone())
+        }
+        data.put("class_list",strings(p.classes(info)))
+    }
+    if req.wants("_links") { data.put("_links",post_links(p,info,site)) }
+    data
+}
+
+pub fn rest_posts(req: Request, site: Site, kind: str, id: Option<u64>) -> Rest needs { Db } fails { DbError } {
+    if req.bad_body { return bad_json() }
+    if req.method is .Post && id.is_none() {
+        return rest_error(401, "rest_cannot_create", "Sorry, you are not allowed to create posts as this user.").allowed("GET")
+    }
+    if !req.is_read() { return no_route() }
+    if req.invalid_posts(kind,id.is_none()) is .Some(e) { return e }
+    if id is .Some(post_id) {
+        let missing = rest_error(404, "rest_post_invalid_id", "Invalid post ID.")
+        let p = get_post(post_id)? ?? return missing
+        if p.kind != kind { return missing }
+        if p.status != "publish" && !(kind == "attachment" && p.status == "inherit") {
+            return rest_error(401, "rest_forbidden", "Sorry, you are not allowed to do that.")
+        }
+        let info = post_info([p.clone()])?
+        let result = rest_ok(post_document(p, info[0], site, req))
+        result.links.push("<${p.link(site)}>; rel=\"alternate\"; type=text/html")
+        return result
+    }
+    let sel = req.post_selection(kind, Db.prefix())
+    let posts = sel.posts()?
+    let total = if posts.is_empty() && req.paging().index == 1 { 0 }
+        else if posts.len() < sel.limit && !posts.is_empty() { sel.offset + posts.len() }
+        else { sel.count()? }
+    if total > 0 && sel.offset >= total && req.paging().index > 1 {
+        return rest_error(400, "rest_post_invalid_page_number", "The page number requested is larger than the number of pages available.").allowed("GET")
+    }
+    let info = post_info(posts)?
+    let data = array()
+    for i in 0..posts.len() {
+        data.push(post_document(posts[i], info[i], site, req))
+    }
+    collection(data, total, req, site, "/wp/v2/${posts_base(kind)}")
+}

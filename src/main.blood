@@ -3,6 +3,7 @@ namespace bloodpress
 priv fn dispatch(raw: http.Request, cfg: Config) -> http.Response needs { Db } fails { DbError } {
     let site = Site.load(cfg)?
     let req = request(raw, site) ?? return http.Response.status(400)
+    if req.route() is .Some(route) { return api_request(site,req,route)?.response(req,site) }
     front(req, site)?
 }
 

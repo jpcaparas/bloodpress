@@ -1,0 +1,152 @@
+namespace bloodpress
+
+pub fn Selection.ids(mut sel: Selection, req: Request, key: str, field: str, exclude: bool) {
+    let values = req.values(key)
+    if values.is_empty() { return }
+    let op = if exclude { "NOT IN" } else { "IN" }
+    sel.add("$field $op (${sql_ids(values)})")
+}
+
+pub fn Selection.slugs(mut sel: Selection, req: Request, field: str) {
+    let names = req.values("slug")
+    if names.is_empty() { return }
+    let marks: Vec<str> = []
+    for name in names {
+        marks.push("?")
+        sel.params.push(name.clone())
+    }
+    sel.add("$field IN (${std.text.join(marks, ",")})")
+}
+
+pub fn Selection.dates(mut sel: Selection, req: Request, prefix: str) {
+    for param in ["before","after","modified_before","modified_after"] {
+        let raw = req.get(param)
+        if raw.is_empty() { continue }
+        let date = sql_instant(raw) ?? continue
+        let op = if param.ends_with("before") { "<" } else { ">" }
+        let column = if param.starts_with("modified_") { "modified_gmt" } else { "date_gmt" }
+        sel.filter("$prefix$column $op ?", date)
+    }
+}
+
+priv fn taxonomy_filter(req: Request, t: str, key: str, taxonomy: str, exclude: bool) -> str {
+    let param = if exclude { "${key}_exclude" } else { key.clone() }
+    let ids = req.values(param)
+    if ids.is_empty() { return "" }
+    let op = if exclude { "NOT IN" } else { "IN" }
+    "p.ID $op (SELECT tr.object_id FROM ${t}term_relationships tr JOIN ${t}term_taxonomy tt ON tr.term_taxonomy_id=tt.term_taxonomy_id WHERE tt.taxonomy='$taxonomy' AND tt.term_id IN (${sql_ids(ids)}))"
+}
+
+pub fn sort_ids(ids: Vec<str>, field: str) -> str {
+    let sql = "CASE $field"
+    for i in 0..ids.len() {
+        sql.push(" WHEN ${number(ids[i])} THEN $i")
+    }
+    sql.push(" ELSE ${ids.len()} END")
+    sql
+}
+
+pub fn Request.post_selection(req: Request, kind: str, t: str) -> Selection {
+    let page = req.paging()
+    let sel = Selection { limit: page.size, offset: page.offset }
+    if kind == "attachment" { sel.add("p.post_status IN ('inherit','publish')") }
+    else { sel.add("p.post_status='publish'") }
+    if !kind.is_empty() { sel.filter("p.post_type=?", kind) }
+    sel.ids(req, "include", "p.ID", false)
+    sel.ids(req, "exclude", "p.ID", true)
+    sel.ids(req, "author", "p.post_author", false)
+    sel.ids(req, "author_exclude", "p.post_author", true)
+    if kind == "page" || kind == "attachment" {
+        sel.ids(req, "parent", "p.post_parent", false)
+        sel.ids(req, "parent_exclude", "p.post_parent", true)
+    }
+    if kind == "page" && req.has("menu_order") { sel.add("p.menu_order=${number(req.get("menu_order"))}") }
+    sel.slugs(req,"p.post_name")
+    sel.search(req.get("search"))
+    sel.dates(req,"p.post_")
+    if kind == "post" {
+        let terms: Vec<str> = []
+        for (key, tax) in [("categories","category"),("tags","post_tag")] {
+            for exclude in [false,true] {
+                let expr = taxonomy_filter(req,t,key,tax,exclude)
+                if !expr.is_empty() { terms.push(expr) }
+            }
+        }
+        if !terms.is_empty() {
+            let joiner = if req.get("tax_relation") == "OR" { " OR " } else { " AND " }
+            sel.add(std.text.join(terms, joiner))
+        }
+    }
+    let by = req.get("orderby")
+    let order = match by {
+        "author" => "p.post_author"
+        "id" => "p.ID"
+        "modified" => "p.post_modified"
+        "parent" => "p.post_parent"
+        "slug" => "p.post_name"
+        "title" => "p.post_title"
+        "menu_order" => "p.menu_order"
+        _ => "p.post_date"
+    }
+    let dir = if req.get("order") == "asc" { "ASC" } else { "DESC" }
+    sel.order = "$order $dir,p.ID $dir"
+    if by == "include" && !req.values("include").is_empty() {
+        sel.order = sort_ids(req.values("include"),"p.ID")
+    }
+    sel
+}
+
+pub struct PostInfo {
+    meta: Val = object()
+    categories: Val = array()
+    tags: Val = array()
+    terms: Vec<str> = []
+    format: str = "standard"
+    revisions: u64 = 0
+    previous: u64 = 0
+}
+
+/// Load related data in bounded batches, independent of the number of posts
+/// on the page. Keep offsets into the result vector instead of copying posts.
+pub fn post_info(posts: Vec<Post>) -> Vec<PostInfo> needs { Db } fails { DbError } {
+    let out: Vec<PostInfo> = []
+    if posts.is_empty() { return out }
+    let t = Db.prefix()
+    let keys: Vec<str> = []
+    let offsets: Map<u64,u64> = []
+    for i in 0..posts.len() {
+        keys.push("${posts[i].id}")
+        offsets.insert(posts[i].id,i)
+        out.push(PostInfo {})
+    }
+    let ids = std.text.join(keys,",")
+    let metadata = query("SELECT post_id,meta_key,meta_value FROM ${t}postmeta WHERE post_id IN ($ids) AND meta_key IN ('_thumbnail_id','_wp_page_template','_wp_attached_file','_wp_attachment_image_alt','_wp_attachment_metadata','footnotes') ORDER BY meta_id", [])?
+    for row in metadata {
+        let i = offsets.get(number(row[0])) ?? continue
+        if !out[i].meta.has(row[1]) { out[i].meta.put(row[1], text(row[2])) }
+    }
+    let terms = query("SELECT tr.object_id,tt.taxonomy,term.term_id,term.slug FROM ${t}term_relationships tr JOIN ${t}term_taxonomy tt ON tt.term_taxonomy_id=tr.term_taxonomy_id JOIN ${t}terms term ON term.term_id=tt.term_id WHERE tr.object_id IN ($ids) ORDER BY term.name", [])?
+    for row in terms {
+        let i = offsets.get(number(row[0])) ?? continue
+        let id = number(row[2])
+        match row[1] {
+            "category" => {
+                out[i].categories.push(uint(id))
+                out[i].terms.push("category-${row[3]}")
+            }
+            "post_tag" => {
+                out[i].tags.push(uint(id))
+                out[i].terms.push("tag-${row[3]}")
+            }
+            "post_format" => out[i].format = std.text.strip_prefix(row[3],"post-format-") ?? row[3].clone()
+            _ => ()
+        }
+    }
+    let revisions = query("SELECT post_parent,COUNT(*),MAX(ID) FROM ${t}posts WHERE post_parent IN ($ids) AND post_type='revision' AND post_status='inherit' GROUP BY post_parent", [])?
+    for row in revisions {
+        let i = offsets.get(number(row[0])) ?? continue
+        out[i].revisions = number(row[1])
+        out[i].previous = number(row[2])
+    }
+    out
+}

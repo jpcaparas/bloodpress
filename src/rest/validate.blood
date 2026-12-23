@@ -1,0 +1,132 @@
+namespace bloodpress
+
+
+/// REST validation reports each bad argument with its own code, message
+/// and optional metadata. Collect all parameter failures before dispatch.
+pub struct Issues {
+    messages: Val = object()
+    details: Val = object()
+}
+
+pub fn Issues.add(mut issues: Issues, key: str, code: str, message: str, move meta: Val) {
+    issues.messages.put(key, text(message))
+    issues.details.put(key, obj([("code", text(code)), ("message", text(message)), ("data", meta)]))
+}
+
+pub fn Issues.type_error(mut issues: Issues, key: str, label: str, kind: str) {
+    issues.add(key, "rest_invalid_type", "$label is not of type $kind.", obj([("param", text(label))]))
+}
+
+pub fn Issues.range(mut issues: Issues, key: str, n: str, min: i64, max: i64) {
+    let value = std.num.parse_i64(n.trim()) ?? return issues.type_error(key, key, "integer")
+    if value < min || (max != 0 && value > max) {
+        let bounds = if max == 0 { "greater than or equal to $min" } else { "between $min (inclusive) and $max (inclusive)" }
+        issues.add(key, "rest_out_of_bounds", "$key must be $bounds", null())
+    }
+}
+
+pub fn Issues.one_of(mut issues: Issues, req: Request, key: str, choices: Vec<str>) {
+    if !req.has(key) || choices.contains(req.get(key)) || choices.is_empty() { return }
+    let n = choices.len()
+    let list = if n <= 2 { std.text.join(choices, " and ") }
+        else { "${std.text.join(choices.slice(0,n-1), ", ")}, and ${choices[n-1]}" }
+    issues.add(key, "rest_not_in_enum", "$key is not one of $list.", null())
+}
+
+pub fn Issues.ids(mut issues: Issues, req: Request, key: str) {
+    let values = req.values(key)
+    for i in 0..values.len() {
+        if !is_integer(values[i]) {
+            issues.type_error(key, "$key[$i]", "integer")
+            return
+        }
+    }
+}
+
+pub fn sql_instant(raw: str) -> Option<str> {
+    if raw.len() < 19 || !raw.is_ascii() { return .None }
+    let iso = if raw.len() == 19 { "${raw}Z" } else { raw.clone() }
+    let time = std.time.parse_rfc3339(iso) ?? return .None
+    .Some(sql_date(time.ns))
+}
+
+pub fn Issues.dates(mut issues: Issues, req: Request) {
+    for key in ["after","before","modified_after","modified_before"] {
+        if req.has(key) && sql_instant(req.get(key)).is_none() {
+            issues.add(key, "rest_invalid_date", "Invalid date.", null())
+        }
+    }
+}
+
+pub fn common_issues(req: Request, list: bool) -> Issues {
+    let issues = Issues {}
+    issues.one_of(req, "context", ["view","embed","edit"])
+    if list {
+        if req.has("page") { issues.range("page", req.get("page"), 1, 0) }
+        if req.has("per_page") { issues.range("per_page", req.get("per_page"), 1, 100) }
+        if req.has("offset") && !is_integer(req.get("offset").trim()) {
+            issues.type_error("offset", "offset", "integer")
+        }
+        issues.ids(req, "exclude")
+        issues.ids(req, "include")
+        issues.one_of(req, "order", ["asc","desc"])
+    }
+    issues
+}
+
+pub fn Issues.any(issues: Issues) -> bool { !issues.messages.keys.is_empty() }
+
+pub fn Issues.response(issues: Issues) -> Rest {
+    let message = "Invalid parameter(s): ${std.text.join(issues.messages.keys, ", ")}"
+    let out = rest_error(400, "rest_invalid_param", message).allowed("GET")
+    out.data.put("data", obj([("status", uint(400)), ("params", issues.messages.clone()), ("details", issues.details.clone())]))
+    out
+}
+
+pub fn Request.invalid_posts(req: Request, kind: str, list: bool) -> Option<Rest> {
+    let issues = common_issues(req, list)
+    if list {
+        issues.dates(req)
+        for field in ["author","author_exclude","parent","parent_exclude","categories","categories_exclude","tags","tags_exclude"] {
+            issues.ids(req, field)
+        }
+        let orderby: Vec<str> = ["author","date","id","include","modified","parent","relevance","slug","include_slugs","title"]
+        if kind == "page" { orderby.push("menu_order") }
+        issues.one_of(req, "orderby", orderby)
+        for status in req.values("status") {
+            if status != "publish" && !(kind == "attachment" && status == "inherit") {
+                issues.add("status","rest_forbidden_status","Status is forbidden.", obj([("status",uint(401))]))
+                break
+            }
+        }
+    }
+    if issues.any() { return .Some(issues.response()) }
+    if req.get("context") == "edit" {
+        let msg = if list { "Sorry, you are not allowed to edit posts in this post type." }
+            else { "Sorry, you are not allowed to edit this post." }
+        return .Some(rest_error(401, "rest_forbidden_context", msg))
+    }
+    if list && req.get("orderby") == "include" && req.values("include").is_empty() {
+        return .Some(rest_error(400,"rest_orderby_include_missing_include","You need to define an include parameter to order by include.").allowed("GET"))
+    }
+    if list && req.get("orderby") == "relevance" && req.get("search").is_empty() {
+        return .Some(rest_error(400,"rest_no_search_term_defined","You need to define a search term to order by relevance.").allowed("GET"))
+    }
+    .None
+}
+
+test "invalid paging can never turn into an unbounded selection" {
+    let req = Request { params: http.Form.parse("page=0&per_page=33333333333333333333333333") }
+    let issues = common_issues(req,true)
+    assert issues.messages.keys == ["page","per_page"]
+    assert issues.details.get("page").str_at("code") == "rest_out_of_bounds"
+    assert issues.details.get("per_page").str_at("code") == "rest_invalid_type"
+    assert req.paging().size <= 100
+    assert sql_instant("2026-01-01T00:00:00Z") == .Some("2026-01-01 00:00:00")
+    assert sql_instant("NaN").is_none()
+}
+
+pub fn is_integer(s: str) -> bool {
+    let _ = std.num.parse_i64(s) ?? return false
+    true
+}

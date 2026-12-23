@@ -1,0 +1,25 @@
+namespace bloodpress
+
+pub fn Request.route(req: Request) -> Option<str> {
+    let path = if req.has("rest_route") { req.get("rest_route") }
+        else if req.path == "/wp-json" { "/" }
+        else if req.path.starts_with("/wp-json/") { std.text.strip_prefix(req.path, "/wp-json") ?? return .None }
+        else { return .None }
+    .Some("/${std.text.trim_matches(path,"/")}")
+}
+
+pub fn api_request(site: Site, req: Request, route: str) -> Rest needs { Db } fails { DbError } {
+    let path = std.text.trim_matches(route,"/").split("/")
+    if path.len() >= 3 && path[0] == "wp" && path[1] == "v2" {
+        let id: Option<u64> = if path.len() == 4 && digits(path[3]) { .Some(number(path[3])) } else { .None }
+        if path.len() == 3 || id.is_some() {
+            match path[2] {
+                "posts" => return rest_posts(req,site,"post",id)?
+                "pages" => return rest_posts(req,site,"page",id)?
+                "media" => return rest_posts(req,site,"attachment",id)?
+                _ => ()
+            }
+        }
+    }
+    no_route()
+}

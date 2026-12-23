@@ -30,6 +30,9 @@ bin/bloodpress serve
 
 - The same post queries run on SQLite and MariaDB. The latter uses native
   password authentication over local TCP. Keep it on a trusted host.
+- REST posts and pages support public reads, field selection, filtering,
+  paging, headers and common input errors. Embedded relationships, schema
+  discovery and authenticated writes are still in progress.
 - Site settings, published posts and pages, simple search, dated permalinks,
   ID redirects, basic nested blocks and excerpts render through Folio.
 - `make test` includes a SQLite restart and read-only test. `make parity`
@@ -40,7 +43,7 @@ bin/bloodpress serve
 
 ## Next
 
-REST resources and errors, login and administration, authenticated writes,
+More REST resources and schemas, login and administration, authenticated writes,
 then interpreted PHP plugins and themes. Public rewrites, block rendering,
 feeds, XML-RPC, imports, multisite and site operations remain incomplete.
 Use local development data. The toolchain's crypto and TLS are pre-alpha.
