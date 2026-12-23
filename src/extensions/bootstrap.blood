@@ -1,14 +1,15 @@
 namespace bloodpress
 
-pub fn Machine.for_site(site: Site, req: Request, content: str) -> Machine {
+pub fn Machine.for_site(site: Site, req: Request, cfg: Config) -> Machine {
     let vm = Machine.new()
     vm.site = site.clone()
     vm.req = req.clone()
-    vm.content = std.path.normalize(content)
+    vm.content = std.path.normalize(cfg.content)
+    vm.skip_plugins = cfg.skip_plugins
     let style = site.option("stylesheet")
     let template = site.option("template")
-    if extension_path(style) { vm.theme = style }
-    if extension_path(template) { vm.template = template }
+    if !cfg.skip_themes && extension_path(style) { vm.theme = style }
+    if !cfg.skip_themes && extension_path(template) { vm.template = template }
     if vm.template.is_empty() { vm.template = vm.theme.clone() }
     let root = std.path.parent(vm.content) ?? "."
     vm.constants.put("ABSPATH",text("${no_slash(root)}/"))
@@ -51,12 +52,14 @@ pub fn Machine.for_site(site: Site, req: Request, content: str) -> Machine {
 pub fn Machine.load_extensions(mut vm: Machine) needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
     let dir = "${vm.content}/mu-plugins"
     for mu in php_files(dir,false) {
+        if vm.skip_plugins { break }
         let _ = vm.run_file("$dir/$mu",true)?
         let _ = vm.apply("mu_plugin_loaded",arr([text("$dir/$mu")]),false)?
     }
     vm.action("muplugins_loaded")?
     let plugins = vm.site.active_plugins()
     for file in plugins {
+        if vm.skip_plugins { break }
         let path = "${vm.content}/plugins/$file"
         if !(std.sys.Fs.exists(path) ?? false) { continue }
         let _ = vm.run_file(path,true)?

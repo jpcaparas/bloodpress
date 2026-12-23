@@ -29,7 +29,7 @@ pub fn site_cli(cfg: Config, args: Vec<str>, start: u64) -> u8 needs { Db, std.s
         }
     }
     let req = Request {now:std.sys.Clock.wall().ns}
-    let vm = Machine.for_site(site,req,cfg.content)
+    let vm = Machine.for_site(site,req,cfg)
     vm.constants.put("WP_CLI",boolean(true))
     if command == "plugin" || command == "theme" {
         let catalog = if command == "plugin" { plugins(site,cfg.content) } else { themes(site,cfg.content) }

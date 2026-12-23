@@ -1,0 +1,71 @@
+namespace bloodpress
+
+pub fn maybe_decode(raw: str) -> Val {
+    unserialize(raw) ?? text(raw)
+}
+
+pub fn maybe_encode(v: Val) -> str {
+    if v.kind is .Array | .Object || v.kind is .Text && unserialize(v.data).is_some() { return v.serialized() }
+    v.php_string()
+}
+
+priv fn Machine.read_option(vm: Machine, key: str) -> Option<Val> needs { Db } fails { PhpError } {
+    if key == "home" { return .Some(text(vm.site.home)) }
+    if key == "siteurl" { return .Some(text(vm.site.base)) }
+    if vm.site.options.lookup(key) is .Some(raw) { return .Some(maybe_decode(raw)) }
+    if vm.site.home.is_empty() { return .None }
+    let rows = query("SELECT option_value FROM ${Db.prefix()}options WHERE option_name=?",[key.clone()]) ?? fail vm.error("Could not read option")
+    if rows.is_empty() { return .None }
+    .Some(maybe_decode(rows[0][0]))
+}
+
+pub fn Machine.options_api(mut vm: Machine, name: str, args: Val) -> Val needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+    let key = args.at(0).php_string().trim()
+    let v = args.at(1)
+    let fallback = if args.items.len() > 1 { v.clone() } else { boolean(false) }
+    if key.is_empty() { return boolean(false) }
+    if name == "get_option" || name == "get_site_option" {
+        let pre = vm.apply("pre_option_$key",arr([boolean(false),text(key),fallback.clone()]),true)?
+        if !(pre.kind is .Bool) || pre.truth() { return pre }
+        let value = vm.read_option(key)? ?? return vm.apply("default_option_$key",arr([fallback,text(key),boolean(args.items.len()>1)]),true)?
+        return vm.apply("option_$key",arr([value,text(key)]),true)?
+    }
+    if !Db.writable() || key == "alloptions" || key == "notoptions" { return boolean(false) }
+    let before = vm.read_option(key)?
+    if name == "delete_option" {
+        if before.is_none() { return boolean(false) }
+        let _ = vm.apply("delete_option",arr([text(key)]),false)?
+        let _ = Db.query("DELETE FROM ${Db.prefix()}options WHERE option_name=?",[key.clone()]) ?? fail vm.error("Could not delete option")
+        let _ = vm.site.options.remove(key)
+        let _ = vm.apply("delete_option_$key",arr([text(key)]),false)?
+        let _ = vm.apply("deleted_option",arr([text(key)]),false)?
+        return boolean(true)
+    }
+    if name == "add_option" && before.is_some() { return boolean(false) }
+    let old = before ?? boolean(false)
+    let value = vm.deref(v)
+    if name == "update_option" {
+        value = vm.apply("pre_update_option_$key",arr([value,old.clone(),text(key)]),true)?
+        value = vm.apply("pre_update_option",arr([value,text(key),old.clone()]),true)?
+        if php_equal(value,old,true) || maybe_encode(value) == maybe_encode(old) && before.is_some() { return boolean(false) }
+    }
+    let add = before.is_none()
+    let hook = if add { "add_option" } else { "update_option" }
+    let args_for_hook = if add { arr([text(key),value.clone()]) } else { arr([text(key),old.clone(),value.clone()]) }
+    let _ = vm.apply(hook,args_for_hook,false)?
+    let raw = maybe_encode(value)
+    put_option(key,raw) ?? fail vm.error("Could not save option")
+    vm.site.options.insert(key.clone(),raw.clone())
+    if key == "blogname" { vm.site.name = raw.clone() }
+    let after = if add { args_for_hook.clone() } else { arr([old.clone(),value,text(key)]) }
+    let _ = vm.apply("${hook}_$key",after,false)?
+    let _ = vm.apply(if add { "added_option" } else { "updated_option" },args_for_hook,false)?
+    boolean(true)
+}
+
+test "option arrays round trip and literal serialized text stays text" {
+    let raw = r#"a:1:{s:5:"color";s:3:"red";}"#
+    assert maybe_decode(raw).str_at("color") == "red"
+    let encoded = maybe_encode(text(raw))
+    assert maybe_decode(encoded).kind is .Text && maybe_decode(encoded).data == raw
+}

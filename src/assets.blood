@@ -26,3 +26,47 @@ pub fn private_page(move response: http.Response) -> http.Response {
         .with_header("Referrer-Policy","same-origin")
         .with_header("X-Robots-Tag","noindex")
 }
+
+/// Never serve source or follow directory links under the configured content root.
+pub fn content_asset(path: str, root: str) -> http.Response needs { std.sys.Fs } {
+    let relative = std.text.strip_prefix(path,"/wp-content/") ?? return http.Response.status(404)
+    if !extension_path(relative) { return http.Response.status(404) }
+    let parts = relative.split("/")
+    if parts.len() < 2 { return http.Response.status(404) }
+    let uploaded = parts[0] == "uploads"
+    if !uploaded && parts[0] != "plugins" && parts[0] != "themes" && parts[0] != "mu-plugins" { return http.Response.status(404) }
+    let pieces = relative.split(".")
+    let ext = std.text.lower(pieces[pieces.len()-1])
+    let mime = match ext {
+        "css" if !uploaded => "text/css; charset=UTF-8"
+        "js" | "mjs" if !uploaded => "text/javascript; charset=UTF-8"
+        "svg" if !uploaded => "image/svg+xml"
+        "gif" => "image/gif"
+        "png" => "image/png"
+        "jpg" | "jpeg" => "image/jpeg"
+        "avif" => "image/avif"
+        "webp" => "image/webp"
+        "ico" => "image/x-icon"
+        "woff" => "font/woff"
+        "woff2" => "font/woff2"
+        "ttf" => "font/ttf"
+        "mp3" => "audio/mpeg"
+        "mp4" => "video/mp4"
+        "ogg" => "audio/ogg"
+        "pdf" => "application/pdf"
+        _ => return http.Response.status(404)
+    }
+    let file = root.clone()
+    for i in 0..parts.len() {
+        file = std.path.join(file,parts[i])
+        let meta = std.sys.Fs.stat(file) ?? return http.Response.status(404)
+        if i+1 < parts.len() {
+            if !(meta.kind is .Dir) { return http.Response.status(404) }
+        } else if !(meta.kind is .File) { return http.Response.status(404) }
+    }
+    let bytes = std.sys.Fs.read_regular_bounded(file,33554432) ?? return http.Response.status(404)
+    http.Response.bytes(200,std.bytes.Bytes.into_vec(move bytes)).with_content_type(mime)
+        .with_header("X-Content-Type-Options","nosniff")
+        .with_header("Cache-Control","public, max-age=300")
+}
+

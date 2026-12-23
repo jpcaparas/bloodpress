@@ -1,0 +1,124 @@
+namespace bloodpress
+
+pub fn url_join(base: str, path: str) -> str {
+    if path.is_empty() { return base.clone() }
+    "${no_slash(base)}/${std.text.strip_prefix(path,"/") ?? path.clone()}"
+}
+
+pub fn Machine.bloginfo(vm: Machine, key: str) -> str {
+    match key {
+        "url" | "home" => vm.site.home.clone()
+        "wpurl" | "siteurl" => vm.site.base.clone()
+        "description" => vm.site.option("blogdescription")
+        "admin_email" => vm.site.option("admin_email")
+        "charset" => if vm.site.option("blog_charset").is_empty() { "UTF-8" } else { vm.site.option("blog_charset") }
+        "version" => "7.2"
+        "html_type" => "text/html"
+        "language" => {
+            let code = vm.site.option("WPLANG")
+            if code.is_empty() { "en-US" } else { code.replace("_","-") }
+        }
+        "stylesheet_url" => "${vm.site.base}/wp-content/themes/${vm.theme}/style.css"
+        "stylesheet_directory" => "${vm.site.base}/wp-content/themes/${vm.theme}"
+        "template_url" | "template_directory" => "${vm.site.base}/wp-content/themes/${vm.template}"
+        "rss2_url" => "${vm.site.home}/feed/"
+        "atom_url" => "${vm.site.home}/feed/atom/"
+        "comments_rss2_url" => "${vm.site.home}/comments/feed/"
+        "pingback_url" => "${vm.site.base}/xmlrpc.php"
+        _ => vm.site.name.clone()
+    }
+}
+
+pub fn clean_link(input: str) -> str {
+    let url = input.trim().replace("\n","").replace("\r","").replace("\t","").replace(" ","%20")
+    if url.starts_with("/") || url.starts_with("#") || url.starts_with("?") { return url }
+    if (try url.find(":")) is .Ok(i) {
+        let scheme = std.text.lower(url[0..i])
+        match scheme {
+            "http" | "https" | "mailto" | "tel" | "ftp" | "ftps" | "sms" | "webcal" | "irc" | "ircs" | "news" | "feed" => return url
+            _ => return ""
+        }
+    }
+    url
+}
+
+pub fn Machine.echo_text(mut vm: Machine, data: str) -> Val fails { PhpError } {
+    vm.write(data)?
+    null()
+}
+
+pub fn Machine.cms_api(mut vm: Machine, name: str, args: Val) -> Val needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+    let a = args.at(0)
+    let key = a.php_string()
+    let b = args.at(1)
+    let c = args.at(2)
+    match name {
+        "get_option" | "get_site_option" | "update_option" | "add_option" | "delete_option" => vm.options_api(name,args)?
+        "bloginfo" => { let s = vm.bloginfo(key); vm.echo_text(esc(s))? }
+        "get_bloginfo" => text(vm.bloginfo(key))
+        "get_locale" | "determine_locale" => text(vm.bloginfo("language").replace("-","_"))
+        "get_stylesheet" => text(vm.theme)
+        "get_template" => text(vm.template)
+        "get_stylesheet_directory" => text("${vm.content}/themes/${vm.theme}")
+        "get_template_directory" => text("${vm.content}/themes/${vm.template}")
+        "get_stylesheet_uri" => text(vm.bloginfo("stylesheet_url"))
+        "get_stylesheet_directory_uri" => text(vm.bloginfo("stylesheet_directory"))
+        "get_template_directory_uri" => text(vm.bloginfo("template_directory"))
+        "home_url" => text(url_join(vm.site.home,key))
+        "site_url" => text(url_join(vm.site.base,key))
+        "get_home_url" => text(url_join(vm.site.home,b.data))
+        "get_site_url" => text(url_join(vm.site.base,b.data))
+        "admin_url" => text(url_join("${vm.site.base}/wp-admin/",key))
+        "content_url" => text(url_join("${vm.site.base}/wp-content",key))
+        "rest_url" => text(url_join("${vm.site.api()}/",key))
+        "plugin_basename" => text(std.text.strip_prefix(key,"${vm.content}/plugins/") ?? key.clone())
+        "plugin_dir_path" => text("${std.path.parent(key) ?? "."}/")
+        "plugins_url" | "plugin_dir_url" => {
+            let file = if name == "plugin_dir_url" { key.clone() } else { b.data.clone() }
+            let relative = std.text.strip_prefix(file,"${vm.content}/plugins/") ?? ""
+            let parent = std.path.parent(relative) ?? ""
+            let base = "${vm.site.base}/wp-content/plugins"
+            if !parent.is_empty() && parent != "." { base.push("/$parent") }
+            text(if name == "plugin_dir_url" { "$base/" } else { url_join(base,key) })
+        }
+        "register_activation_hook" | "register_deactivation_hook" | "register_uninstall_hook" => {
+            let file = std.text.strip_prefix(key,"${vm.content}/plugins/") ?? key.clone()
+            let event = if name == "register_activation_hook" { "activate" } else if name == "register_deactivation_hook" { "deactivate" } else { "uninstall" }
+            vm.add_hook("${event}_$file",b,10,1)
+            null()
+        }
+        "is_plugin_active" => boolean(vm.site.active_plugins().contains(key))
+        "trailingslashit" => text("${no_slash(key)}/")
+        "untrailingslashit" => text(no_slash(key))
+        "get_current_user_id" => uint(vm.req.user_id)
+        "is_user_logged_in" => boolean(vm.req.user_id != 0)
+        "is_admin" => boolean(vm.req.admin())
+        "is_ssl" => boolean(vm.site.secure())
+        "wp_doing_ajax" => boolean(vm.req.path == "/wp-admin/admin-ajax.php")
+        "wp_doing_cron" => boolean(vm.req.path == "/wp-cron.php")
+        "wp_is_serving_rest_request" => boolean(vm.req.route().is_some())
+        "is_multisite" => boolean(vm.constants.get("MULTISITE").truth())
+        "current_user_can" => {
+            if key == "read_post" || key == "edit_post" || key == "delete_post" {
+                let p = (get_post(number(b.data)) ?? fail vm.error("Could not load post")) ?? return boolean(false)
+                return boolean(vm.req.can_post(key.split("_")[0],p))
+            }
+            boolean(vm.req.can(key))
+        }
+        "__" | "_x" | "translate" => text(key)
+        "_n" | "_nx" => text(if c.int() == 1 { key.clone() } else { b.data.clone() })
+        "_e" | "_ex" => vm.echo_text(key)?
+        "esc_html" | "esc_attr" | "esc_html__" | "esc_attr__" | "esc_html_x" | "esc_attr_x" | "esc_textarea" => text(esc(key))
+        "esc_html_e" | "esc_attr_e" => vm.echo_text(esc(key))?
+        "esc_url" => text(esc(clean_link(key)))
+        "esc_url_raw" | "sanitize_url" => text(clean_link(key))
+        "sanitize_title" => text(slugify(key))
+        "sanitize_text_field" => text(strip_tags(key).replace("\n"," ").replace("\r"," ").trim())
+        "wp_kses_post" => text(limited_html(key))
+        "wp_strip_all_tags" => text(strip_tags(key).trim())
+        "wp_json_encode" => text(vm.deref(a).json())
+        "is_wp_error" => boolean(vm.class_name(a) == "WP_Error")
+        "absint" => uint(number(std.text.strip_prefix(key,"-") ?? key.clone()))
+        _ => vm.theme_setup_api(name,args) ?? fail vm.error("Unknown PHP function $name")
+    }
+}

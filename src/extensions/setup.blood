@@ -1,0 +1,105 @@
+namespace bloodpress
+
+pub fn Machine.register_item(mut vm: Machine, group: str, key: str, move value: Val) {
+    let items = vm.data.get(group)
+    items.put(key,value)
+    vm.data.put(group,items)
+}
+
+pub fn Machine.unregister_item(mut vm: Machine, group: str, key: str) -> bool {
+    let items = vm.data.get(group)
+    if !items.has(key) { return false }
+    items.drop_key(key)
+    vm.data.put(group,items)
+    true
+}
+
+pub fn Machine.theme_setup_api(mut vm: Machine, name: str, args: Val) -> Option<Val> {
+    let a = args.at(0)
+    let key = a.php_string()
+    let b = args.at(1)
+    let val = match name {
+        "add_theme_support" => {
+            vm.register_item("supports",key,if args.items.len() == 1 { boolean(true) } else { args.tail(1) })
+            null()
+        }
+        "remove_theme_support" => boolean(vm.unregister_item("supports",key))
+        "get_theme_support" => if vm.data.get("supports").has(key) { vm.data.get("supports").get(key) } else { boolean(false) }
+        "current_theme_supports" => {
+            let info = vm.data.get("supports").get(key)
+            if args.items.len() == 1 || info.kind is .Bool { boolean(info.truth()) }
+            else { boolean(info.at(0).items.any({ item => item.data == b.data })) }
+        }
+        "add_editor_style" => {
+            let files = if a.kind is .Array { a.clone() } else if key.is_empty() { arr([text("editor-style.css")]) } else { arr([a.clone()]) }
+            vm.register_item("supports","editor-style",boolean(true))
+            for file in files.items { vm.register_item("editor_styles",file.data,boolean(true)) }
+            null()
+        }
+        "register_sidebar" => {
+            let id = a.str_at("id")
+            if id.is_empty() { id = "sidebar-${vm.data.get("sidebars").items.len()+1}" }
+            vm.register_item("sidebars",id,a)
+            text(id)
+        }
+        "unregister_sidebar" => boolean(vm.unregister_item("sidebars",key))
+        "is_registered_sidebar" => boolean(vm.data.get("sidebars").has(key))
+        "register_nav_menus" => {
+            vm.register_item("supports","menus",boolean(true))
+            for i in 0..a.keys.len() { vm.register_item("menus",a.keys[i],a.at(i)) }
+            null()
+        }
+        "register_nav_menu" => {
+            vm.register_item("supports","menus",boolean(true))
+            vm.register_item("menus",key,b)
+            null()
+        }
+        "get_registered_nav_menus" => vm.data.get("menus").php_array()
+        "unregister_nav_menu" => boolean(vm.unregister_item("menus",key))
+        "load_theme_textdomain" | "load_child_theme_textdomain" | "load_plugin_textdomain" => {
+            let folder = if name == "load_plugin_textdomain" { args.at(2) } else { b.clone() }
+            vm.register_item("text_domains",key,folder)
+            boolean(true)
+        }
+        "wp_register_style" | "wp_register_script" | "wp_enqueue_style" | "wp_enqueue_script" => {
+            let group = if name.ends_with("style") { "styles" } else { "scripts" }
+            if !b.data.is_empty() { vm.register_item(group,key,args.tail(1)) }
+            if name.starts_with("wp_enqueue") { vm.register_item("enqueue_$group",key,boolean(true)); null() }
+            else { boolean(!b.data.is_empty()) }
+        }
+        "wp_dequeue_style" | "wp_dequeue_script" | "wp_deregister_style" | "wp_deregister_script" => {
+            let group = if name.ends_with("style") { "styles" } else { "scripts" }
+            let _ = vm.unregister_item(if name.starts_with("wp_dequeue") { "enqueue_$group" } else { group.clone() },key)
+            null()
+        }
+        "wp_style_is" | "wp_script_is" => {
+            let group = if name == "wp_style_is" { "styles" } else { "scripts" }
+            boolean(vm.data.get(if b.data=="registered" { group.clone() } else { "enqueue_$group" }).has(key))
+        }
+        _ => return .None
+    }
+    .Some(val)
+}
+
+test "theme setup records features, menu locations, sidebars and callbacks" {
+    provide { std.sys.Host, NoSite } {
+        let site = Site {name:"Lighthouse",home:"https://example.test",base:"https://example.test"}
+        let vm = Machine.for_site(site,Request {},Config {})
+        let result = vm.run_source(r#"<?php
+            if (!function_exists('prepare_theme')) {
+                function prepare_theme() {
+                    add_theme_support('html5', ['gallery', 'caption']);
+                    register_nav_menus(['upper' => __('Header')]);
+                    register_sidebar(['id' => 'lower']);
+                }
+            }
+            add_action('after_setup_theme', 'prepare_theme');
+            do_action('after_setup_theme');
+            return [get_bloginfo('name'),current_theme_supports('html5','caption'),
+                get_registered_nav_menus()['upper'],is_registered_sidebar('lower'),
+                admin_url('edit.php'), function_exists('esc_url')];
+        "#,"functions.php")?
+        assert result.json() == r#"["Lighthouse",true,"Header",true,"https://example.test/wp-admin/edit.php",true]"#
+    }
+}
+

@@ -71,6 +71,7 @@ pub struct Machine {
     site: Site = Site {}
     req: Request = Request {}
     content: str = ""
+    skip_plugins: bool = false
     theme: str = ""
     template: str = ""
     archive: Archive = Archive {}

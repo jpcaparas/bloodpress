@@ -43,6 +43,12 @@ pub fn Machine.builtin(mut vm: Machine, name: str, args: Arguments) -> Val needs
     let a = args.items.at(0)
     let b = args.items.at(1)
     match name {
+        "function_exists" => {
+            let fn_name = std.text.lower(std.text.strip_prefix(a.data,"\\") ?? a.data.clone())
+            boolean(vm.functions.contains(fn_name) || intrinsic(fn_name))
+        }
+        "class_exists" => boolean(vm.classes.contains(std.text.lower(a.data)) || native_class(a.data))
+        "get_class" => text(vm.class_name(a))
         "defined" => boolean(vm.constants.has(a.data))
         "constant" => vm.constants.get(a.data)
         "define" => {
@@ -127,6 +133,9 @@ pub fn Machine.builtin(mut vm: Machine, name: str, args: Arguments) -> Val needs
             if name == "ob_end_flush" { vm.write(captured)? }
             if name == "ob_get_clean" { text(captured) } else { boolean(true) }
         }
-        _ => vm.hook_api(name,args.items)? ?? fail vm.error("Unknown PHP function $name")
+        _ => {
+            if vm.hook_api(name,args.items)? is .Some(value) { return value }
+            vm.cms_api(name,args.items)?
+        }
     }
 }

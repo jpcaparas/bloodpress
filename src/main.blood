@@ -1,8 +1,9 @@
 namespace bloodpress
 
-priv fn dispatch(raw: http.Request, cfg: Config, reg: Registry, keys: SigningKeys) -> http.Response needs { Db, std.sys.Clock, std.sys.Random } fails { DbError } {
+priv fn dispatch(raw: http.Request, cfg: Config, reg: Registry, keys: SigningKeys) -> http.Response needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { DbError } {
     let site = Site.load(cfg)?
     let req = request(raw, site) ?? return http.Response.status(400)
+    if req.path.starts_with("/wp-content/") { return content_asset(req.path,cfg.content) }
     req.now = std.sys.Clock.wall().ns
     let now = (req.now / 1000000000).to_u64()
     let cookies = raw.header("Cookie") ?? ""
@@ -75,6 +76,7 @@ pub fn main() -> u8 {
                 let start = if command == "--demo" { 1u64 } else { 0u64 }
                 if start == 1 { cfg = demo_config(number(env("BP_PORT","8080"))) }
                 if !cfg.sqlite.is_empty() {
+                    if !(std.sys.Fs.exists(cfg.sqlite) ?? false) { fail DbError.Missing }
                     return provide { SQLite(cfg) } { site_cli(cfg,args,start)? }
                 }
                 return provide { MySQL(cfg) } { site_cli(cfg,args,start)? }

@@ -12,6 +12,8 @@ pub struct Config {
     url: str = ""
     content: str = "wp-content"
     demo_password: str = ""
+    skip_plugins: bool = false
+    skip_themes: bool = false
 }
 
 pub fn env(key: str, fallback: str) -> str needs { std.sys.Env } {
@@ -43,6 +45,8 @@ pub fn config() -> Config needs { std.sys.Env } fails { DbError } {
         writable: env("BP_WRITE", "") == "1"
         url: env("BP_URL", "")
         content: env("BP_CONTENT", "wp-content")
+        skip_plugins: env("BP_SKIP_PLUGINS","") == "1"
+        skip_themes: env("BP_SKIP_THEMES","") == "1"
     }
 }
 

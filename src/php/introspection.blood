@@ -1,0 +1,57 @@
+namespace bloodpress
+
+pub fn native_class(name: str) -> bool {
+    match std.text.lower(name) {
+        "stdclass" | "exception" | "runtimeexception" | "wp_error" | "wp_user" | "wp_post" | "wp_term" | "wp_comment" | "wp_rest_response" => true
+        _ => false
+    }
+}
+
+/// Keep in sync with the native PHP and site dispatchers.
+pub fn intrinsic(name: str) -> bool {
+    match name {
+        "__" | "__return_empty_array" | "__return_empty_string" | "__return_false" => true
+        "__return_null" | "__return_true" | "__return_zero" | "_e" => true
+        "_ex" | "_n" | "_nx" | "_x" => true
+        "absint" | "add_action" | "add_editor_style" | "add_filter" => true
+        "add_option" | "add_theme_support" | "admin_url" | "apply_filters" => true
+        "apply_filters_ref_array" | "array_diff" | "array_filter" | "array_intersect" => true
+        "array_keys" | "array_map" | "array_values" | "basename" => true
+        "bloginfo" | "boolval" | "call_user_func" | "call_user_func_array" => true
+        "class_exists" | "constant" | "content_url" | "count" => true
+        "current_action" | "current_filter" | "current_theme_supports" | "current_user_can" => true
+        "define" | "defined" | "delete_option" | "determine_locale" => true
+        "did_action" | "did_filter" | "dirname" | "do_action" => true
+        "do_action_ref_array" | "doing_action" | "doing_filter" | "esc_attr" => true
+        "esc_attr__" | "esc_attr_e" | "esc_attr_x" | "esc_html" => true
+        "esc_html__" | "esc_html_e" | "esc_html_x" | "esc_textarea" => true
+        "esc_url" | "esc_url_raw" | "explode" | "func_get_args" => true
+        "func_num_args" | "function_exists" | "get_bloginfo" | "get_class" => true
+        "get_current_user_id" | "get_home_url" | "get_locale" | "get_option" => true
+        "get_registered_nav_menus" | "get_site_option" | "get_site_url" | "get_stylesheet" => true
+        "get_stylesheet_directory" | "get_stylesheet_directory_uri" | "get_stylesheet_uri" | "get_template" => true
+        "get_template_directory" | "get_template_directory_uri" | "get_theme_support" | "has_action" => true
+        "has_filter" | "home_url" | "implode" | "in_array" => true
+        "intval" | "is_admin" | "is_array" | "is_bool" => true
+        "is_int" | "is_integer" | "is_multisite" | "is_null" => true
+        "is_numeric" | "is_object" | "is_plugin_active" | "is_registered_sidebar" => true
+        "is_ssl" | "is_string" | "is_user_logged_in" | "is_wp_error" => true
+        "join" | "json_decode" | "json_encode" | "load_child_theme_textdomain" => true
+        "load_plugin_textdomain" | "load_theme_textdomain" | "ob_end_clean" | "ob_end_flush" => true
+        "ob_get_clean" | "ob_get_contents" | "ob_start" | "plugin_basename" => true
+        "plugin_dir_path" | "plugin_dir_url" | "plugins_url" | "register_activation_hook" => true
+        "register_deactivation_hook" | "register_nav_menu" | "register_nav_menus" | "register_sidebar" => true
+        "register_uninstall_hook" | "remove_action" | "remove_all_actions" | "remove_all_filters" => true
+        "remove_filter" | "remove_theme_support" | "rest_url" | "sanitize_text_field" => true
+        "sanitize_title" | "sanitize_url" | "serialize" | "site_url" => true
+        "sizeof" | "strlen" | "strpos" | "strtolower" => true
+        "strtoupper" | "strval" | "trailingslashit" | "translate" => true
+        "trim" | "unregister_nav_menu" | "unregister_sidebar" | "unserialize" => true
+        "untrailingslashit" | "update_option" | "wp_dequeue_script" | "wp_dequeue_style" => true
+        "wp_deregister_script" | "wp_deregister_style" | "wp_doing_ajax" | "wp_doing_cron" => true
+        "wp_enqueue_script" | "wp_enqueue_style" | "wp_is_serving_rest_request" | "wp_json_encode" => true
+        "wp_kses_post" | "wp_register_script" | "wp_register_style" | "wp_script_is" => true
+        "wp_strip_all_tags" | "wp_style_is" => true
+        _ => false
+    }
+}
