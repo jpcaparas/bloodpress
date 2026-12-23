@@ -129,6 +129,12 @@ pub fn Machine.template_api(mut vm: Machine, name: str, args: Val) -> Option<Val
             let base = if name.ends_with("_uri") { "${vm.site.base}/wp-content" } else { vm.content.clone() }
             text(url_join("$base/themes/$key",file))
         }
+        "wp_get_theme" => vm.theme_object(a.php_string())
+        "wp_get_themes" => {
+            let all=array()
+            for theme in themes(vm.site,vm.content) { all.put(theme.key,vm.make_theme(theme.key,theme_headers(theme))) }
+            all
+        }
         "is_child_theme" => boolean(vm.theme != vm.template)
         "wp_head" => { vm.theme_head()?; null() }
         "wp_body_open" => { vm.action("wp_body_open")?; vm.show_toolbar()?; null() }

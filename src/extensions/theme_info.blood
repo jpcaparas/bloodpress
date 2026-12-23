@@ -1,0 +1,94 @@
+namespace bloodpress
+
+pub fn theme_headers(theme: Extension) -> Val {
+    obj([("Name",text(theme.name)),("Version",text(theme.version)),("Description",text(theme.description)),
+        ("Author",text(theme.author)),("AuthorURI",text(theme.author_uri)),("ThemeURI",text(theme.uri)),
+        ("Template",text(theme.parent)),("TextDomain",text(theme.domain)),("Tags",strings(theme.tags)),
+        ("RequiresWP",text(theme.minimum)),("RequiresPHP",text(theme.php))]).php_array()
+}
+
+pub fn Machine.theme_object(mut vm: Machine, slug: str) -> Val needs { std.sys.Fs } {
+    let name=if slug.is_empty() { vm.theme.clone() } else { slug.clone() }
+    let key=if extension_path(name) { name } else { "" }
+    let info=array()
+    for item in themes(vm.site,vm.content) { if item.key==key { info=theme_headers(item); break } }
+    vm.make_theme(key,info)
+}
+
+pub fn Machine.make_theme(mut vm: Machine, key: str, move info: Val) -> Val {
+    let parent=if info.get("Template").truth() { info.str_at("Template") } else { key.clone() }
+    let fields=obj([("stylesheet",text(key)),("template",text(parent)),("headers",info),("theme_root",text("${vm.content}/themes"))])
+    vm.instance("WP_Theme",fields)
+}
+
+pub fn Machine.theme_method(mut vm: Machine, receiver: Val, key: str, args: Val) -> Val needs { PhpHost } fails { PhpError } {
+    let current=vm.deref(receiver)
+    let info=current.get("headers")
+    let slug=current.str_at("stylesheet")
+    let parent=current.str_at("template")
+    let arg=args.at(0).php_string()
+    let root=current.str_at("theme_root")
+    let uri="${vm.site.base}/wp-content/themes"
+    match key {
+        "exists" => boolean(info.has("Name"))
+        "errors" => if info.has("Name") { boolean(false) } else { vm.registration_error("theme_not_found","This theme is unavailable.") }
+        "parent" => if parent!=slug && extension_path(parent) { vm.theme_object(parent) } else { boolean(false) }
+        "display" | "get" | "offsetget" => {
+            if !info.has(arg) { return boolean(false) }
+            let value=info.get(arg)
+            if key!="display" || args.items.len()>1 && !args.at(1).truth() { return value }
+            if arg=="Tags" {
+                let labels: Vec<str>=[]
+                for tag in value.items { labels.push(esc(tag.php_string())) }
+                return text(std.text.join(labels,", "))
+            }
+            text(esc(value.php_string()))
+        }
+        "offsetexists" => boolean(info.has(arg))
+        "__tostring" => info.get("Name")
+        "get_stylesheet" => text(slug)
+        "get_template" => text(parent)
+        "get_theme_root" => text(root)
+        "get_theme_root_uri" => text(uri)
+        "get_stylesheet_directory" => text("$root/$slug")
+        "get_template_directory" => text("$root/$parent")
+        "get_stylesheet_directory_uri" => text("$uri/$slug")
+        "get_template_directory_uri" => text("$uri/$parent")
+        "get_file_path" | "get_file_uri" => {
+            let file=std.text.strip_prefix(arg,"/") ?? arg.clone()
+            if !file.is_empty() && !extension_path(file) { return text("") }
+            let dir=if file.is_empty() || (std.sys.Fs.exists("$root/$slug/$file") ?? false) { slug } else { parent }
+            text(url_join(if key.ends_with("uri") { "$uri/$dir" } else { "$root/$dir" },file))
+        }
+        "is_block_theme" => {
+            for theme in [slug,parent] {
+                if !extension_path(theme) { continue }
+                for folder in ["templates","block-templates"] {
+                    if std.sys.Fs.exists("$root/$theme/$folder/index.html") ?? false { return boolean(true) }
+                }
+            }
+            boolean(false)
+        }
+        _ => fail vm.error("Unknown method WP_Theme::$key")
+    }
+}
+
+test "Theme metadata comes from the installed child and its template" {
+    provide { std.sys.Host, NoSite } {
+        let tmp=std.r#test.TempDir.with_prefix("bp-theme-info")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let root=tmp.path()
+        std.sys.Fs.make_dir_all("$root/themes/child")?
+        std.sys.Fs.make_dir_all("$root/themes/paper/templates")?
+        std.sys.write_text("$root/themes/child/style.css","/* Theme Name: Type & Ink\nTemplate: paper\nVersion: 1.7\n*/")?
+        std.sys.write_text("$root/themes/paper/style.css","/* Theme Name: Paper */")?
+        std.sys.write_text("$root/themes/paper/templates/index.html","<main></main>")?
+        let vm=Machine.for_site(Site {},Request {},Config {content:root.clone()})
+        let values=vm.run_source(r#"<?php
+            $item=wp_get_theme("child");
+            return [$item->display("Name"),$item->get("Version"),$item->parent()->get_stylesheet(),
+                $item->is_block_theme(),wp_get_theme("absent")->exists()];
+        "#,"themes.php")?
+        assert values.json()==r#"["Type &amp; Ink","1.7","paper",true,false]"#
+    }
+}

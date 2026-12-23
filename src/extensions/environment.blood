@@ -79,7 +79,9 @@ pub fn Machine.environment_api(mut vm: Machine, name: str, args: Val) -> Option<
             let id=vm.get_global("blog_id")
             uint(if id.truth() { number(id.data) } else { 1 })
         }
-        "get_current_network_id" => uint(1)
+        "get_main_network_id" | "get_main_site_id" | "get_current_network_id" => uint(1)
+        "ms_is_switched" => boolean(vm.get_global("_wp_switched_stack").truth())
+        "is_main_network" | "is_main_site" => boolean(!args.at(0).truth() || args.at(0).int()==1)
         "is_network_admin" => boolean(vm.req.admin() && vm.req.path.starts_with("/wp-admin/network/"))
         "is_user_admin" => boolean(vm.req.admin() && vm.req.path.starts_with("/wp-admin/user/"))
         "is_blog_admin" => boolean(vm.req.admin() && !vm.req.path.starts_with("/wp-admin/network/") && !vm.req.path.starts_with("/wp-admin/user/"))

@@ -9,7 +9,7 @@ pub fn intrinsic_interface(name: str) -> bool {
 
 pub fn native_class(name: str) -> bool {
     match std.text.lower(name) {
-        "wp" | "wp_rewrite" => true
+        "wp" | "wp_rewrite" | "wp_theme" => true
         "datetime" | "datetimeimmutable" | "datetimezone" => true
         "arrayiterator" | "arrayobject" | "wpdb" | "closure" | "generator" | "stdclass" | "exception" | "runtimeexception" | "wp_error" | "wp_role" | "wp_roles" | "wp_post_type" | "wp_taxonomy" | "wp_screen" | "wp_block_type" | "wp_filesystem_base" | "wp_filesystem_direct" | "wp_query" | "wp_user" | "wp_post" | "wp_term" | "wp_comment" | "wp_image_editor" | "wp_rest_controller" | "wp_rest_response" | "wp_rest_server" | "wp_rest_request" | "wp_admin_bar" | "wp_widget" | "wp_widget_factory" | "wp_http" | "wp_http_response" => true
         _ => intrinsic_interface(name) || !exception_parent(name).is_empty()
@@ -19,6 +19,9 @@ pub fn native_class(name: str) -> bool {
 /// Keep in sync with the native PHP and site dispatchers.
 pub fn intrinsic(name: str) -> bool {
     match name {
+        "wp_get_theme" | "wp_get_themes" | "wp_parse_auth_cookie" | "wp_get_session_token" => true
+        "is_main_site" | "is_main_network" | "get_main_site_id" | "get_main_network_id" => true
+        "ms_is_switched" => true
         "wp_enqueue_media" => true
         "settings_errors" | "add_settings_error" | "get_settings_errors" => true
         "get_user_by" | "email_exists" | "username_exists" => true

@@ -26,6 +26,23 @@ pub fn Machine.user_api(mut vm: Machine, name: str, args: Val) -> Option<Val> ne
             }
             if name.starts_with("the_") { vm.echo_text(label)? } else { text(label) }
         }
+        "wp_get_session_token" => text(vm.req.token)
+        "wp_parse_auth_cookie" => {
+            // Parsing a value never establishes a user. Authentication and
+            // capability checks use only the verified request session.
+            let scheme=if b.truth() { b.data.clone() } else if vm.site.secure() { "secure_auth" } else { "auth" }
+            let constant=match scheme {
+                "auth" => "AUTH_COOKIE"
+                "secure_auth" => "SECURE_AUTH_COOKIE"
+                "logged_in" => "LOGGED_IN_COOKIE"
+                _ => return .Some(boolean(false))
+            }
+            let value=if a.truth() { a.php_string() } else { vm.get_global("_COOKIE").str_at(vm.constants.str_at(constant)) }
+            let fields=value.split("|")
+            if fields.len()!=4 { return .Some(boolean(false)) }
+            obj([("username",text(fields[0])),("expiration",text(fields[1])),("token",text(fields[2])),
+                ("hmac",text(fields[3])),("scheme",text(scheme))]).php_array()
+        }
         "username_exists" | "email_exists" => {
             let field=if name=="username_exists" { "login" } else { "email" }
             let found=find_account(field,a.php_string()) ?? fail vm.error("Could not look up account")
