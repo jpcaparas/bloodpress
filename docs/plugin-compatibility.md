@@ -27,6 +27,21 @@ At the multibyte text checkpoint, 275 names had native dispatch in
 Bloodpress, covering 15,337 call sites. This count does not test arguments, return
 values or side effects. It excludes methods and indirect calls.
 
+## Browser activation
+
+The first browser run used a fresh demo for each plugin. Six reached an
+active Plugins row with working dashboard and post list. Akismet broke
+desk startup. Contact Form 7 and Yoast requested core include files.
+WP Super Cache requested the HTTP client. Some Advanced Custom Fields
+menu links went to the wrong address. These are separate checks from
+CLI startup.
+
+Desk recovery was exercised with Akismet's startup error and a local
+test plugin that failed in admin initialization, the footer or the
+deactivation callback. Each case left native screens usable. The signed
+recovery control removed the test plugin. An unsigned submission returned
+403. A recovery notice counts as a failure of that extension workflow.
+
 ## Repeating the startup check
 
 Use a fresh demo file and a private content directory for each plugin.

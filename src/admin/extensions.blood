@@ -8,10 +8,10 @@ priv fn extension_caption(ext: Extension) -> str {
     std.text.join(details," · ")
 }
 
-priv fn extension_action(ext: Extension, req: Request, keys: SigningKeys) -> str {
+priv fn extension_action(ext: Extension, req: Request, keys: SigningKeys, recovery: bool) -> str {
     if ext.active && ext.theme { return "" }
-    let verb = if ext.theme { "switch-theme" } else if ext.active { "deactivate" } else { "activate" }
-    let label = if ext.theme { "Use theme" } else if ext.active { "Deactivate" } else { "Activate" }
+    let verb = if ext.theme { "switch-theme" } else if recovery && ext.active { "deactivate-safe" } else if ext.active { "deactivate" } else { "activate" }
+    let label = if ext.theme { "Use theme" } else if recovery && ext.active { "Deactivate without hooks" } else if ext.active { "Deactivate" } else { "Activate" }
     let nonce = keys.nonce_value(req,"$verb-${ext.key}",(req.now/1000000000).to_u64())
     let style = if ext.active { "" } else { " primary" }
     let out = "<form method=\"post\"><input type=\"hidden\" name=\"action\" value=\"$verb\">"
@@ -46,12 +46,14 @@ pub fn Machine.manage_extensions(mut vm: Machine, keys: SigningKeys) -> http.Res
         for ext in entries {
             if ext.key != key { continue }
             if theme && verb == "switch-theme" { vm.switch_theme(ext)? }
-            else if !theme && (verb == "activate" || verb == "deactivate") {
+            else if !theme && (verb == "activate" || verb == "deactivate" || (verb=="deactivate-safe" && vm.skip_plugins && ext.active)) {
                 if (try vm.plugin_status(key,verb=="activate")) is .Err(problem) {
                     let body=desk_start(vm.site,vm.req,section,label)?
                     let file=std.path.file_name(problem.file) ?? "extension"
                     body.push("<h1>${esc(ext.name)}</h1><p class=\"notice\" role=\"alert\">The extension could not finish this change.</p>")
-                    body.push("<p>${esc(file)} (${problem.line}) · ${esc(problem.detail)}</p><a href=\"${esc(base)}\">Return to plugins</a></main></div></body></html>")
+                    body.push("<p>${esc(file)} (${problem.line}) · ${esc(problem.detail)}</p>")
+                    if verb=="deactivate" { body.push(extension_action(ext,vm.req,keys,true)) }
+                    body.push("<a href=\"${esc(base)}\">Return to plugins</a></main></div></body></html>")
                     return html(422,body)
                 }
             }
@@ -62,7 +64,7 @@ pub fn Machine.manage_extensions(mut vm: Machine, keys: SigningKeys) -> http.Res
     }
     let out = desk_start(vm.site,vm.req,section,label)?
     let q = vm.req.get("s")
-    let status = vm.req.param("status","all")
+    let status = vm.req.param("plugin_status",vm.req.param("status","all"))
     out.push("<h1>$label</h1>")
     if vm.req.get("updated") == "1" { out.push("<p class=\"notice\" role=\"status\">${if theme { "Theme selected." } else { "Plugin status saved." }}</p>") }
     out.push("<div class=\"tools\"><nav class=\"filters\">")
@@ -85,7 +87,7 @@ pub fn Machine.manage_extensions(mut vm: Machine, keys: SigningKeys) -> http.Res
         out.push("<div class=\"ext-info\"><div><h2>${esc(ext.name)}</h2>")
         if ext.active { out.push("<span class=\"status approved\">Active</span>") }
         out.push("</div><p class=\"source\">${extension_caption(ext)}</p><p>${esc(strip_tags(ext.description))}</p></div>")
-        out.push(extension_action(ext,vm.req,keys))
+        out.push(extension_action(ext,vm.req,keys,vm.skip_plugins))
         out.push("</article>")
         rendered += 1
     }

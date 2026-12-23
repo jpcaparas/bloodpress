@@ -1,0 +1,88 @@
+namespace bloodpress
+
+/// Resolve errors in a plugin's included files to the entry shown on
+/// the Plugins screen. Compare whole directory names, including the slash.
+priv fn plugin_owner(path: str, entries: Vec<Extension>) -> str {
+    for entry in entries {
+        if entry.key==path { return entry.name.clone() }
+    }
+    for entry in entries {
+        if !entry.active || !entry.key.contains("/") { continue }
+        if path.starts_with("${entry.slug()}/") { return entry.name.clone() }
+    }
+    path.split("/")[0].clone()
+}
+
+priv fn failure_label(site: Site, cfg: Config, file: str) -> str needs { std.sys.Fs } {
+    let root=std.path.normalize(cfg.content)
+    let path=std.path.normalize(file)
+    if (try std.text.strip_prefix(path,"$root/plugins/")) is .Ok(relative) {
+        return plugin_owner(relative,plugins(site,root))
+    }
+    for group in ["themes","mu-plugins"] {
+        if (try std.text.strip_prefix(path,"$root/$group/")) is .Ok(relative) {
+            return relative.split("/")[0].clone()
+        }
+    }
+    std.path.file_name(path) ?? "An extension"
+}
+
+priv fn recovery_notice(site: Site, req: Request, label: str, line: u64) -> str {
+    let out="<div class=\"notice\" role=\"alert\"><strong>${esc(label)}</strong> stopped while loading this screen. "
+    out.push("Bloodpress opened it with extensions paused for this request.")
+    if req.can("activate_plugins") {
+        if line>0 { out.push(" The failure was on line $line. Details are in the server log.") }
+        out.push(" <a href=\"${esc(site.base)}/wp-admin/plugins.php\">Manage plugins</a>")
+    }
+    out.push("</div>")
+    out
+}
+
+/// Discard all partial PHP output, headers and hooks. Never replay a
+/// submitted form. The sole write here is a signed deactivation whose
+/// handler has not yet run. The regular capability and nonce checks apply.
+pub fn recovery_page(raw: http.Request, site: Site, req: Request, cfg: Config, keys: SigningKeys, problem: PhpError, starting: bool) -> http.Response needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Stdio } fails { DbError, PhpError } {
+    if req.path=="/wp-admin/admin-ajax.php" || (!req.admin() && req.path!="/wp-login.php") { fail problem.clone() }
+    std.sys.Stdio.eprintln("${problem.file}:${problem.line}: ${problem.detail}")
+    if req.path=="/wp-login.php" {
+        if !starting { fail problem.clone() }
+        return private_page(login_page(raw,req,site,keys)?).with_header("Referrer-Policy","no-referrer")
+    }
+    if req.user_id==0 { return private_page(sign_in_redirect(raw,site)) }
+    if !req.can("read") { return private_page(html(403,"This account cannot open the desk.")) }
+    let label=failure_label(site,cfg,problem.file)
+    let notice=recovery_notice(site,req,label,problem.line)
+    let vm=Machine.for_site(site,req,cfg)
+    vm.skip_plugins=true
+    let plugins=req.path=="/wp-admin/plugins.php"
+    let disable=plugins && starting && req.method is .Post && req.get("action")=="deactivate"
+    if !disable && (!req.is_read() || req.has("page") || req.has("action") && req.path!="/wp-admin/post.php") {
+        let screen=desk_start(site,req,"","Extension error")?
+        screen.push(notice)
+        screen.push("<h1>This action stopped</h1><p>Check the site before trying again.</p>")
+        let page=desk_finish(screen)
+        page.status=500
+        return private_page(page)
+    }
+    let page=if plugins || req.path=="/wp-admin/themes.php" {
+        vm.manage_extensions(keys)?
+    } else { admin_page(site,req,keys,mut vm)? }
+    if page.status==200 {
+        if std.mem.replace(mut page.body,.Empty) is .Text(document) {
+            let marker="<main class=\"workspace\">"
+            page.body=.Text(document.replace(marker,"$marker$notice"))
+        }
+    }
+    private_page(page)
+}
+
+test "Recovery names the plugin that owns an included file without matching a sibling prefix" {
+    let list=[Extension {key:"notes.php",name:"Journal",active:true},
+        Extension {key:"post/main.php",name:"Post",active:true},
+        Extension {key:"posts/open.php",name:"Notebook",active:true}]
+    assert plugin_owner("notes.php",list)=="Journal"
+    assert plugin_owner("posts/inc/desk.php",list)=="Notebook"
+    assert plugin_owner("poster/editor.php",list)=="poster"
+    let note=recovery_notice(Site {},Request {user_id:3,caps:["read"]},"<broken>",42)
+    assert note.contains("&lt;broken&gt;") && !note.contains("plugins.php") && !note.contains("42")
+}

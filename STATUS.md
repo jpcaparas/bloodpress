@@ -154,7 +154,7 @@ PHP handles error callbacks, shutdown actions and output filtering.
 The memory counters report Linux process RSS and the high-water mark.
 The PHP environment is per request and does not inherit server secrets.
 Eight of the ten extensions in the plugin checks activated and started on
-SQLite. Akismet's registered widget rendered a saved count. The widget
+SQLite from the CLI. The first browser check found six usable activations. Akismet's registered widget rendered a saved count. The widget
 factory supports numbered sidebar settings and PHP rendering callbacks.
 Contact Form 7 created its initial form, displayed field errors and accepted
 a browser submission. PHP mail uses the local outbox. No delivery takes
@@ -196,8 +196,12 @@ responses, errors and namespace discovery.
 Activation runs a clean public startup through `wp_loaded` before saving
 the plugin list. This catches failures during initialization. It cannot undo
 all side effects of activation hooks or exercise page-specific callbacks.
-Missing calls can end a request with a server-side diagnostic. Use trusted
-local code only.
+If PHP stops while opening a native desk screen, Bloodpress discards
+partial output, logs the error and opens the screen with extension hooks
+paused for that request. The notice identifies the extension when its file
+is known. Administrators can deactivate a broken plugin without running
+its hooks. Plugin pages, AJAX and public requests can still fail. Recovery
+does not roll back earlier writes. Use trusted local code only.
 
 ## Next
 

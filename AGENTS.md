@@ -34,8 +34,9 @@ or [classic theme](.agents/skills/write-theme/SKILL.md) walkthrough.
 Use `bin/bloodpress --help` for available commands. Prefix site commands
 with `--demo` to use demo settings. Install only trusted extensions.
 The Plugins and Themes screens list local files and change the active set.
-Activation checks public startup before saving the list. Page-specific errors
-can still occur. Extensions run in the same process as the CMS. If one stops the site
+Activation checks public startup before saving the list. If a plugin fails on
+the desk, open Plugins and choose **Deactivate without hooks** when offered.
+Extensions run in the same process as the CMS. If one stops the site
 from loading, set `BP_SKIP_PLUGINS=1` or `BP_SKIP_THEMES=1` while recovering.
 
 ## Where to work
