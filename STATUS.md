@@ -177,8 +177,10 @@ Custom field registration, the request-local object cache and secondary
 `WP_Query` loops share the site's post and metadata stores. Advanced Custom
 Fields 6.8.13.1 saved local group values on SQLite and updated them through
 the native REST posts endpoint. Additional REST fields support read and
-update callbacks on core resources. The collection editor also saved a new group and its text field through the browser.
-The main post editor still needs the extension panels.
+update callbacks on core resources. The browser saved two groups through
+the collection editor, then stored both fields on a post. The main editor
+uses a signed form for plugin panels. Query filters can narrow secondary
+post selects, including lookups by the key of a particular field.
 PHP handles error callbacks, shutdown actions and output filtering.
 The memory counters report Linux process RSS and the high-water mark.
 The PHP environment is per request and does not inherit server secrets.
@@ -186,7 +188,8 @@ All ten extensions in the plugin checks activated and started on SQLite
 from the CLI and the Plugins screen. All forty public home, overview,
 Plugins and Posts checks returned 200. Yoast’s eleven local menu
 destinations opened. Its production-mode setup wizard finished SEO and link
-indexing on SQLite. Two links returned outbound redirects. The browser
+indexing on SQLite. Editing a post refreshed its public metadata.
+Two links returned outbound redirects. The browser
 rejected a certificate on the vendor site. See the
 [workflow checks](docs/plugin-compatibility.md) for the scope of each result.
 The browser implements subsets of the DOM, component, state and translation

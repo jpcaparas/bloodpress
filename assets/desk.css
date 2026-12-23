@@ -346,6 +346,10 @@ tbody tr:hover {background:#fff7f2}
 }
 
 /* Shared admin markup used by installed extensions. */
+.collection-editor #post-body-content > #titlediv {margin-block:1.5rem}
+.collection-editor #post-body-content > #titlediv label {display:block; margin-bottom:.5rem}
+.collection-editor #post-body-content > #titlediv input {font-size:1.2rem}
+.collection-editor #submitdiv.controls {margin-top:24px; justify-content:end; flex-wrap:wrap}
 .extension-page {min-width:0; overflow-wrap:anywhere}
 .extension-page .subsubsub {display:flex; flex-wrap:wrap; align-items:baseline; gap:.6em; padding:0; list-style:none; color:var(--muted)}
 .extension-page .subsubsub a {display:inline-block; margin-right:.6em; color:var(--red)}

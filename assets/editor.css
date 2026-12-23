@@ -67,7 +67,7 @@
 .block.heading .prose {font-size:1.95rem; letter-spacing:-.025em; line-height:1.25; min-height:1.2em}
 .block.quote {padding-left:21px; border-left:3px solid var(--red)}
 .quote .prose {font-size:1.53rem; font-style:italic; line-height:1.4}
-.sheet textarea:not(#title),.sheet input {font:14px/1.6 ui-monospace,monospace}
+.sheet textarea:not(#title,.extension-panels *),.sheet input:not(.extension-panels *) {font:14px/1.6 ui-monospace,monospace}
 .block textarea,.sheet #source {resize:vertical; min-height:90px; background:var(--paper); border-color:var(--rule)}
 .sheet #source {margin-top:22px; min-height:280px}
 .block.list textarea {font:1.2rem/1.6 Georgia,serif; min-height:75px}
@@ -80,6 +80,17 @@
 #block-types {display:grid; grid-template-columns:repeat(auto-fit,minmax(100px,1fr)); margin-top:10px; padding:9px; border:1px solid var(--rule); border-radius:8px}
 #block-types button {padding:11px 5px; font-size:.93rem; border-radius:5px}
 #block-types button:hover {background:var(--blush)}
+.extension-panels {margin-top:32px; font-family:system-ui,sans-serif; overflow-wrap:anywhere}
+.extension-panels .postbox {
+  background:white; border:1px solid var(--rule); border-radius:10px;
+  margin-bottom:20px; padding:0; min-width:0;
+}
+.extension-panels .postbox > .hndle {
+  padding:15px 18px; font-size:1.05rem; margin:0;
+  background:var(--paper); border-radius:9px 9px 0 0; border-bottom:1px solid var(--rule);
+}
+.extension-panels .inside {padding:16px 18px; font-size:.94rem}
+.extension-panels .inside :is(input,select,textarea) {max-width:100%}
 #word-count {font-size:.84rem; color:var(--muted); margin-top:38px; border-top:1px solid var(--rule); padding-top:16px}
 #error {margin-inline:22px}
 @media(max-width:1060px) {

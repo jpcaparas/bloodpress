@@ -99,7 +99,9 @@ Compose secrets directory private.
 - `src/admin/` serves the desk using `assets/desk.css` and `assets/desk.js`.
   Small forms use the authenticated REST helper in `desk.js`.
   The editor keeps its block codec in `assets/block-codec.js` and its controls
-  in `assets/editor.js`. The image dialog lives in `assets/media-picker.js`.
+  in `assets/editor.js`. Signed PHP edit forms use `src/admin/panels.blood`
+  and `src/admin/collection_editor.blood`. The image dialog lives in
+  `assets/media-picker.js`.
   Extension scripts use the original adapters in `assets/extension-dom.js`,
   `assets/element.js`, `assets/component-api.js` and `assets/extension-api.js`.
   Open the local test pages in `parity/browser/` to check those in a browser.
