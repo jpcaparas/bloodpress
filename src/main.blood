@@ -40,7 +40,9 @@ priv fn dispatch(raw: http.Request, cfg: Config, reg: Registry, keys: SigningKey
         }
         return private_page(admin_page(site,req)?)
     }
-    front(req, site, mut vm)?
+    let page = front(req, site, mut vm)?
+    if site.option("blog_public") == "0" { return page.with_header("X-Robots-Tag","noindex, nofollow") }
+    page
 }
 
 priv fn handle_http(raw: http.Request, cfg: Config, reg: Registry, keys: SigningKeys) -> http.Response needs { std.sys.Net, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { DbError, PhpError } {
@@ -85,7 +87,9 @@ pub fn main() -> u8 {
                         std.sys.Stdio.eprintln("Select a new site database and set BP_WRITE=1 for installation.")
                         return 1
                     }
-                    cfg.setup = true
+                    let state = if cfg.sqlite.is_empty() { provide { MySQL(cfg) } { install_state()? } }
+                        else { provide { SQLite(cfg) } { install_state()? } }
+                    cfg.setup = !(state is .Existing)
                     if cfg.url.is_empty() { cfg.url = "http://127.0.0.1:$port" }
                     cfg.url = no_slash(cfg.url)
                     std.sys.Stdio.eprintln("Site setup at ${cfg.url}/wp-admin/install.php")
