@@ -10,6 +10,12 @@ pub fn native_class(name: str) -> bool {
 /// Keep in sync with the native PHP and site dispatchers.
 pub fn intrinsic(name: str) -> bool {
     match name {
+        "max" | "min" | "bindec" | "octdec" => true
+        "hexdec" | "decbin" | "decoct" | "dechex" => true
+        "floor" | "ceil" | "round" | "number_format" => true
+        "intdiv" | "abs" | "sqrt" | "pow" => true
+        "is_nan" | "is_finite" | "is_infinite" | "mt_getrandmax" => true
+        "getrandmax" | "mt_rand" | "rand" | "random_int" => true
         "bin2hex" | "hex2bin" | "base64_encode" | "base64_decode" => true
         "md5" | "sha1" | "hash" | "hash_hmac" => true
         "md5_file" | "sha1_file" | "hash_file" | "hash_equals" => true

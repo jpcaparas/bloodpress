@@ -70,7 +70,11 @@ pub fn Val.int(v: Val) -> i64 {
     n
 }
 
-pub fn real(x: f64) -> Val { Val { kind:.Real, data:"$x" } }
+pub fn real(x: f64) -> Val {
+    let value="$x"
+    let data=if !x.is_finite() { std.text.upper(value) } else { std.text.strip_suffix(value,".0") ?? value.clone() }
+    Val { kind:.Real, data }
+}
 
 pub fn php_numeric(s: str) -> Val {
     if s.len() > 1 && s.starts_with("0") {

@@ -54,7 +54,8 @@ pub fn php_format(pattern: str, args: Val) -> Option<str> {
             }
             100 | 117 => "${v.int()}"
             99 => std.text.from_scalar((v.int() & 255).to_u32())
-            102 | 70 | 103 | 71 => "${v.float()}"
+            102 | 70 => std.text.fmt_f64_fixed_ties_even(v.float(),if precision==16777216 { 6 } else { precision })
+            103 | 71 => "${v.float()}"
             _ => return .None
         }
         if plus && code != 115 && !value.starts_with("-") { value = "+$value" }

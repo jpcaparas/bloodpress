@@ -1,0 +1,155 @@
+namespace bloodpress
+
+priv fn number_in_base(s: str, base: u64) -> Val {
+    let n: u64=0
+    let beyond: f64=0.0
+    for i in 0..s.len() {
+        let d=std.enc.hex_nibble(s.byte(i)) ?? continue
+        if d.to_u64()>=base { continue }
+        if beyond>0.0 || n>(9223372036854775807u64-d.to_u64())/base {
+            if beyond==0.0 { beyond=n.to_f64() }
+            beyond=beyond*base.to_f64()+d.to_u64().to_f64()
+        } else { n=n*base+d.to_u64() }
+    }
+    if beyond==0.0 { uint(n) } else { real(beyond) }
+}
+
+priv fn integer_digits(n: i64, base: u64) -> str {
+    let digits="0123456789abcdef"
+    let x=n.to_u64()
+    let s=""
+    loop {
+        let digit=x%base
+        s="${digits[digit..digit+1]}$s"
+        x/=base
+        if x==0 { break }
+    }
+    s
+}
+
+priv fn rounded(value: f64, precision: i64, mode: i64) -> f64 {
+    if value==0.0 || !value.is_finite() || precision>308 { return value }
+    if precision< -308 { return 0.0 }
+    let scale=10.0f64.pow(precision.abs().to_f64())
+    let scaled=if precision<0 { value.abs()/scale } else { value.abs()*scale }
+    if scaled>=1e16 { return value }
+    let whole=scaled.floor()
+    let fraction=scaled-whole
+    // Decimal halfway values can land a fraction of an ulp below .5
+    // after multiplication. Check the original value before rounding.
+    let midpoint=if precision<0 { (whole+0.5)*scale } else { (whole+0.5)/scale }
+    let up=if fraction==0.5 || value.abs()==midpoint {
+        match mode {
+            2 => false
+            3 => whole.to_i64()%2!=0
+            4 => whole.to_i64()%2==0
+            _ => true
+        }
+    } else { fraction>0.5 }
+    let result=if up { whole+1.0 } else { whole }
+    if value<0.0 { result= -result }
+    if precision<0 { result*scale } else { result/scale }
+}
+
+pub fn decimal_format(value: f64, places: i64, point: str, group: str) -> str {
+    let n=rounded(value,places,1)
+    let count=if places<=0 { 0u64 } else { std.num.min(places.to_u64(),1024) }
+    let digits=std.text.fmt_f64_fixed(n.abs(),count)
+    let end=digits.find(".") ?? digits.len()
+    let out=if n<0.0 { "-" } else { "" }
+    for i in 0..end {
+        if i>0 && (end-i)%3==0 { out.push(group) }
+        out.push(digits[i..i+1])
+    }
+    if end<digits.len() {
+        out.push(point)
+        out.push(digits[end+1..digits.len()])
+        if count>18 { out.push(std.text.repeat("0",count-18)) }
+    }
+    out
+}
+
+pub fn Machine.numeric_api(vm: Machine, name: str, args: Val) -> Option<Val> needs { std.sys.Random } fails { PhpError } {
+    let result=match name {
+        "max" | "min" => {
+            let values=if args.items.len()==1 { args.at(0) } else { args.clone() }
+            if values.items.is_empty() { fail vm.error("An empty collection has no $name value") }
+            let best: u64=0
+            for i in 1..values.items.len() {
+                let cmp=php_compare(values.items[i],values.items[best])
+                if name=="max" && cmp>0 || name=="min" && cmp<0 { best=i }
+            }
+            values.at(best)
+        }
+        "bindec" => number_in_base(args.at(0).php_string(),2)
+        "octdec" => number_in_base(args.at(0).php_string(),8)
+        "hexdec" => number_in_base(args.at(0).php_string(),16)
+        "decbin" => text(integer_digits(args.at(0).int(),2))
+        "decoct" => text(integer_digits(args.at(0).int(),8))
+        "dechex" => text(integer_digits(args.at(0).int(),16))
+        "floor" => real(args.at(0).float().floor())
+        "ceil" => real(args.at(0).float().ceil())
+        "round" => real(rounded(args.at(0).float(),args.at(1).int(),args.at(2).int()))
+        "number_format" => {
+            let point=if args.at(2).kind is .Null { "." } else { args.at(2).php_string() }
+            let group=if args.at(3).kind is .Null { "," } else { args.at(3).php_string() }
+            if point.len()+group.len()>32768 { fail vm.error("Number separator length exceeded") }
+            text(decimal_format(args.at(0).float(),args.at(1).int(),point,group))
+        }
+        "intdiv" => {
+            let a=args.at(0).int()
+            let b=args.at(1).int()
+            if b==0 || b== -1 && a==std.i64.MIN { fail vm.error("Invalid integer division") }
+            integer(a/b)
+        }
+        "abs" => {
+            let a=args.at(0)
+            if a.kind is .Real || a.data.contains(".") || a.int()==std.i64.MIN { real(a.float().abs()) }
+            else { integer(a.int().abs()) }
+        }
+        "sqrt" => real(args.at(0).float().sqrt())
+        "pow" => {
+            let a=args.at(0)
+            let b=args.at(1)
+            if a.kind is .Int && b.kind is .Int && b.int()>=0 && b.int()<=63 {
+                let n: i64=1
+                for _ in 0..b.int().to_u64() {
+                    n=n.checked_mul(a.int()) ?? return .Some(real(a.float().pow(b.float())))
+                }
+                integer(n)
+            } else { real(a.float().pow(b.float())) }
+        }
+        "is_nan" => boolean(args.at(0).float().is_nan())
+        "is_finite" => boolean(args.at(0).float().is_finite())
+        "is_infinite" => {
+            let x=args.at(0).float()
+            boolean(!x.is_finite() && !x.is_nan())
+        }
+        "mt_getrandmax" | "getrandmax" => uint(2147483647)
+        "mt_rand" | "rand" | "random_int" => {
+            let lo=args.at(0).int()
+            let hi=if args.items.is_empty() { 2147483647i64 } else { args.at(1).int() }
+            if hi<lo && name=="rand" { let prev=lo; lo=hi; hi=prev }
+            if hi<lo { fail vm.error("Maximum is smaller than minimum") }
+            let distance=hi.checked_sub(lo) ?? fail vm.error("Integer range too large")
+            let span=distance.to_u64()+1
+            if span==0 { fail vm.error("Integer range too large") }
+            let offset=std.rand.below(std.rand.Bound(span)) ?? fail vm.error("Random source unavailable")
+            integer(lo+offset.to_i64())
+        }
+        _ => return .None
+    }
+    .Some(result)
+}
+
+test "PHP extrema, number formats, rounding rules, random ranges and bases" {
+    provide { std.sys.Host, NoSite } {
+        let vm=Machine.new()
+        let output=vm.run_source(r#"<?php
+            return [min([4,7,-2]),max("0","3",1),round(2.675,2),round(2.5,0,PHP_ROUND_HALF_EVEN),round(-1.5,0,PHP_ROUND_HALF_DOWN),
+             number_format(3852.5149,2,',',' '),number_format(-13285,-2),number_format(-0.001,2),hexdec('fef'),dechex(-1),bindec("10110"),octdec("77"),
+             intdiv(-8,3),abs(-123),ceil(2.1),floor(-2.5),pow(3,4),sqrt(9),is_finite(4),mt_rand(1,1),sprintf('%.2f',4.5)];
+        "#,"numbers.php")?
+        assert output.json()==r#"[-2,"3",2.68,2,-1,"3 852,51","-13,300","0.00",4079,"ffffffffffffffff",22,63,-2,123,3,-3,81,3,true,1,"4.50"]"#
+    }
+}
