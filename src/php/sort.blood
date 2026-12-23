@@ -1,0 +1,153 @@
+namespace bloodpress
+
+priv fn natural_order(a: str, b: str) -> i64 {
+    let i: u64=0
+    let j: u64=0
+    while i<a.len() && j<b.len() {
+        while i<a.len() && a.byte(i)<=32 { i+=1 }
+        while j<b.len() && b.byte(j)<=32 { j+=1 }
+        if i==a.len() || j==b.len() { break }
+        if std.text.is_ascii_digit(a.byte(i)) && std.text.is_ascii_digit(b.byte(j)) {
+            let left=i
+            let right=j
+            while i<a.len() && std.text.is_ascii_digit(a.byte(i)) { i+=1 }
+            while j<b.len() && std.text.is_ascii_digit(b.byte(j)) { j+=1 }
+            if a.byte(left)!=48 && b.byte(right)!=48 && i-left!=j-right { return if i-left<j-right { -1 } else { 1 } }
+            for k in 0..std.num.min(i-left,j-right) {
+                if a.byte(left+k)!=b.byte(right+k) { return if a.byte(left+k)<b.byte(right+k) { -1 } else { 1 } }
+            }
+            if i-left!=j-right { return if i-left<j-right { -1 } else { 1 } }
+        } else {
+            if a.byte(i)!=b.byte(j) { return if a.byte(i)<b.byte(j) { -1 } else { 1 } }
+            i+=1
+            j+=1
+        }
+    }
+    if i<a.len() { 1 } else if j<b.len() { -1 } else { 0 }
+}
+
+pub fn php_sort_order(a: Val, b: Val, flags: i64) -> i64 {
+    let kind=flags&7
+    if kind==0 { return php_compare(a,b) }
+    if kind==1 {
+        let x=a.float()
+        let y=b.float()
+        return if x==y { 0 } else if x<y { -1 } else { 1 }
+    }
+    let left=a.php_string()
+    let right=b.php_string()
+    if (flags&8)!=0 { left=std.text.ascii_lower_str(left); right=std.text.ascii_lower_str(right) }
+    if kind==6 { return natural_order(left,right) }
+    if left==right { 0 } else if left<right { -1 } else { 1 }
+}
+
+/// Sort only the indices, keeping the input immutable until the last
+/// comparison. Choosing the left run on ties preserves insertion order.
+pub fn Machine.sorted_indices(mut vm: Machine, list: Val, keys: bool, flags: i64, callback: Val, descending: bool) -> Vec<u64> needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+    let size=list.items.len()
+    let order: Vec<u64>=[]
+    for i in 0..size { order.push(i) }
+    let width: u64=1
+    while width<size {
+        let merged: Vec<u64>=[]
+        let start: u64=0
+        while start<size {
+            let middle=std.num.min(start+width,size)
+            let end=std.num.min(middle+width,size)
+            let left=start
+            let right=middle
+            while left<middle || right<end {
+                let take_left=if right==end { true } else if left==middle { false } else {
+                    let i=order[left]
+                    let j=order[right]
+                    let a=if keys { php_index(list.keys[i]) } else { list.at(i) }
+                    let b=if keys { php_index(list.keys[j]) } else { list.at(j) }
+                    let cmp=if callback.kind is .Null { php_sort_order(a,b,flags) }
+                        else { vm.invoke(callback,arr([a,b]))?.int() }
+                    if descending { cmp>=0 } else { cmp<=0 }
+                }
+                if take_left { merged.push(order[left]); left+=1 }
+                else { merged.push(order[right]); right+=1 }
+            }
+            start=end
+        }
+        order=merged
+        width*=2
+    }
+    order
+}
+
+priv fn Machine.walk_array(mut vm: Machine, fields: Val, cb: Val, extra: Val, recursive: bool, depth: u64) -> Val needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+    if depth>64 { fail vm.error("Nested array is too deep to traverse") }
+    let result=fields.clone()
+    for i in 0..fields.items.len() {
+        if recursive && fields.items[i].kind is .Array {
+            result.items[i]=vm.walk_array(fields.items[i],cb,extra,true,depth+1)?
+        } else {
+            let id=vm.cell(fields.at(i))
+            let values=arr([fields.at(i),php_index(fields.keys[i])])
+            for item in extra.items { values.push(item.clone()) }
+            let _=vm.dispatch_call(cb,Arguments {items:values,references:[id,0]})?
+            result.items[i]=vm.cells[id].clone()
+        }
+        if !(vm.flow is .Normal) { break }
+    }
+    result
+}
+
+pub fn Machine.sort_api(mut vm: Machine, name: str, args: Arguments) -> Option<Val> needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+    match name {
+        "strnatcmp" | "strnatcasecmp" => return .Some(integer(php_sort_order(args.items.at(0),args.items.at(1),if name=="strnatcmp" { 6 } else { 14 })))
+        "array_walk" | "array_walk_recursive" => {
+            let result=vm.walk_array(args.items.at(0),args.items.at(1),args.items.tail(2),name=="array_walk_recursive",0)?
+            vm.return_arg(args,0,result)
+            return .Some(boolean(true))
+        }
+        "sort" | "rsort" | "asort" | "arsort" | "ksort" | "krsort" | "usort" | "uasort" | "uksort" | "natsort" | "natcasesort" | "shuffle" => ()
+        _ => return .None
+    }
+    let list=args.items.at(0)
+    if !(list.kind is .Array) { return .Some(boolean(false)) }
+    let keys=name=="ksort" || name=="krsort" || name=="uksort"
+    let preserve=keys || name=="asort" || name=="arsort" || name=="uasort" || name.starts_with("nat")
+    let descending=name=="rsort" || name=="arsort" || name=="krsort"
+    let callback=if name.starts_with("u") { args.items.at(1) } else { null() }
+    let flags=match name { "natsort"=>6i64,"natcasesort"=>14i64,_=>args.items.at(1).int() }
+    let order=if name=="shuffle" {
+        let indices: Vec<u64>=[]
+        for i in 0..list.items.len() {
+            indices.push(i)
+            let bound=i+1
+            if bound==0 { break }
+            let j=std.rand.below(std.rand.Bound(bound)) ?? fail vm.error("Random source unavailable")
+            indices.swap(i,j)
+        }
+        indices
+    } else { vm.sorted_indices(list,keys,flags,callback,descending)? }
+    let out=array()
+    for ix in order {
+        if preserve { out.keys.push(list.keys[ix].clone()); out.items.push(list.at(ix)) }
+        else { out.push(list.at(ix)) }
+    }
+    vm.return_arg(args,0,out)
+    .Some(boolean(true))
+}
+
+test "PHP array sorts preserve ties and array walks can write nested values by reference" {
+    provide { std.sys.Host, NoSite } {
+        let vm=Machine.new()
+        let output=vm.run_source(r#"<?php
+            $a = ['z'=>'Code12','b'=>'code5','d'=>'Code1'];
+            natcasesort($a);
+            $sorted=$a;
+            ksort($a);
+            $items=[['i'=>1,'g'=>'a'],['i'=>2,'g'=>'b'],['i'=>3,'g'=>'a']];
+            usort($items,fn($x,$y)=>strcmp($x['g'],$y['g']));
+            $b=['x'=>[1,2],3];
+            array_walk_recursive($b, function(&$v,$k,$plus){$v+=$plus;},5);
+            $c=[4,'1',3,'20',1];rsort($c,SORT_NUMERIC);
+            return [$sorted,$a,array_column($items,'i'),$b,$c,strnatcmp('n9','n13')];
+        "#,"sort.php")?
+        assert output.json()==r#"[{"d":"Code1","b":"code5","z":"Code12"},{"b":"code5","d":"Code1","z":"Code12"},[1,3,2],{"0":8,"x":[6,7]},["20",4,3,"1",1],-1]"#
+    }
+}
