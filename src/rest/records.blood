@@ -1,0 +1,67 @@
+namespace bloodpress
+
+pub struct Rows {
+    rows: Vec<Vec<str>>
+    total: u64
+}
+
+pub fn Selection.read(sel: Selection, source: str, fields: str) -> Rows needs { Db } fails { DbError } {
+    let from = "FROM $source WHERE ${sel.where_sql}"
+    let rows = query("SELECT $fields $from ORDER BY ${sel.order} LIMIT ${sel.limit} OFFSET ${sel.offset}", sel.params)?
+    let total = if rows.len() < sel.limit && (!rows.is_empty() || sel.offset == 0) {
+        sel.offset + rows.len()
+    } else {
+        number(scalar("SELECT COUNT(*) $from", sel.params)?)
+    }
+    Rows { rows, total }
+}
+
+pub fn like_pattern(s: str) -> str {
+    let part = s.replace("!", "!!").replace("%", "!%").replace("_", "!_")
+    "%$part%"
+}
+
+pub fn selection_for(req: Request, id: Option<u64>, column: str, order: str, dir: str) -> Selection {
+    let page = req.paging()
+    let direction = if req.param("order",dir) == "asc" { "ASC" } else { "DESC" }
+    let sel = Selection { limit: page.size, offset: page.offset, order: "$order $direction" }
+    if id is .Some(n) {
+        sel.add("$column=$n")
+        sel.offset = 0
+        sel.limit = 1
+    } else {
+        sel.ids(req,"include",column,false)
+        sel.ids(req,"exclude",column,true)
+        if req.get("orderby") == "include" && !req.values("include").is_empty() {
+            sel.order = sort_ids(req.values("include"),column)
+        }
+    }
+    sel
+}
+
+pub fn resource_links(collection_url: str, id: u64) -> Val {
+    obj([("self",self_link("$collection_url/$id",["GET"])),("collection",arr([rest_link(collection_url)]))])
+}
+
+pub fn avatar_urls(site: Site, email: str) -> Val {
+    let hash = std.enc.hex_32(std.crypto.sha256(std.text.lower(email.trim())))
+    let rating = std.text.lower(site.option("avatar_rating"))
+    let style = site.option("avatar_default")
+    if style.is_empty() || style == "mystery" || style == "mysteryman" { style = "mm" }
+    if rating.is_empty() { rating = "g" }
+    let urls = object()
+    for size in ["24","48","96"] {
+        urls.put(size,text("https://secure.gravatar.com/avatar/$hash?s=$size&d=${encode(style)}&r=${encode(rating)}"))
+    }
+    urls
+}
+
+pub fn forbidden_context(what: str) -> Rest {
+    rest_error(401, "rest_forbidden_context", "Sorry, you are not allowed to edit $what.")
+}
+
+pub fn unprivileged() -> Rest {
+    rest_error(401, "rest_forbidden", "Sorry, you are not allowed to do that.")
+}
+
+pub fn truthy(s: str) -> bool { !s.is_empty() && s != "0" && std.text.lower(s) != "false" }

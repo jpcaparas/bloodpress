@@ -1,0 +1,106 @@
+namespace bloodpress
+
+pub struct Term {
+    id: u64
+    name: str
+    slug: str
+    taxonomy: str
+    description: str
+    parent: u64
+    count: u64
+}
+
+pub fn Term.from_row(row: Vec<str>) -> Term fails { DbError } {
+    if row.len() < 7 { fail .Protocol }
+    Term { id: number(row[0]), name: row[1].clone(), slug: row[2].clone(), taxonomy: row[3].clone(),
+        description: row[4].clone(), parent: number(row[5]), count: number(row[6]) }
+}
+
+pub fn tax_route(tax: str) -> str {
+    match tax {
+        "category" => "categories"
+        "post_tag" => "tags"
+        _ => tax.clone()
+    }
+}
+
+pub fn Term.link(term: Term, site: Site) -> str {
+    let category = term.taxonomy == "category"
+    if site.pattern.is_empty() {
+        if category { return "${site.home}/?cat=${term.id}" }
+        return "${site.home}/?tag=${term.slug}"
+    }
+    let base = if category { "category" } else { "tag" }
+    let custom = std.text.trim_matches(site.option("${base}_base"),"/")
+    let stem = if custom.is_empty() { base.clone() } else { custom }
+    let tail = if site.pattern.ends_with("/") { "/" } else { "" }
+    "${site.home}/$stem/${term.slug}$tail"
+}
+
+pub fn Term.document(term: Term, site: Site, embed: bool) -> Val {
+    let api = "${site.api()}/wp/v2"
+    let route = tax_route(term.taxonomy)
+    let data = obj([("id",uint(term.id)), ("link",text(term.link(site))), ("name",text(term.name)),
+        ("slug",text(term.slug)), ("taxonomy",text(term.taxonomy))])
+    if !embed {
+        data.put("count",uint(term.count))
+        data.put("description",text(term.description))
+        if term.taxonomy == "category" { data.put("parent",uint(term.parent)) }
+        data.put("meta",array())
+    }
+    let links = resource_links("$api/$route",term.id)
+    links.put("about",arr([rest_link("$api/taxonomies/${term.taxonomy}")]))
+    if term.parent != 0 { links.put("up",arr([embedded_link("$api/$route/${term.parent}")])) }
+    links.put("wp:post_type",arr([rest_link("$api/posts?$route=${term.id}")]))
+    links.put("curies",curies())
+    data.put("_links",links)
+    data
+}
+
+pub fn find_terms(req: Request, tax: str, id: Option<u64>) -> Rows needs { Db } fails { DbError } {
+    let t = Db.prefix()
+    let order = match req.get("orderby") {
+        "id" => "term.term_id"
+        "slug" => "term.slug"
+        "count" => "tt.count"
+        "description" => "tt.description"
+        "term_group" => "term.term_group"
+        _ => "term.name"
+    }
+    let sel = selection_for(req,id,"term.term_id",order,"asc")
+    if tax.is_empty() { sel.add("tt.taxonomy IN ('category','post_tag')") }
+    else { sel.filter("tt.taxonomy=?", tax) }
+    if id.is_none() {
+        if req.has("post") {
+            let post = number(req.get("post"))
+            sel.add("tt.term_taxonomy_id IN (SELECT term_taxonomy_id FROM ${t}term_relationships WHERE object_id=$post)")
+        }
+        if req.has("parent") { sel.add("tt.parent=${number(req.get("parent"))}") }
+        if req.has("search") {
+            let term = like_pattern(req.get("search"))
+            sel.add("term.name LIKE ? ESCAPE '!' OR term.slug LIKE ? ESCAPE '!'")
+            sel.params.push(term.clone())
+            sel.params.push(term)
+        }
+        if truthy(req.get("hide_empty")) { sel.add("tt.count>0") }
+        sel.slugs(req,"term.slug")
+    }
+    let source = "${t}terms term JOIN ${t}term_taxonomy tt ON term.term_id=tt.term_id"
+    sel.read(source,"term.term_id,term.name,term.slug,tt.taxonomy,tt.description,tt.parent,tt.count")?
+}
+
+pub fn rest_terms(req: Request, site: Site, tax: str, id: Option<u64>) -> Rest needs { Db } fails { DbError } {
+    let issues = common_issues(req,id.is_none())
+    if issues.any() { return issues.response() }
+    if req.get("context") == "edit" { return forbidden_context(if id.is_some() { "this term" } else { "terms in this taxonomy" }) }
+    let page = find_terms(req,tax,id)?
+    let data = array()
+    for row in page.rows {
+        data.push(Term.from_row(row)?.document(site,req.is_embed()))
+    }
+    if id.is_some() {
+        if data.items.is_empty() { return rest_error(404,"rest_term_invalid","Term does not exist.") }
+        return rest_ok(data.at(0))
+    }
+    collection(data,page.total,req,site,"/wp/v2/${tax_route(tax)}")
+}

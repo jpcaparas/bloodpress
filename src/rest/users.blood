@@ -1,0 +1,84 @@
+namespace bloodpress
+
+pub struct User {
+    id: u64 = 0
+    login: str = ""
+    slug: str = ""
+    name: str = ""
+    email: str = ""
+    url: str = ""
+    registered: str = ""
+    bio: str = ""
+}
+
+priv const USER_FIELDS: str = "u.ID,u.user_login,u.user_nicename,u.display_name,u.user_email,u.user_url,u.user_registered,um.meta_value"
+
+priv fn user_source(t: str) -> str {
+    "${t}users u LEFT JOIN ${t}usermeta um ON u.ID=um.user_id AND um.meta_key='description'"
+}
+
+pub fn User.from_row(row: Vec<str>) -> User fails { DbError } {
+    if row.len() < 8 { fail .Protocol }
+    User { id: number(row[0]), login: row[1].clone(), slug: row[2].clone(), name: row[3].clone(),
+        email: row[4].clone(), url: row[5].clone(), registered: row[6].clone(), bio: row[7].clone() }
+}
+
+pub fn get_user(id: u64) -> Option<User> needs { Db } fails { DbError } {
+    let rows = query("SELECT $USER_FIELDS FROM ${user_source(Db.prefix())} WHERE u.ID=$id LIMIT 1", [])?
+    if rows.is_empty() { return .None }
+    .Some(User.from_row(rows[0])?)
+}
+
+pub fn User.link(user: User, site: Site) -> str {
+    if site.pattern.is_empty() { return "${site.home}/?author=${user.id}" }
+    let tail = if site.pattern.ends_with("/") { "/" } else { "" }
+    "${site.home}/author/${user.slug}$tail"
+}
+
+pub fn User.document(user: User, site: Site, embed: bool) -> Val {
+    let data = obj([("id",uint(user.id)),("name",text(user.name)),("url",text(user.url)),
+        ("description",text(user.bio)),("link",text(user.link(site))),("slug",text(user.slug))])
+    if site.option("show_avatars") != "0" { data.put("avatar_urls", avatar_urls(site,user.email)) }
+    if !embed { data.put("meta",array()) }
+    data.put("_links",resource_links("${site.api()}/wp/v2/users",user.id))
+    data
+}
+
+pub fn rest_users(req: Request, site: Site, id: Option<u64>) -> Rest needs { Db } fails { DbError } {
+    let t = Db.prefix()
+    let issues = common_issues(req,id.is_none())
+    if issues.any() { return issues.response() }
+    if req.get("context") == "edit" { return forbidden_context(if id.is_some() { "this user" } else { "users" }) }
+    if req.has("roles") || req.has("capabilities") {
+        let what = if req.has("roles") { "role" } else { "capability" }
+        return rest_error(401,"rest_user_cannot_view","Sorry, you are not allowed to filter users by $what.")
+    }
+    if req.has("who") { return rest_error(401,"rest_forbidden_who","Sorry, you are not allowed to query users by this parameter.") }
+    let order = match req.get("orderby") {
+        "id" => "u.ID"
+        "slug" => "u.user_nicename"
+        "registered_date" => "u.user_registered"
+        _ => "u.display_name"
+    }
+    let sel = selection_for(req,id,"u.ID",order,"asc")
+    sel.add("u.ID IN (SELECT post_author FROM ${t}posts WHERE post_status='publish' AND post_type IN ('post','page','attachment'))")
+    if id.is_none() {
+        sel.slugs(req,"u.user_nicename")
+        if req.has("search") {
+            let term = like_pattern(req.get("search"))
+            sel.add("u.display_name LIKE ? ESCAPE '!' OR u.user_nicename LIKE ? ESCAPE '!'")
+            sel.params.push(term.clone())
+            sel.params.push(term)
+        }
+    }
+    let page = sel.read(user_source(t),USER_FIELDS)?
+    let data = array()
+    for row in page.rows {
+        data.push(User.from_row(row)?.document(site,req.is_embed()))
+    }
+    if id.is_some() {
+        if data.items.is_empty() { return rest_error(404,"rest_user_invalid_id","Invalid user ID.") }
+        return rest_ok(data.at(0))
+    }
+    collection(data,page.total,req,site,"/wp/v2/users")
+}
