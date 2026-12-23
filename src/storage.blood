@@ -10,6 +10,8 @@ pub struct Config {
     sqlite: str = ""
     writable: bool = false
     setup: bool = false
+    web_cron: bool = true
+    environment: str = "local"
     local_app_passwords: bool = false
     mail_dir: str = ""
     relay: Relay = Relay {}
@@ -36,6 +38,21 @@ pub fn identifier(s: str) -> bool {
     true
 }
 
+pub fn toggle_setting(name: str, fallback: bool) -> bool needs { std.sys.Env, std.sys.Stdio } fails { DbError } {
+    let value=env(name,"")
+    if value.is_empty() { return fallback }
+    if value=="1" || value=="0" { return value=="1" }
+    std.sys.Stdio.eprintln("Set $name to 1 to enable it or 0 to disable it.")
+    fail .Configuration
+}
+
+pub fn site_environment() -> str needs { std.sys.Env, std.sys.Stdio } fails { DbError } {
+    let name=env("BP_ENVIRONMENT_TYPE","local")
+    if name=="local" || name=="development" || name=="staging" || name=="production" { return name }
+    std.sys.Stdio.eprintln("BP_ENVIRONMENT_TYPE accepts local, development, staging or production.")
+    fail .Configuration
+}
+
 pub fn config() -> Config needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Dns } fails { DbError } {
     let prefix = env("BP_TABLE_PREFIX", "wp_")
     let port = number(env("BP_DB_PORT", "3306"))
@@ -55,11 +72,6 @@ pub fn config() -> Config needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sy
             fail .Configuration
         }
     } else { "" }
-    let write=env("BP_WRITE","0")
-    if write!="1" && write!="0" && !write.is_empty() {
-        std.sys.Stdio.eprintln("Use BP_WRITE=0 for a preview or BP_WRITE=1 for a writable site.")
-        fail .Configuration
-    }
     Config {
         host
         port: port.to_u16()
@@ -68,7 +80,9 @@ pub fn config() -> Config needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sy
         password
         prefix
         sqlite
-        writable: write=="1"
+        writable: toggle_setting("BP_WRITE",false)?
+        web_cron: toggle_setting("BP_WEB_CRON",true)?
+        environment: site_environment()?
         relay: relay_settings()?
         mail_dir: env("BP_MAIL_DIR","data/mail")
         local_app_passwords: env("BP_APPLICATION_PASSWORDS","") == "1"

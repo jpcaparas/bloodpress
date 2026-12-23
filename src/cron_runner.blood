@@ -110,7 +110,8 @@ pub fn cron_cli(site: Site, cfg: Config, action: str, flag: str) -> u8 needs { P
     if action=="run" && flag=="--due-now" {
         if !cfg.writable { fail DbError.ReadOnly }
         let count=run_cron(site,cfg,std.sys.Clock.wall().ns)?
-        std.sys.Stdio.write_out("Ran $count scheduled actions.\n")?
+        let noun=if count==1 { "action" } else { "actions" }
+        std.sys.Stdio.write_out("Ran $count scheduled $noun.\n")?
         return 0
     }
     cli_help()
@@ -173,6 +174,26 @@ test "cron survives reopening, advances periodic events once and publishes only 
             assert published.status=="publish" && published.guid==first.guid
             let remaining=scheduled_events(cron_option(false)?,0)
             assert remaining.len()==1 && remaining[0].timestamp==1798041850
+        }
+    }
+}
+
+test "A site with web cron paused exposes its environment and still records jobs" {
+    provide { std.sys.Host } {
+        let tmp=std.r#test.TempDir.with_prefix("bp-schedule-cli")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let cfg=Config {sqlite:"${tmp.path()}/app.sqlite",url:"http://localhost:8138",web_cron:false,
+            environment:"staging",writable:true,demo_password:random_alnum(24)?}
+        prepare_demo(cfg)?
+        provide { SQLite(cfg), PluginTransport.Offline } {
+            let vm=Machine.for_site(Site.load(cfg)?,Request {now:std.sys.Clock.wall().ns},cfg)
+            let _=vm.run_source(r#"<?php
+                if (DISABLE_WP_CRON && wp_get_environment_type() === 'staging') {
+                    wp_schedule_single_event(1798041610,'preview_check');
+                }
+            "#,"queue.php")?
+            let jobs=scheduled_events(cron_option(false)?,0)
+            assert jobs.len()==1 && jobs[0].hook=="preview_check"
         }
     }
 }

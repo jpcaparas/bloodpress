@@ -19,10 +19,10 @@ pub fn site_request(raw: http.Request, move site: Site, cfg: Config, reg: Regist
     req.now = std.sys.Clock.wall().ns
     let now = (req.now / 1000000000).to_u64()
     if req.path=="/wp-cron.php" {
-        let _=run_cron(site,cfg,req.now)?
+        if cfg.web_cron { let _=run_cron(site,cfg,req.now)? }
         return private_page(html(200,""))
     }
-    if !site.loopback && cfg.writable && req.is_read() && !req.admin() && req.route().is_none() && site.cron_due(now) {
+    if cfg.web_cron && !site.loopback && cfg.writable && req.is_read() && !req.admin() && req.route().is_none() && site.cron_due(now) {
         // A failing scheduled callback must not break the public request.
         let count=run_cron(site,cfg,req.now) ?? 0
         if count>0 { site=Site.load(cfg)?; site.apply_transport(client) }

@@ -47,7 +47,8 @@ pub fn Machine.for_site(site: Site, req: Request, cfg: Config) -> Machine {
     vm.constants.put("WP_DEBUG",boolean(false))
     vm.constants.put("WP_MEMORY_LIMIT",text("-1"))
     vm.constants.put("WP_MAX_MEMORY_LIMIT",text("-1"))
-    vm.constants.put("WP_ENVIRONMENT_TYPE",text("local"))
+    vm.constants.put("WP_ENVIRONMENT_TYPE",text(cfg.environment))
+    if !cfg.web_cron { vm.constants.put("DISABLE_WP_CRON",boolean(true)) }
     vm.constants.put("WP_USE_THEMES",boolean(!req.admin() && req.route().is_none()))
     if req.admin() { vm.constants.put("WP_ADMIN",boolean(true)) }
     if req.path=="/wp-cron.php" { vm.constants.put("DOING_CRON",boolean(true)) }

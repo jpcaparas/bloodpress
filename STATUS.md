@@ -34,18 +34,26 @@ bin/bloodpress serve
 | Variable | Meaning and default |
 |---|---|
 | BP_SQLITE | Existing SQLite file. Empty selects MySQL protocol. |
-| BP_DB_HOST, BP_DB_PORT | Database IP address and port, 127.0.0.1 and 3306 |
+| BP_DB_HOST, BP_DB_PORT | Database IP or hostname and port, 127.0.0.1 and 3306. Hostnames resolve at startup. |
 | BP_DB_NAME, BP_DB_USER | Database name and username, both wp |
 | BP_DB_PASSWORD | Database password from the environment |
 | BP_TABLE_PREFIX | Table prefix, wp_ |
-| BP_PORT | Loopback listener, 8080 |
+| BP_HOST, BP_PORT | IPv4 listener, 127.0.0.1 and 8080. A non-loopback writable site requires BP_SESSION_SECRET. |
+| BP_TRUSTED_PROXY | One adjacent proxy IPv4 address, unset by default. Only that socket peer can supply X-Forwarded-For and X-Forwarded-Proto. |
+| BP_MAX_REQUEST_BYTES | Body limit in bytes, 8519680. Uploads also have their own 8 MiB limit. |
+| BP_REQUEST_TIMEOUT, BP_DRAIN_TIMEOUT | HTTP read/write and shutdown grace periods in seconds, both 30. These do not preempt a running PHP callback. |
+| BP_LOGIN_ATTEMPTS, BP_LOGIN_WINDOW | Five failed or outstanding sign-ins per address per 300 seconds, shared by the workers in this process. |
+| BP_ENVIRONMENT_TYPE | Extension environment. Defaults to local. The Ubuntu example uses staging. |
+| BP_WEB_CRON | Set to 0 to keep requests and wp-cron.php from running scheduled jobs. CLI runs still work. |
 | BP_WORKERS | HTTP workers for MariaDB. Defaults to `auto` for the available CPU count up to the runtime limit. Set to 1 to run inline. SQLite always runs inline. |
 | BP_URL | Override canonical site and home URLs in memory for preview |
 | BP_WRITE | Set to 1 for a writable copy. Existing sites default to read-only, which prevents login. |
 | BP_DEMO_PASSWORD | Optional initial or reset password. Restarting preserves the stored hash. |
 | BP_SESSION_SECRET | Private random value of 32+ bytes for persistent cookie signing. Defaults to a new key per process. |
 | BP_APPLICATION_PASSWORDS | Set to 1 to enable client credentials on loopback HTTP. The demo enables them by default. HTTPS site URLs enable them automatically. |
-| BP_MAIL_DIR | Private local outbox, off by default. The demo uses data/demo-mail. |
+| BP_MAIL_DIR | Local outbox, data/mail or data/demo-mail on the demo. An explicit empty value disables the outbox. |
+| BP_SMTP_HOST, BP_SMTP_PORT, BP_MAIL_FROM | Opt into a trusted loopback or private IPv4 relay. Default port 25. Supply a single sender address. No SMTP authentication or TLS. |
+| BP_ADMIN_PASSWORD | Optional initial password for the offline site creation command. By default it prints a random password once. |
 | BP_HTTP_ORIGINS | Optional comma-separated HTTP or HTTPS origins allowed for server-side extension requests. Empty allows only this site. |
 | BP_CONTENT | Extension and upload directory, wp-content for existing sites or data/demo-content in the demo |
 | BP_SKIP_PLUGINS | Set to 1 to skip startup of installed plugins, including mu-plugins. |
@@ -57,6 +65,18 @@ with `install`. The browser uses BP_URL or the local listener URL.
 Setup stops on a partial table set. MariaDB commits schema changes
 separately, so inspect the database if installation is interrupted.
 
+Use `bin/bloodpress doctor` to check a configured site, or
+`bin/bloodpress --demo doctor` for the demo. On writable sites it probes
+upload and outbox access and tries a zero-row database update. GET or HEAD
+`/healthz` reads the site address from the database. It returns 503 when
+the database or site is unavailable. SIGTERM and Ctrl+C start a graceful
+shutdown. Extension and database failures use generic public responses.
+
+Use a secret's `_FILE` companion instead of its value, for example
+`BP_DB_PASSWORD_FILE`. This also works for the session secret, demo and
+initial administrator passwords and signing keys and salts. Use one line
+in each private file.
+
 To share WordPress signatures configure both `BP_<SCHEME>_KEY` and
 `BP_<SCHEME>_SALT` per scheme (AUTH, SECURE_AUTH, LOGGED_IN, NONCE).
 Keep secret values out of source control. Cross-installation cookie reuse
@@ -64,6 +84,8 @@ is still unverified.
 
 ## Working
 
+- A new site can also be created offline with `bin/bloodpress site create USER EMAIL "Site title"`.
+  This needs BP_WRITE=1, BP_URL and an unused table prefix.
 - The same post queries run on SQLite and MariaDB. The latter uses native
   password authentication over local TCP. Keep it on a trusted host.
 - Login by username or email works on writable SQLite and MariaDB copies.
@@ -71,8 +93,9 @@ is still unverified.
   and search. Logout revokes the stored session. REST cookie requests use
   `X-WP-Nonce`. External sign-in services are pending.
 - A configured outbox enables password recovery and opt-in registration
-  under Settings → General. Bloodpress saves local `.eml` files only. Open
-  the message to follow the link. No SMTP delivery is configured. Keep
+  under Settings → General. By default Bloodpress saves local `.eml` files.
+  Open the message to follow the link. Configuring a relay replaces the
+  outbox, including for plugin mail. For local delivery keep
   the directory private, outside the web root, with mode 0700. Bloodpress
   can create it when its parent exists. Recovery links expire in 24 hours,
   and completing a reset signs the user out on all devices.
@@ -174,8 +197,9 @@ The desk supports registered collection links, meta boxes, dashboard
 widgets and suggested privacy policy content. PHP can include supported
 libraries under `wp-admin/includes` and `wp-includes` through native services.
 Contact Form 7 created its initial form, displayed field errors and accepted
-a browser submission. PHP mail uses the local outbox. No delivery takes
-place outside that directory. A PHP list table subclass rendered the saved form and its
+a browser submission. That check used the private local outbox. A separate
+SMTP test delivered messages to a local test relay. A PHP list table
+subclass rendered the saved form and its
 row actions. The dashboard used locally saved metadata, with links for
 uncached remote news. Spam checking still needs work.
 Extension HTTP calls support request and response filters, redirects,
