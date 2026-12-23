@@ -56,6 +56,12 @@ pub fn Machine.environment_api(mut vm: Machine, name: str, args: Val) -> Option<
             if !(args.at(0).kind is .Null) { vm.data.put("installing",boolean(args.at(0).truth())) }
             boolean(previous)
         }
+        "wp_is_site_protected_by_basic_auth" => {
+            // Application passwords on individual REST requests do not
+            // enable site-wide HTTP authentication.
+            let context=if args.at(0).truth() { args.at(0) } else { text("front") }
+            vm.apply(name,arr([boolean(false),context]),true)?
+        }
         "wp_get_environment_type" => {
             let value=vm.constants.str_at("WP_ENVIRONMENT_TYPE")
             text(match value {

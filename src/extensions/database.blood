@@ -106,6 +106,17 @@ pub fn Machine.database_method(mut vm: Machine, receiver: Val, key: str, args: V
     let slot=number(receiver.data)
     let input=args.at(0)
     match key {
+        "db_version" | "db_server_info" => {
+            let value=vm.cells[slot].str_at("bp_server_version")
+            if value.is_empty() {
+                value=scalar(if Db.sqlite() { "SELECT sqlite_version()" } else { "SELECT VERSION()" },[]) ?? return boolean(false)
+                vm.cells[slot].put("bp_server_version",text(value))
+            }
+            if key=="db_server_info" { return text(value) }
+            let end=0u64
+            while end<value.len() && ((value.byte(end)>='0' && value.byte(end)<='9') || value.byte(end)=='.') { end+=1 }
+            text(value[0..end].clone())
+        }
         "prepare" => text(sql_prepare(input.php_string(),args.tail(1)) ?? "")
         "esc_like" => text(input.php_string().replace("\\","\\\\").replace("%","\\%").replace("_","\\_"))
         "_escape" | "escape" => sql_escape_fields(input)
