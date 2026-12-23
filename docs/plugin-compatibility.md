@@ -1,7 +1,8 @@
 # Plugin checks
 
 Each row uses a fresh SQLite journal and one unmodified plugin. The CLI
-activates it, then a separate invocation loads the saved site and checks
+runs the activation hook and a separate PHP machine starts the candidate
+configuration in web mode. A second invocation loads the saved site and checks
 that `init` ran. An activation failure skips the startup check. A plugin
 can choose to do less on the CLI than on the web. A workflow needs its
 own check against the running site.
@@ -9,15 +10,15 @@ own check against the running site.
 | Plugin | Version | Activate | Next CLI request | Workflow tested or next gap |
 | --- | --- | --- | --- | --- |
 | Advanced Custom Fields | 6.8.13.1 | Fails | — | Site health needs the scheduler |
-| Akismet | 5.7.2 | Pass | Fails | Widget registration is missing |
+| Akismet | 5.7.2 | Fails | — | Widget registration is missing |
 | Contact Form 7 | 6.2.6 | Fails | — | Form lookup needs WP_Query |
-| Duplicate Post | 4.7 | Pass | Pass | Duplication and republishing unchecked |
+| Duplicate Post | 4.7 | Pass | Pass | Admin initialization needs editable roles |
 | Hello Dolly | 1.7.2 | Pass | Pass | Six signed-in views of the overview and post list each showed a single styled, visible notice. Text varied. No notice on the public home page. |
-| Query Monitor | 4.2.0 | Pass | Pass | Web startup fails during collector discovery |
+| Query Monitor | 4.2.0 | Fails | — | Web startup stops at PHP error constants. Checked that a failed activation leaves the site accessible. |
 | Redirection | 5.10.1 | Pass | Pass | Admin menu and database adapter calls fail |
 | Regenerate Thumbnails | 3.1.6 | Pass | Pass | Skips setup while WP_REST_Controller is unavailable |
 | Yoast SEO | 29.1 | Fails | — | Migration needs relative date parsing |
-| WP Super Cache | 3.1.7 | Fails | — | Cache directory creation is missing |
+| WP Super Cache | 3.1.7 | Fails | — | Cache directory setup needs the HTTP client |
 
 All 2,683 PHP files across these versions passed the syntax check. A static
 inventory counted direct calls to built-in functions available in a local

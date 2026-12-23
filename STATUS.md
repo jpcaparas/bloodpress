@@ -155,6 +155,9 @@ callbacks, bundled script dependencies and template selection are partial.
 [Plugin REST routes](.agents/skills/add-rest-route/SKILL.md) support named
 captures, method groups, permission callbacks, basic validation, custom
 responses, errors and namespace discovery.
+Activation runs a clean public startup through `wp_loaded` before saving
+the plugin list. This catches failures during initialization. It cannot undo
+all side effects of activation hooks or exercise page-specific callbacks.
 Missing calls can end a request with a server-side diagnostic. Use trusted
 local code only.
 

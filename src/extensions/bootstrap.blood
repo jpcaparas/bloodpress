@@ -98,6 +98,21 @@ pub fn Machine.load_extensions(mut vm: Machine) needs { Db, std.sys.Fs, std.sys.
     if vm.flow is .Throw { fail vm.error("Uncaught extension exception") }
 }
 
+/// Activation happens after the main lifecycle. A plugin may register an
+/// init callback that has never run. Boot the proposed configuration in a
+/// separate web request before changing the persisted active list.
+priv fn Machine.check_activation(vm: Machine, encoded: str) needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+    let candidate=vm.site.clone()
+    candidate.options.insert("active_plugins",encoded.clone())
+    let cfg=Config {content:vm.content.clone(),skip_themes:vm.theme.is_empty()}
+    let req=Request {now:vm.req.now,original_path:"/"}
+    let instance=Machine.for_site(candidate,req,cfg)
+    instance.constants.put("PHP_SAPI",text("cli-server"))
+    instance.signing=vm.signing.clone()
+    instance.load_extensions()?
+    if !(instance.flow is .Normal) { fail instance.error("Extension stopped site initialization") }
+}
+
 pub fn Machine.plugin_status(mut vm: Machine, key: str, active: bool) needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
     if !Db.writable() { fail vm.error("Open a writable copy to change plugins") }
     let current = vm.site.active_plugins()
@@ -120,6 +135,7 @@ pub fn Machine.plugin_status(mut vm: Machine, key: str, active: bool) needs { Db
     }
     if !(vm.flow is .Normal) { fail vm.error("Plugin stopped during state change") }
     let encoded = strings(next).serialized()
+    if active { vm.check_activation(encoded)? }
     put_option("active_plugins",encoded) ?? fail vm.error("Could not save plugin state")
     vm.site.options.insert("active_plugins",encoded)
     let _ = vm.apply(if active { "activated_plugin" } else { "deactivated_plugin" },arr([text(key),boolean(false)]),false)?

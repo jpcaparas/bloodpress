@@ -46,7 +46,15 @@ pub fn Machine.manage_extensions(mut vm: Machine, keys: SigningKeys) -> http.Res
         for ext in entries {
             if ext.key != key { continue }
             if theme && verb == "switch-theme" { vm.switch_theme(ext)? }
-            else if !theme && (verb == "activate" || verb == "deactivate") { vm.plugin_status(key,verb=="activate")? }
+            else if !theme && (verb == "activate" || verb == "deactivate") {
+                if (try vm.plugin_status(key,verb=="activate")) is .Err(problem) {
+                    let body=desk_start(vm.site,vm.req,section,label)?
+                    let file=std.path.file_name(problem.file) ?? "extension"
+                    body.push("<h1>${esc(ext.name)}</h1><p class=\"notice\" role=\"alert\">The extension could not finish this change.</p>")
+                    body.push("<p>${esc(file)} (${problem.line}) · ${esc(problem.detail)}</p><a href=\"${esc(base)}\">Return to plugins</a></main></div></body></html>")
+                    return html(422,body)
+                }
+            }
             else { return html(400,"Unknown extension action.") }
             return redirect(303,"$base?updated=1")
         }

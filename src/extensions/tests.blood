@@ -49,6 +49,18 @@ test "a plugin activation and a theme selection survive new requests" {
             assert !vm.output.contains("rainy Thursday")
             vm.plugin_status("marker.php",false)?
             assert Site.load(cfg)?.active_plugins().is_empty()
+            std.sys.write_text("${cfg.content}/plugins/broken.php",r#"<?php
+                // Plugin Name: Broken
+                if (php_sapi_name() !== 'cli') {
+                    add_action('wp_loaded',function(){missing_startup_function();});
+                }
+            "#)?
+            let fresh=Machine.for_site(Site.load(cfg)?,Request {},cfg)
+            fresh.load_extensions()?
+            assert (try fresh.plugin_status("broken.php",true)).is_err()
+            assert Site.load(cfg)?.active_plugins().is_empty()
+            let healthy=web_machine(Site.load(cfg)?,Request {},cfg,.None)?
+            assert healthy.flow is .Normal
         }
     }
 }

@@ -34,7 +34,8 @@ or [classic theme](.agents/skills/write-theme/SKILL.md) walkthrough.
 Use `bin/bloodpress --help` for available commands. Prefix site commands
 with `--demo` to use demo settings. Install only trusted extensions.
 The Plugins and Themes screens list local files and change the active set.
-Extensions run in the same process as the CMS. If an extension stops the site
+Activation checks public startup before saving the list. Page-specific errors
+can still occur. Extensions run in the same process as the CMS. If one stops the site
 from loading, set `BP_SKIP_PLUGINS=1` or `BP_SKIP_THEMES=1` while recovering.
 
 ## Where to work
@@ -55,7 +56,9 @@ from loading, set `BP_SKIP_PLUGINS=1` or `BP_SKIP_THEMES=1` while recovering.
 - `src/php/` owns the PHP lexer, parser, evaluator, callable dispatch, hooks,
   output buffers and serialization. `src/extensions/` connects that interpreter
   to the CMS. Settings fields and signed submissions live in `settings_form.blood`.
-  Update `src/php/introspection.blood` when adding a native function.
+  The registration tables live in `registry.blood`, shortcode handling in
+  `shortcodes.blood` and desk hooks and menus in `admin.blood` and
+  `admin_menu.blood`. Update `src/php/introspection.blood` when adding a native function.
   Keep interpreter state scoped to a single request or CLI invocation.
 - `src/content/` contains transactional post, revision and comment writes.
   Public forms, the desk and REST share the same persisted records.
