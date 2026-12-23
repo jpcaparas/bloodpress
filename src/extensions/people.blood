@@ -94,15 +94,18 @@ pub fn Machine.allowed(mut vm: Machine, args: Val) -> bool needs { Db, std.sys.F
     }
     if !vm.has_hook("map_meta_cap",null()).truth() && !vm.has_hook("user_has_cap",null()).truth() { return permitted }
     let targets=vm.apply("map_meta_cap",arr([strings([name.clone()]),text(name),uint(vm.req.user_id),args.tail(1)]),true)?
-    let caps=array()
+    let user=vm.get_global("current_user")
+    let filtered=vm.has_hook("user_has_cap",null()).truth()
+    if filtered && !(user.kind is .Handle) {
+        user=vm.user_api("wp_get_current_user",array())? ?? return false
+        vm.store_global("current_user",user.clone())
+    }
+    // An absent grant is distinct from an explicit per-user denial. A
+    // filter may supply a default only for capabilities missing entirely.
+    let caps=if filtered { vm.deref(user).get("allcaps").php_array() } else { array() }
     for cap in vm.req.caps { caps.put(cap,boolean(true)) }
-    caps.put(name,boolean(permitted))
-    if vm.has_hook("user_has_cap",null()).truth() {
-        let user=vm.get_global("current_user")
-        if !(user.kind is .Handle) {
-            user=vm.user_api("wp_get_current_user",array())? ?? return false
-            vm.store_global("current_user",user.clone())
-        }
+    if permitted { caps.put(name,boolean(true)) }
+    if filtered {
         let context=arr([text(name),uint(vm.req.user_id)])
         for i in 1..args.items.len() { context.push(args.at(i)) }
         caps=vm.apply("user_has_cap",arr([caps,targets.clone(),context,user]),true)?
@@ -112,4 +115,22 @@ pub fn Machine.allowed(mut vm: Machine, args: Val) -> bool needs { Db, std.sys.F
         if requirement.data!="exist" && !caps.get(requirement.data).truth() { return false }
     }
     true
+}
+
+test "capability filters see missing grants and explicit denials separately" {
+    provide { std.sys.Host, NoSite } {
+        let vm=Machine.new()
+        vm.req.user_id=9
+        let grants=obj([("blocked",boolean(false))]).php_array()
+        let person=vm.instance("WP_User",obj([("ID",uint(9)),("allcaps",grants)]))
+        vm.store_global("current_user",person)
+        let result=vm.run_source(r#"<?php
+            add_filter('user_has_cap',function($caps,$required,$args,$user) {
+                if(!array_key_exists($args[0],$caps) && $user->ID===9) $caps[$args[0]]=true;
+                return $caps;
+            },10,4);
+            return [current_user_can('journal'),current_user_can('blocked'),current_user_can('do_not_allow')];
+        "#,"caps.php")?
+        assert result.json()=="[true,false,false]"
+    }
 }
