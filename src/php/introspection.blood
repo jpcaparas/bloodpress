@@ -17,6 +17,8 @@ pub fn native_class(name: str) -> bool {
 /// Keep in sync with the native PHP and site dispatchers.
 pub fn intrinsic(name: str) -> bool {
     match name {
+        "wp_get_script_tag" | "wp_print_script_tag" | "wp_get_inline_script_tag" | "wp_print_inline_script_tag" => true
+        "wp_sanitize_script_attributes" | "wp_hash" => true
         "map_deep" | "getenv" | "putenv" => true
         "register_widget" | "unregister_widget" | "the_widget" | "wp_get_sidebars_widgets" => true
         "wp_set_sidebars_widgets" | "is_active_widget" => true

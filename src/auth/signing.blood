@@ -9,7 +9,7 @@ pub struct SigningKeys {
 
 /// WordPress uses keyed MD5 only for the compatibility key derivation and
 /// nonce formats. Authentication cookies are signed with HMAC-SHA256.
-priv fn legacy_mac(key: [u8], message: [u8]) -> str {
+pub fn legacy_mac(key: [u8], message: [u8]) -> str {
     let pad: [u8; 64] = [0; 64]
     if key.len() > 64 {
         let hashed = std.crypto.md5(key)

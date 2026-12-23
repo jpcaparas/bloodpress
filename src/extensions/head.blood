@@ -93,3 +93,50 @@ pub fn Machine.web_response(mut vm: Machine) -> http.Response {
     let response = html(vm.response_status,vm.drain())
     vm.with_php_headers(move response)
 }
+
+pub fn Machine.script_tag_api(mut vm: Machine, name: str, args: Val) -> Option<Val> needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+    let inline=match name {
+        "wp_print_inline_script_tag" | "wp_get_inline_script_tag" => true
+        "wp_print_script_tag" | "wp_get_script_tag" | "wp_sanitize_script_attributes" => false
+        _ => return .None
+    }
+    let code=if inline { args.at(0).php_string() } else { "" }
+    let fields=args.at(if inline { 1 } else { 0 }).php_array()
+    if inline { fields=vm.apply("wp_inline_script_attributes",arr([fields,text(code)]),true)? }
+    else if name!="wp_sanitize_script_attributes" { fields=vm.apply("wp_script_attributes",arr([fields]),true)? }
+    let attrs=""
+    for i in 0..fields.items.len() {
+        let key=fields.keys[i].clone()
+        let valid=!key.is_empty()
+        for c in key.chars() {
+            if !(c>='a' && c<='z' || c>='A' && c<='Z' || c>='0' && c<='9' || c=='-' || c=='_' || c==':') { valid=false; break }
+        }
+        if !valid { continue }
+        let value=fields.at(i)
+        if value.kind is .Bool {
+            if value.truth() { attrs.push(" $key") }
+        } else {
+            let raw=value.php_string()
+            if key.eq_ignore_ascii_case("src") && clean_link(raw).is_empty() { continue }
+            attrs.push(" $key=\"${esc(raw).replace("&amp;amp;","&amp;")}\"")
+        }
+    }
+    if name=="wp_sanitize_script_attributes" { return .Some(text(attrs)) }
+    let content=if inline { "\n${code.replace("</","<\\/")}\n" } else { "" }
+    let html="<script$attrs>$content</script>\n"
+    if name.starts_with("wp_print_") { vm.write(html)?; return .Some(null()) }
+    .Some(text(html))
+}
+
+test "script tag filters can supply module and boolean attributes" {
+    provide { std.sys.Host, NoSite } {
+        let vm=Machine.new()
+        let tag=vm.run_source(r#"<?php
+            add_filter('wp_script_attributes',function($a){$a['type']='module';return $a;});
+            wp_print_inline_script_tag('prepare();',['id'=>'prep']);
+            return wp_get_script_tag(['src'=>'/page.js?a=1&b=2','defer'=>true,'async'=>false,'invalid key'=>'x']);
+        "#,"script.php")?
+        assert tag.data=="<script src=\"/page.js?a=1&amp;b=2\" defer type=\"module\"></script>\n"
+        assert vm.output=="<script id=\"prep\">\nprepare();\n</script>\n"
+    }
+}

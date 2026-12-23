@@ -56,6 +56,10 @@ priv fn php_hash(algorithm: str, input: [u8], raw: bool) -> Val {
 
 priv fn php_hmac(algorithm: str, input: [u8], key: [u8], raw: bool) -> Val {
     match std.text.lower(algorithm) {
+        "md5" => {
+            let mac=legacy_mac(key,input)
+            if raw { let data=std.enc.hex_decode_vec(mac) ?? return boolean(false); php_bytes(data.view_of()) } else { text(mac) }
+        }
         "sha1" => digest(std.crypto.hmac_sha1(key,input),raw)
         "sha256" => digest(std.crypto.hmac_sha256(key,input),raw)
         "sha384" => digest(std.crypto.hmac_sha384(key,input),raw)

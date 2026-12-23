@@ -4,7 +4,7 @@ pub fn cli_help() needs { std.sys.Stdio } {
     std.sys.Stdio.eprintln("Bloodpress\n  serve [PORT] | install [PORT] | demo [PORT] | demo-password\n  php-run FILE [ARGS ...] | php-lint FILE ...\n  [--demo] site | option get NAME | option update NAME VALUE\n  [--demo] plugin list | plugin activate SLUG | plugin deactivate SLUG\n  [--demo] theme list | theme activate SLUG\n  [--demo] cron event list | cron event run --due-now\n  [--demo] eval-file FILE [ARGS ...]")
 }
 
-pub fn site_cli(cfg: Config, args: Vec<str>, start: u64) -> u8 needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Stdio } fails { DbError, PhpError, std.sys.IoError } {
+pub fn site_cli(cfg: Config, args: Vec<str>, start: u64) -> u8 needs { std.sys.Env, Db, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Stdio } fails { DbError, PhpError, std.sys.IoError } {
     let command = args.get_cloned(start) ?? ""
     let verb = args.get_cloned(start+1) ?? ""
     let key = args.get_cloned(start+2) ?? ""
@@ -31,6 +31,7 @@ pub fn site_cli(cfg: Config, args: Vec<str>, start: u64) -> u8 needs { Db, std.s
     }
     let req = Request {now:std.sys.Clock.wall().ns}
     let vm = Machine.for_site(site,req,cfg)
+    vm.signing=.Some(signing_keys()?)
     // This is the native site CLI. Extensions must opt into WP-CLI only
     // when that separate command runtime and its registration API exist.
     if command == "plugin" || command == "theme" {

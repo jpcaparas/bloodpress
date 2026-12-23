@@ -118,6 +118,19 @@ pub fn Machine.cms_api(mut vm: Machine, name: str, args: Val) -> Val needs { Db,
         "sanitize_title" => text(slugify(key))
         "wp_kses_post" => text(limited_post_html(key))
         "wp_strip_all_tags" => text(strip_tags(key).trim())
+        "wp_hash" => {
+            let keys=vm.signing ?? return boolean(false)
+            let scheme=if args.items.len()>1 { args.at(1).php_string() } else { "auth" }
+            let secret=match scheme {
+                "auth" => keys.auth.clone()
+                "secure_auth" => keys.secure.clone()
+                "logged_in" => keys.front.clone()
+                "nonce" => keys.nonce.clone()
+                _ => std.enc.hex_str(std.crypto.hmac_sha256(keys.auth,"site/${vm.site.cookie_suffix()}/$scheme"))
+            }
+            let algorithm=if args.items.len()>2 { args.at(2) } else { text("md5") }
+            vm.byte_api("hash_hmac",arr([algorithm,a,text(secret)]))? ?? boolean(false)
+        }
         "wp_json_encode" => text(vm.export_value(a).json())
         "is_wp_error" => boolean(vm.class_name(a) == "WP_Error")
         "absint" => uint(number(std.text.strip_prefix(key,"-") ?? key.clone()))
@@ -147,6 +160,7 @@ pub fn Machine.cms_api(mut vm: Machine, name: str, args: Val) -> Val needs { Db,
             if vm.revision_api(name,args)? is .Some(value) { return value }
             if vm.filesystem_api(name,args)? is .Some(value) { return value }
             if vm.widget_api(name,args)? is .Some(value) { return value }
+            if vm.script_tag_api(name,args)? is .Some(value) { return value }
             if vm.block_api(name,args)? is .Some(value) { return value }
             if vm.preference_api(name,args)? is .Some(value) { return value }
             if vm.theme_setup_api(name,args) is .Some(value) { return value }
