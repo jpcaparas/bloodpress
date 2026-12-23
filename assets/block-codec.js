@@ -53,7 +53,7 @@ window.BloodpressBlocks = (() => {
   }
 
   function blank(type = "paragraph") {
-    return {type, value:"", original:null, prefix:"", dirty:false, alt:"", level:2, attrs:""};
+    return {type, value:"", original:null, prefix:"", dirty:false, alt:"", caption:"", mediaId:0, level:2, attrs:""};
   }
 
   function parseOne(source, name, body, meta) {
@@ -83,10 +83,18 @@ window.BloodpressBlocks = (() => {
       block.value = [...element.children].map(li => li.textContent).join("\n");
     } else if (name === "code" && element.localName === "pre") {
       block.value = element.textContent;
-    } else if (name === "image" && element.querySelector("img") && !element.querySelector("figcaption")) {
+    } else if (name === "image" && element.querySelector("img")) {
       const img = element.querySelector("img");
+      const caption = element.querySelector("figcaption");
+      if (img.parentElement !== element || element.querySelectorAll("img").length !== 1 ||
+          caption?.childElementCount || element.querySelector("picture")) return raw();
+      try {
+        const options = JSON.parse(meta || "{}");
+        if (Number.isSafeInteger(options.id) && options.id > 0) block.mediaId = options.id;
+      } catch { return raw(); }
       block.value = img.getAttribute("src") || "";
       block.alt = img.alt;
+      block.caption = caption?.textContent || "";
     } else {
       return raw();
     }
@@ -156,7 +164,9 @@ window.BloodpressBlocks = (() => {
         const img = document.createElement("img");
         img.setAttribute("src",safeURL(value,true));
         img.alt = block.alt;
-        body = `<figure class="wp-block-image">${img.outerHTML}</figure>`;
+        if (block.mediaId) img.className = "wp-image-" + block.mediaId;
+        const caption = block.caption ? '<figcaption class="wp-element-caption">' + escapeText(block.caption) + '</figcaption>' : "";
+        body = `<figure class="wp-block-image${block.mediaId ? " size-full" : ""}">${img.outerHTML}${caption}</figure>`;
         break;
       }
       case "html": body = value; break;

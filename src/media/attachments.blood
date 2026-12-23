@@ -107,3 +107,27 @@ pub fn attachment_fields(mut data: Val, p: Post, info: PostInfo, site: Site, req
     data.put("source_url",text(file.url))
     if edit { data.put("missing_image_sizes",file.missing_sizes(site)) }
 }
+
+/// Collect featured media once per archive, independent of the post count.
+pub fn featured_images(site: Site, posts: Vec<Post>) -> Val needs { Db } fails { DbError } {
+    let images = object()
+    let ids: Vec<str> = []
+    for p in posts { if p.password.is_empty() { ids.push("${p.id}") } }
+    if ids.is_empty() { return images }
+    let t = Db.prefix()
+    let rows = query("SELECT m.post_id,f.ID,f.guid,v.meta_key,v.meta_value FROM ${t}postmeta m JOIN ${t}posts f ON f.ID=m.meta_value AND f.post_type='attachment' AND f.post_status='inherit' AND f.post_mime_type LIKE 'image/%' JOIN ${t}postmeta v ON v.post_id=f.ID AND v.meta_key IN ('_wp_attached_file','_wp_attachment_metadata','_wp_attachment_image_alt') WHERE m.meta_key='_thumbnail_id' AND m.post_id IN (${std.text.join(ids,",")}) ORDER BY m.post_id,v.meta_id",[])?
+    let meta = object()
+    for row in rows {
+        let entry = if meta.has(row[0]) { meta.get(row[0]) } else { obj([("id",text(row[1])),("guid",text(row[2]))]) }
+        entry.put(row[3],text(row[4]))
+        meta.put(row[0],entry)
+    }
+    for i in 0..meta.keys.len() {
+        let attrs = meta.at(i)
+        let id = number(attrs.str_at("id"))
+        let file = attachment(Post {id,guid:attrs.str_at("guid")},PostInfo {meta:attrs},site)
+        if file.url.is_empty() || clean_link(file.url)!=file.url { continue }
+        images.put(meta.keys[i],text("<figure class=\"featured\">${file.image_tag(id,"large")}</figure>"))
+    }
+    images
+}

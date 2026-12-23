@@ -61,3 +61,7 @@ footer b { margin-right: auto }
   .discussion, .comment-respond { margin-inline: 0 }
   .comment-form { grid-template-columns: 1fr }
 }
+
+.featured,.entry .wp-block-image {margin:1.5rem 0}
+.featured img,.entry .wp-block-image img {display:block; max-width:100%; height:auto; border-radius:5px}
+.entry figcaption {font:normal .85rem/1.5 system-ui,sans-serif; margin-top:.6rem}

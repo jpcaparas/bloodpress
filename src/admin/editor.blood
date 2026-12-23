@@ -20,6 +20,14 @@ priv fn select_terms(post: Post, selected: Val, site: Site, taxonomy: str) -> st
 
 priv fn properties(p: Post, info: PostInfo, site: Site, req: Request) -> str needs { Db } fails { DbError } {
     let out = "<aside class=\"inspector\" id=\"properties\"><h2>Details</h2>"
+    if req.can("upload_files") {
+        let id = number(info.meta.str_at("_thumbnail_id"))
+        let source = ""
+        if id>0 && get_attachment(id,site)? is .Some(file) { source = " src=\"${esc(clean_link(file.source("medium")))}\"" }
+        else { source = " hidden" }
+        out.push("<fieldset id=\"featured\"><legend>Featured image</legend><input type=\"hidden\" name=\"featured_media\" value=\"$id\"><img$source alt=\"\">")
+        out.push("<div class=\"actions\"><button type=\"button\" id=\"choose-featured\">Choose image</button><button type=\"button\" id=\"clear-featured\" hidden>Remove</button></div></fieldset>")
+    }
     out.push("<label>URL slug<input name=\"slug\" placeholder=\"From the title\" value=\"${esc(p.slug)}\"></label>")
     out.push("<label>Excerpt<textarea name=\"excerpt\" rows=\"4\" placeholder=\"A short introduction\">${esc(p.excerpt)}</textarea></label>")
     if p.kind == "post" {
@@ -69,8 +77,8 @@ pub fn editor_page(site: Site, req: Request) -> http.Response needs { Db } fails
     let out = desk_start(site,req,noun,label)?
     let info = if creating { PostInfo {} } else { post_info([p.clone()])?[0].clone() }
     let state = obj([("id",uint(p.id)),("type",text(p.kind)),("status",text(p.status)),("source",text(p.content)),
-        ("link",text(p.link(site))),("base",text("${site.base}/wp-admin")),("canPublish",boolean(req.can("publish_$noun")))])
-    out.push("<link rel=\"stylesheet\" href=\"/bp-assets/editor.css\"><script src=\"/bp-assets/block-codec.js\" defer></script><script src=\"/bp-assets/editor.js\" defer></script>")
+        ("canUpload",boolean(req.can("upload_files"))),("link",text(p.link(site))),("base",text("${site.base}/wp-admin")),("canPublish",boolean(req.can("publish_$noun")))])
+    out.push("<link rel=\"stylesheet\" href=\"/bp-assets/editor.css\"><script src=\"/bp-assets/block-codec.js\" defer></script><script src=\"/bp-assets/media-picker.js\" defer></script><script src=\"/bp-assets/editor.js\" defer></script>")
     out.push("<form id=\"editor\"><textarea id=\"initial\" hidden>${esc(state.json())}</textarea><div class=\"editbar\">")
     out.push("<a href=\"${esc(site.base)}/wp-admin/edit.php?post_type=${p.kind}\" class=\"back\">${icon("left")} ${if p.kind == "page" { "Pages" } else { "Posts" }}</a>")
     out.push("<span id=\"save-state\" role=\"status\" aria-live=\"polite\"></span><div class=\"controls\">")

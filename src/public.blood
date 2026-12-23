@@ -58,6 +58,7 @@ pub fn front(req: Request, site: Site, mut vm: Machine) -> http.Response needs {
         out.push("<section class=\"intro\"><h1>$heading</h1><p>${esc(site.option("blogdescription"))}</p></section>")
         if a.posts.is_empty() { out.push("<p>Nothing to show here yet.</p>") }
     }
+    let featured = featured_images(site,a.posts)?
     for p in a.posts {
         let href = esc(p.link(site))
         let date = esc(p.date.split(" ")[0])
@@ -70,7 +71,7 @@ pub fn front(req: Request, site: Site, mut vm: Machine) -> http.Response needs {
             content = vm.apply(if a.single { "the_content" } else { "the_excerpt" },arr([text(content)]),true)?.php_string()
             out.push(vm.drain())
         }
-        out.push("<article id=\"post-${p.id}\"><time datetime=\"$date\">$date</time><section><$level><a href=\"$href\">$label</a></$level><div class=\"entry\">$content</div>")
+        out.push("<article id=\"post-${p.id}\"><time datetime=\"$date\">$date</time><section><$level><a href=\"$href\">$label</a></$level>${featured.str_at("${p.id}")}<div class=\"entry\">$content</div>")
         if !a.single { out.push("<a class=\"read\" href=\"$href\">Read entry <span>↗</span></a>") }
         out.push("</section></article>")
         if a.single { out.push(discussion(site,req,p)?) }

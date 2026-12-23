@@ -207,6 +207,10 @@
     const group = element("div","image-entry");
     const url = element("input","block-input");
     const alt = element("input");
+    const caption = element("input");
+    caption.placeholder = "Caption";
+    caption.setAttribute("aria-label","Image caption");
+    caption.value = block.caption;
     const preview = element("img");
     preview.referrerPolicy = "no-referrer";
     url.type = "text";
@@ -222,9 +226,32 @@
       if (link) preview.src = link;
       preview.alt = alt.value;
     }
-    url.addEventListener("input",() => { modify(block,url.value); update(); });
+    url.addEventListener("input",() => {
+      modify(block,url.value);
+      block.attrs = "";
+      block.mediaId = 0;
+      update();
+    });
+    caption.addEventListener("input",() => { block.caption = caption.value; block.dirty = true; });
     alt.addEventListener("input",() => { block.alt = alt.value; block.dirty = true; update(); });
-    group.append(preview,url,alt);
+    group.append(preview);
+    if (state.canUpload) {
+      const select = button("Choose from library","Choose from library",()=>{
+        window.choosePicture(state.id, item=>{
+          modify(block,item.source_url);
+          block.mediaId = item.id;
+          block.attrs = JSON.stringify({id:item.id,sizeSlug:"full",linkDestination:"none"});
+          url.value = item.source_url;
+          block.alt = alt.value = item.alt_text || "";
+          block.caption = caption.value = item.caption?.raw || "";
+          update();
+          changed();
+        });
+      });
+      select.className = "button";
+      group.append(select);
+    }
+    group.append(url,alt,caption);
     update();
     return group;
   }
@@ -329,6 +356,25 @@
 
   function field(name) { return form.elements.namedItem(name); }
 
+  if (state.canUpload) {
+    const cover = $("#featured img");
+    const clear = $("#clear-featured");
+    clear.hidden = !Number(field("featured_media").value);
+    $("#choose-featured").addEventListener("click",()=>window.choosePicture(state.id, item=>{
+      field("featured_media").value = item.id;
+      cover.src = codec.safeURL(item.media_details?.sizes?.medium?.source_url || item.source_url,true);
+      cover.alt = item.alt_text || "";
+      cover.hidden = clear.hidden = false;
+      changed();
+    }));
+    clear.addEventListener("click",()=>{
+      field("featured_media").value = 0;
+      cover.removeAttribute("src");
+      cover.hidden = clear.hidden = true;
+      changed();
+    });
+  }
+
   function snapshot(status) {
     const payload = {
       title:title.value, content:source.hidden ? codec.serialize(blocks) : source.value,
@@ -336,6 +382,7 @@
       comment_status:field("comments").checked ? "open" : "closed",
       password:field("password").value
     };
+    if (state.canUpload) payload.featured_media = Number(field("featured_media").value);
     if (status) payload.status = status;
     if (dateChanged || status === "future") payload.date = field("date").value;
     if (payload.date?.length === 16) payload.date += ":00";
@@ -486,6 +533,7 @@
   });
   draft.addEventListener("click",()=>save("draft"));
   document.addEventListener("keydown",event=>{
+    if (document.querySelector(".picture-picker[open]")) return;
     if (event.key === "Escape") {
       togglePicker(false);
       if (narrow.matches) showDetails(false);
