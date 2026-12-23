@@ -73,7 +73,7 @@ pub fn Machine.eval(mut vm: Machine, id: u64) -> Val needs { Db, std.sys.Fs, std
 }
 
 priv fn Machine.name_value(vm: Machine, ins: Instruction) -> Val fails { PhpError } {
-    match std.text.lower(ins.data) {
+    match std.text.lower(std.text.strip_prefix(ins.data,"\\") ?? ins.data.clone()) {
         "true" => boolean(true)
         "false" => boolean(false)
         "null" => null()
@@ -254,5 +254,17 @@ priv fn Machine.unary(mut vm: Machine, ins: Instruction) -> Val needs { Db, std.
         "(unset)" => null()
         r#"$"# => vm.get_var(value.data)
         _ => value
+    }
+}
+
+test "Fully qualified names resolve constants and reserved literals" {
+    provide { std.sys.Host, NoSite } {
+        let vm=Machine.new()
+        let output=vm.run_source(r#"<?php
+            namespace Field;
+            const LIMIT = 3;
+            return [\false,\TRUE,\NULL,\PHP_INT_SIZE > 0, LIMIT, \Field\LIMIT];
+        "#,"evaluate.php")?
+        assert output.json()==r#"[false,true,null,true,3,3]"#
     }
 }
