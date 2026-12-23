@@ -95,3 +95,33 @@ pub fn Machine.validate_request(mut vm: Machine, request: Val, fields: Val) -> O
     vm.cells[number(request.data)].put("params",params)
     .None
 }
+
+/// Common parameters inherited by plugin REST controllers. Subclasses
+/// routinely narrow this array or add their own argument definitions.
+pub fn rest_collection_params() -> Val {
+    let params=array()
+    params.put("context",obj([("type",text("string")),("default",text("view")),("enum",strings(["view","embed","edit"]))]).php_array())
+    params.put("page",obj([("type",text("integer")),("default",uint(1)),("minimum",uint(1))]).php_array())
+    params.put("per_page",obj([("type",text("integer")),("default",uint(10)),("minimum",uint(1)),("maximum",uint(100))]).php_array())
+    params.put("search",obj([("type",text("string"))]).php_array())
+    params
+}
+
+test "extension REST controllers specialize inherited collection arguments" {
+    provide { std.sys.Host, NoSite } {
+        let vm=Machine.new()
+        let result=vm.run_source(r#"<?php
+            class NotesController extends WP_REST_Controller {
+                public function get_collection_params(){
+                    $args=parent::get_collection_params();
+                    $args['page']['default']=3;
+                    return $args;
+                }
+            }
+            $c=new NotesController;
+            $args=$c->get_collection_params();
+            return [$c instanceof WP_REST_Controller,$args['page']['default'],$args['per_page']['maximum']];
+        "#,"controller.php")?
+        assert result.json()=="[true,3,100]"
+    }
+}

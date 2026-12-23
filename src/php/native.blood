@@ -35,6 +35,20 @@ pub fn Machine.native_method(mut vm: Machine, receiver: Val, class: str, method:
         for arg in args.items { fields.push(arg.clone()) }
         return vm.role_api("user_can",fields)? ?? boolean(false)
     }
+    if class.eq_ignore_ascii_case("WP_REST_Controller") || vm.is_a(receiver,"WP_REST_Controller") {
+        if key=="get_collection_params" { return rest_collection_params() }
+        if key=="get_context_param" {
+            let field=rest_collection_params().get("context")
+            if args.at(0).kind is .Array { field=merge_arrays(arr([field,args.at(0)]),true) }
+            return field
+        }
+        if key=="get_item_schema" { return array() }
+        if key=="get_public_item_schema" { return vm.invoke(arr([receiver.clone(),text("get_item_schema")]),array())? }
+    }
+    if class.eq_ignore_ascii_case("WP_Error") && key=="add_data" && receiver.kind is .Handle {
+        vm.cells[number(receiver.data)].put("data",args.at(0))
+        return null()
+    }
     if class.eq_ignore_ascii_case("Closure") {
         if key=="bind" { return vm.bind_closure(args.at(0),args.at(1),if args.items.len()>2 { args.at(2) } else { text("static") })? }
         if key=="bindto" { return vm.bind_closure(receiver,args.at(0),if args.items.len()>1 { args.at(1) } else { text("static") })? }

@@ -71,6 +71,7 @@ pub fn Machine.cms_api(mut vm: Machine, name: str, args: Val) -> Val needs { Db,
         "get_site_url" => text(url_join(vm.site.base,b.data))
         "admin_url" => text(url_join("${vm.site.base}/wp-admin/",key))
         "content_url" => text(url_join("${vm.site.base}/wp-content",key))
+        "get_rest_url" => text(url_join("${vm.site.api()}/",args.at(1).php_string()))
         "rest_url" => text(url_join("${vm.site.api()}/",key))
         "plugin_basename" => text(std.text.strip_prefix(key,"${vm.content}/plugins/") ?? key.clone())
         "plugin_dir_path" => text("${std.path.parent(key) ?? "."}/")

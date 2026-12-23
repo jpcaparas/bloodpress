@@ -167,7 +167,11 @@ pub fn Machine.dispatch_call(mut vm: Machine, cb: Val, args: Arguments) -> Val n
         method = parts[1].clone()
     }
     if !method.is_empty() {
-        if !(receiver.kind is .Handle) { let _ = vm.load_class(class_name)? }
+        if !(receiver.kind is .Handle) {
+            let _ = vm.load_class(class_name)?
+            let current=vm.get_var("this")
+            if current.kind is .Handle && vm.is_a(current,class_name) { receiver=current }
+        }
         name = vm.method_name(class_name,method)
         if vm.functions.lookup(name) is .Some(f) { return vm.call_function(f,args,receiver)? }
         let fallback = vm.method_name(class_name,if receiver.kind is .Handle { "__call" } else { "__callStatic" })
