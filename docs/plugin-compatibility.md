@@ -9,9 +9,9 @@ own check against the running site.
 
 | Plugin | Version | Activate | Next CLI request | Workflow tested or next gap |
 | --- | --- | --- | --- | --- |
-| Advanced Custom Fields | 6.8.13.1 | Pass | Pass | Registered local text, number and true/false fields. Saved all three and verified get_field, get_fields and the_field in a second process. REST needs additional field callbacks. |
+| Advanced Custom Fields | 6.8.13.1 | Pass | Pass | Registered local text, number and true/false fields. Saved all three and verified get_field, get_fields and the_field in a second process. With a site-defined REST-visible group, signed writes, individual and collection reads, field selection, zero and false values passed. Anonymous mutation denied. The group editor remains untested. |
 | Akismet | 5.7.2 | Fails | — | Widget registration is missing |
-| Contact Form 7 | 6.2.6 | Fails | — | Form lookup runs. Locale switching needs the installed language list. |
+| Contact Form 7 | 6.2.6 | Fails | — | Lookup and language selection work. The upload folder needs the direct filesystem API. |
 | Duplicate Post | 4.7 | Pass | Pass | Signed Clone created a new draft with matching title, content, excerpt, two categories, tag, and custom metadata. Source unchanged. Missing nonce returned 403 without a copy. Rewrite and republish untested. |
 | Hello Dolly | 1.7.2 | Pass | Pass | Six signed-in views of the overview and post list each showed a single styled, visible notice. Text varied. No notice on the public home page. |
 | Query Monitor | 4.2.0 | Fails | — | Web startup needs ArrayIterator. Checked that a failed activation leaves the site accessible. |

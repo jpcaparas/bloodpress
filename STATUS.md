@@ -146,9 +146,10 @@ Regenerate Thumbnails 3.1.6 REST callback and bulk screen rebuilt a
 deleted PNG size. PHP image editor methods and bulk options are partial.
 Custom field registration, the request-local object cache and secondary
 `WP_Query` loops share the site's post and metadata stores. Advanced Custom
-Fields 6.8.13.1 saved and retrieved a local field group on SQLite. Its REST
-integration is incomplete. PHP now runs registered shutdown callbacks,
-error handlers and output filters at request completion.
+Fields 6.8.13.1 saved local group values on SQLite and updated them through
+the native REST posts endpoint. Additional REST fields support read and
+update callbacks on core resources. The group editor remains untested.
+PHP handles error callbacks, shutdown actions and output filtering.
 Redirection 5.10.1 installed its tables on SQLite through its REST API.
 A saved redirect returned the expected 301 and recorded a hit. Its admin
 app requires browser dependencies that are still missing.
