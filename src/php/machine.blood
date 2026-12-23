@@ -116,6 +116,7 @@ pub fn Machine.new() -> Machine {
     vm.cells.push(null())
     vm.program.code.push(Instruction {})
     vm.runtime_constants()
+    vm.json_constants()
     vm.constants.put("PHP_VERSION",text("8.3.0"))
     vm.constants.put("PHP_VERSION_ID",uint(80300))
     vm.constants.put("PHP_EOL",text("\n"))
@@ -124,7 +125,7 @@ pub fn Machine.new() -> Machine {
     vm.constants.put("PHP_INT_MAX",integer(9223372036854775807))
     vm.constants.put("PHP_INT_MIN",integer(std.i64.MIN))
     vm.constants.put("PHP_INT_SIZE",uint(8))
-    for (name,value) in [("ENT_HTML401",0u64),("ENT_HTML5",48u64),("ENT_XHTML",32u64),("ENT_XML1",16u64),("ENT_QUOTES",3u64),("ENT_COMPAT",2u64),("ENT_NOQUOTES",0u64),("ENT_SUBSTITUTE",8u64),("JSON_PRETTY_PRINT",128u64),("JSON_UNESCAPED_UNICODE",256u64),("JSON_UNESCAPED_SLASHES",64u64),("ARRAY_FILTER_USE_KEY",2u64),("ARRAY_FILTER_USE_BOTH",1u64),("SORT_REGULAR",0u64),("SORT_NUMERIC",1u64),("SORT_STRING",2u64)] {
+    for (name,value) in [("ENT_HTML401",0u64),("ENT_HTML5",48u64),("ENT_XHTML",32u64),("ENT_XML1",16u64),("ENT_QUOTES",3u64),("ENT_COMPAT",2u64),("ENT_NOQUOTES",0u64),("ENT_SUBSTITUTE",8u64),("ARRAY_FILTER_USE_KEY",2u64),("ARRAY_FILTER_USE_BOTH",1u64),("SORT_REGULAR",0u64),("SORT_NUMERIC",1u64),("SORT_STRING",2u64)] {
         vm.constants.put(name,uint(value))
     }
     vm

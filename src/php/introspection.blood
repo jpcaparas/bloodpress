@@ -17,6 +17,7 @@ pub fn native_class(name: str) -> bool {
 /// Keep in sync with the native PHP and site dispatchers.
 pub fn intrinsic(name: str) -> bool {
     match name {
+        "json_validate" | "json_last_error" | "json_last_error_msg" => true
         "wp_get_script_tag" | "wp_print_script_tag" | "wp_get_inline_script_tag" | "wp_print_inline_script_tag" => true
         "wp_sanitize_script_attributes" | "wp_hash" => true
         "map_deep" | "getenv" | "putenv" => true

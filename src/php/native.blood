@@ -220,11 +220,7 @@ pub fn Machine.builtin(mut vm: Machine, name: str, args: Arguments) -> Val needs
         "boolval" => boolean(a.truth())
         "serialize" => text(vm.deref(a).serialized())
         "unserialize" => unserialize(a.data) ?? boolean(false)
-        "json_decode" => {
-            let result = parse_json(a.data) ?? null()
-            if b.truth() { result.associative() } else { result }
-        }
-        "json_encode" => text(vm.export_value(a).json())
+        "json_decode" | "json_encode" | "json_last_error" | "json_last_error_msg" | "json_validate" => vm.json_api(name,args.items)?
         "func_get_args" => arr(vm.frames[vm.frame()].args.clone())
         "func_num_args" => uint(vm.frames[vm.frame()].args.len())
         "call_user_func_array" => vm.invoke(a,b)?

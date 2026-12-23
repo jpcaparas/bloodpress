@@ -131,7 +131,7 @@ pub fn Machine.cms_api(mut vm: Machine, name: str, args: Val) -> Val needs { Db,
             let algorithm=if args.items.len()>2 { args.at(2) } else { text("md5") }
             vm.byte_api("hash_hmac",arr([algorithm,a,text(secret)]))? ?? boolean(false)
         }
-        "wp_json_encode" => text(vm.export_value(a).json())
+        "wp_json_encode" => vm.json_api("json_encode",args)?
         "is_wp_error" => boolean(vm.class_name(a) == "WP_Error")
         "absint" => uint(number(std.text.strip_prefix(key,"-") ?? key.clone()))
         _ => {

@@ -1,0 +1,241 @@
+namespace bloodpress
+
+/// PHP JSON flags are separate from the native REST writer. Keep both the
+/// last error and any JsonSerializable calls scoped to this interpreter.
+pub fn Machine.json_constants(mut vm: Machine) {
+    for (name,bit) in [
+        ("HEX_TAG",1u64),("HEX_AMP",2u64),("HEX_APOS",4u64),("HEX_QUOT",8u64),
+        ("FORCE_OBJECT",16u64),("NUMERIC_CHECK",32u64),("UNESCAPED_SLASHES",64u64),
+        ("PRETTY_PRINT",128u64),("UNESCAPED_UNICODE",256u64),("PARTIAL_OUTPUT_ON_ERROR",512u64),
+        ("PRESERVE_ZERO_FRACTION",1024u64),("UNESCAPED_LINE_TERMINATORS",2048u64),
+        ("OBJECT_AS_ARRAY",1u64),("BIGINT_AS_STRING",2u64),("INVALID_UTF8_IGNORE",1048576u64),
+        ("INVALID_UTF8_SUBSTITUTE",2097152u64),("THROW_ON_ERROR",4194304u64)
+    ] { vm.constants.put("JSON_$name",uint(bit)) }
+    let code=0u64
+    for name in ["NONE","DEPTH","STATE_MISMATCH","CTRL_CHAR","SYNTAX","UTF8","RECURSION","INF_OR_NAN","UNSUPPORTED_TYPE","INVALID_PROPERTY_NAME","UTF16","NON_BACKED_ENUM"] {
+        vm.constants.put("JSON_ERROR_$name",uint(code))
+        code+=1
+    }
+}
+
+priv fn json_problem(code: u64) -> str {
+    match code {
+        0 => "No error"
+        1 => "Maximum stack depth exceeded"
+        2 => "State mismatch (invalid or malformed JSON)"
+        3 => "Control character error, possibly incorrectly encoded"
+        4 => "Syntax error"
+        5 => "Malformed UTF-8 characters, possibly incorrectly encoded"
+        6 => "Recursion detected"
+        7 => "Inf and NaN cannot be JSON encoded"
+        8 => "Type is not supported"
+        9 => "The decoded property name is invalid"
+        10 => "Single unpaired UTF-16 surrogate in unicode escape"
+        _ => "Unknown error"
+    }
+}
+
+priv struct PhpJson {
+    flags: i64
+    limit: u64
+    error: u64 = 0
+    path: Vec<str> = []
+    output: str = ""
+    remaining: u64 = 200000
+}
+
+priv fn unicode_escape(unit: u32) -> str {
+    let bytes: [u8;2]=[(unit>>8).to_u8(),(unit&255).to_u8()]
+    "\\u${std.enc.hex_str(bytes)}"
+}
+
+priv fn json_string(input: str, flags: i64) -> str {
+    let plain=std.json.encode(input)
+    if (flags&64)==0 { plain=plain.replace("/","\\/") }
+    if (flags&1)!=0 { plain=plain.replace("<","\\u003C").replace(">","\\u003E") }
+    if (flags&2)!=0 { plain=plain.replace("&","\\u0026") }
+    if (flags&4)!=0 { plain=plain.replace("'","\\u0027") }
+    if (flags&8)!=0 { plain=plain.replace("\\\"","\\u0022") }
+    if plain.is_ascii() { return plain }
+    if (flags&256)!=0 {
+        if (flags&2048)==0 { plain=plain.replace("\u{2028}","\\u2028").replace("\u{2029}","\\u2029") }
+        return plain
+    }
+    let out=""
+    for c in plain.chars() {
+        if c<128 { out.push(std.text.from_scalar(c)) }
+        else if c<65536 { out.push(unicode_escape(c)) }
+        else {
+            let pair=c-65536
+            out.push(unicode_escape(55296+(pair>>10)))
+            out.push(unicode_escape(56320+(pair&1023)))
+        }
+    }
+    out
+}
+
+priv fn PhpJson.line(mut state: PhpJson, level: u64) {
+    if (state.flags&128)!=0 {
+        state.output.push("\n")
+        state.output.push(std.text.repeat("    ",level))
+    }
+}
+
+priv fn PhpJson.reject(mut state: PhpJson, code: u64) {
+    state.error=code
+    state.output.push(if code==7 { "0" } else { "null" })
+}
+
+priv fn Machine.json_write(mut vm: Machine, value: Val, mut state: PhpJson, depth: u64) needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+    if state.remaining==0 || state.output.len()>16777216 { fail vm.error("JSON value too large") }
+    state.remaining-=1
+    let flags=state.flags
+    if value.kind is .Handle {
+        if state.path.contains(value.data) { state.reject(6); return }
+        if state.path.len()>128 { state.reject(1); return }
+        state.path.push(value.data.clone())
+        let custom=vm.functions.contains(vm.method_name(vm.class_name(value),"jsonSerialize")) && vm.is_a(value,"JsonSerializable")
+        let record=if custom { vm.invoke(arr([value.clone(),text("jsonSerialize")]),array())? } else { vm.deref(value) }
+        if record.kind is .Handle && record.data==value.data { record=vm.deref(value) }
+        vm.json_write(record,mut state,depth)?
+        let _=state.path.pop() ?? return
+        return
+    }
+    if value.kind is .Array | .Object {
+        if depth>=state.limit || depth>=128 { state.reject(1); return }
+        let list=(flags&16)==0 && value.is_list()
+        state.output.push(if list { "[" } else { "{" })
+        for i in 0..value.items.len() {
+            if i>0 { state.output.push(",") }
+            state.line(depth+1)
+            if !list {
+                state.output.push(json_string(value.keys[i],flags))
+                state.output.push(if (flags&128)!=0 { ": " } else { ":" })
+            }
+            vm.json_write(value.items[i],mut state,depth+1)?
+            if state.error!=0 && (flags&512)==0 { return }
+        }
+        if !value.items.is_empty() { state.line(depth) }
+        state.output.push(if list { "]" } else { "}" })
+        return
+    }
+    let item=value.clone()
+    if item.kind is .Text && (flags&32)!=0 && item.numeric() {
+        let parsed: Option<i64>=try std.num.parse_i64(item.data.trim())
+        if parsed is .Some(n) { item=integer(n) }
+        else if item.float().is_finite() { item=real(item.float()) }
+    }
+    match item.kind {
+        .Text => state.output.push(json_string(item.data,flags))
+        .Real => {
+            if !item.float().is_finite() || item.data=="NAN" || item.data.ends_with("INF") { state.reject(7); return }
+            state.output.push(item.data)
+            if (flags&1024)!=0 && !item.data.contains(".") && !item.data.contains("e") && !item.data.contains("E") { state.output.push(".0") }
+        }
+        .Bytes => {
+            if (flags&3145728)==0 { state.reject(5); return }
+            let bytes=item.binary()
+            let s=std.text.from_utf8_lossy(bytes.view_of())
+            if (flags&1048576)!=0 { s=s.replace("\u{fffd}","") }
+            state.output.push(json_string(s,flags))
+        }
+        .Callback => state.output.push("{}")
+        .Resource => state.reject(8)
+        _ => state.output.push(item.json())
+    }
+}
+
+priv fn Machine.json_import(mut vm: Machine, value: Val, arrays: bool, mut state: PhpJson, depth: u64) -> Val {
+    if value.kind is .Int && (std.num.parse_i64(value.data) ?? 0)==0 && value.data!="0" && value.data!="-0" {
+        if (state.flags&2)!=0 { return text(value.data) }
+        return real(value.float())
+    }
+    if !(value.kind is .Array | .Object) { return value.clone() }
+    if depth+1>=state.limit || depth>=128 { state.error=1; return null() }
+    let out=array()
+    for i in 0..value.items.len() {
+        let key=value.keys[i].clone()
+        if value.kind is .Object && !arrays && key.starts_with("\u{0}") { state.error=9; return null() }
+        let field=vm.json_import(value.items[i],arrays,mut state,depth+1)
+        if state.error!=0 { return null() }
+        out.put(key,field)
+    }
+    if value.kind is .Object && !arrays { return vm.instance("stdClass",out) }
+    out
+}
+
+pub fn Machine.json_api(mut vm: Machine, name: str, args: Val) -> Val needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+    let previous=number(vm.data.str_at("json_error"))
+    if name=="json_last_error" { return uint(previous) }
+    if name=="json_last_error_msg" { return text(json_problem(previous)) }
+    let validate=name=="json_validate"
+    let decode=name=="json_decode" || validate
+    let flags=args.at(if validate { 2 } else if decode { 3 } else { 1 }).int()
+    let depth=args.at(if validate { 1 } else { 2 })
+    let limit=if depth.kind is .Null { 512u64 } else { std.num.max(0i64,depth.int()).to_u64() }
+    let state=PhpJson {flags,limit}
+    let value=args.at(0)
+    let result=null()
+    if decode {
+        let source=value.php_string()
+        if value.kind is .Bytes {
+            if (flags&3145728)==0 { state.error=5 }
+            else {
+                let bytes=value.binary()
+                source=std.text.from_utf8_lossy(bytes.view_of())
+                if (flags&1048576)!=0 { source=source.replace("\u{fffd}","") }
+            }
+        }
+        if state.error==0 {
+            if parse_json(source) is .Some(record) {
+                let arrays=validate || args.at(1).truth() || (args.at(1).kind is .Null && (flags&1)!=0)
+                result=vm.json_import(record,arrays,mut state,0)
+            } else {
+                state.error=4
+                for c in source.chars() { if c<32 && c!=9 && c!=10 && c!=13 { state.error=3; break } }
+            }
+        }
+        if validate { result=boolean(state.error==0) }
+    } else {
+        vm.json_write(value,mut state,0)?
+        result=if state.error==0 || (flags&512)!=0 { text(state.output) } else { boolean(false) }
+    }
+    if (flags&4194304)!=0 && (decode || (flags&512)==0) {
+        if state.error!=0 {
+            let failure=vm.make_instance("JsonException",Arguments {items:arr([text(json_problem(state.error)),uint(state.error)])})?
+            vm.result=failure
+            vm.flow=.Throw
+            return null()
+        }
+    } else { vm.data.put("json_error",uint(state.error)) }
+    result
+}
+
+test "PHP JSON flags, object callbacks, recursion and exception status" {
+    provide { std.sys.Host, NoSite } {
+        let vm=Machine.new()
+        let output=vm.run_source(r#"<?php
+            class Frame implements JsonSerializable {
+              function jsonSerialize(): mixed {return ['panel'=>[true,5,1.0]];}
+            }
+            $text="é<&\"'🌅/\n";
+            $escaped=json_encode($text,JSON_HEX_TAG|JSON_HEX_APOS|JSON_HEX_QUOT|JSON_HEX_AMP);
+            $visible=json_encode([$text,1.0,'004'],JSON_UNESCAPED_UNICODE|JSON_PRETTY_PRINT|JSON_UNESCAPED_SLASHES|JSON_PRESERVE_ZERO_FRACTION|JSON_NUMERIC_CHECK);
+            $same=new Frame;
+            $payload=json_encode([$same,$same]);
+            $loop=new stdClass;
+            $loop->self=$loop;
+            $cycle=json_encode($loop);
+            $issue=json_last_error_msg();
+            $some=json_encode($loop,JSON_PARTIAL_OUTPUT_ON_ERROR);
+            $code=json_last_error();
+            try{json_decode('bad',true,512,JSON_THROW_ON_ERROR);}catch(JsonException $e){$exception=[$e->getMessage(),$e->getCode()];}
+            $valid=json_validate('{"ok":true}');
+            $object=json_decode('{"book":{"title":"Up"}}');
+            $bad=json_decode('[[1]]',true,2);
+            $depth=json_last_error();
+            return [$escaped,$visible,$payload,$cycle,$issue,$some,$code,$exception,$valid,$object->book->title,$bad,$depth,json_last_error_msg()];
+        "#,"json.php")?
+        assert output.json()==r#"["\"\\u00e9\\u003C\\u0026\\u0022\\u0027\\ud83c\\udf05\\/\\n\"","[\n    \"é<&\\\"'🌅/\\n\",\n    1.0,\n    4\n]","[{\"panel\":[true,5,1]},{\"panel\":[true,5,1]}]",false,"Recursion detected","{\"self\":null}",6,["Syntax error",4],true,"Up",null,1,"Maximum stack depth exceeded"]"#
+    }
+}
