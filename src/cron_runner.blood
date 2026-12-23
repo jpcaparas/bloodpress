@@ -71,7 +71,7 @@ pub fn Machine.run_due(mut vm: Machine, now: u64) -> u64 needs { Db, std.sys.Fs,
         }
         let _=vm.apply(task.hook,task.args,false)?
         count+=1
-        if vm.flow is .Throw { fail vm.error("Uncaught exception during scheduled action") }
+        vm.handle_exception()?
     }
     count
 }

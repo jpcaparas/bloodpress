@@ -112,7 +112,7 @@ pub fn Machine.load_extensions(mut vm: Machine) needs { Db, std.sys.Fs, std.sys.
     vm.action("wp_loaded")?
     if vm.req.path=="/wp-admin/admin-ajax.php" { vm.action("admin_init")? }
     else if vm.req.admin() && vm.req.user_id!=0 && vm.req.can("read") { vm.start_admin()? }
-    if vm.flow is .Throw { fail vm.error("Uncaught ${vm.class_name(vm.result)} in extension: ${vm.deref(vm.result).str_at("message")}") }
+    vm.handle_exception()?
 }
 
 /// Activation happens after the main lifecycle. A plugin may register an

@@ -71,7 +71,7 @@ priv fn Machine.serve_callback(mut vm: Machine, route: str, endpoint: Val, captu
     let value = vm.apply("rest_request_before_callbacks",arr([null(),endpoint.clone(),req.clone()]),true)?
     if value.kind is .Null { value = vm.invoke(cb,arr([req.clone()]))? }
     value = vm.apply("rest_request_after_callbacks",arr([value,endpoint.clone(),req]),true)?
-    if vm.flow is .Throw { fail vm.error("Uncaught REST callback exception") }
+    vm.handle_exception()?
     vm.as_rest(value,allow)
 }
 

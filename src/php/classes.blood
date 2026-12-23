@@ -47,6 +47,10 @@ pub fn Machine.is_a(vm: Machine, object: Val, name: str) -> bool {
     for _ in 0..64 {
         if class_name.is_empty() { return false }
         if class_name.eq_ignore_ascii_case(target) { return true }
+        if !vm.classes.contains(std.text.lower(class_name)) {
+            class_name=exception_parent(class_name)
+            continue
+        }
         let record = vm.classes.lookup(std.text.lower(class_name)) ?? return false
         for item in record.interfaces { if target.eq_ignore_ascii_case(item) { return true } }
         class_name = vm.actual_class(record.parent)
@@ -159,9 +163,11 @@ pub fn Machine.make_instance(mut vm: Machine, raw: str, args: Arguments) -> Val 
     if vm.classes.lookup(lower) is .Some(class) {
         name = class.name.clone()
         props = class.props.clone()
-    } else if lower == "exception" || lower == "runtimeexception" || lower == "error" {
-        props.put("message",args.items.at(0))
-        props.put("code",args.items.at(1))
+        if !class.parent.is_empty() && vm.is_a(Val {kind:.Object,data:name.clone()},"Throwable") {
+            vm.exception_fields(name,args.items,mut props)
+        }
+    } else if !exception_parent(lower).is_empty() {
+        vm.exception_fields(name,args.items,mut props)
     } else if lower != "stdclass" {
         if vm.construct_native(name,args.items) is .Some(instance) { return instance }
         fail vm.error("Unknown class $name")

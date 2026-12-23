@@ -52,6 +52,9 @@ pub fn Machine.native_method(mut vm: Machine, receiver: Val, class: str, method:
     }
     if class.eq_ignore_ascii_case("WP_Image_Editor") { return vm.image_editor_method(object,key,args)? }
     if class.eq_ignore_ascii_case("WP_Screen") && receiver.kind is .Handle { return vm.screen_method(receiver,key,args)? }
+    if receiver.kind is .Handle && (key.starts_with("get") || key=="__construct") && vm.is_a(receiver,"Throwable") {
+        if vm.exception_method(receiver,key,args) is .Some(result) { return result }
+    }
     if class.eq_ignore_ascii_case("Closure") {
         if key=="bind" { return vm.bind_closure(args.at(0),args.at(1),if args.items.len()>2 { args.at(2) } else { text("static") })? }
         if key=="bindto" { return vm.bind_closure(receiver,args.at(0),if args.items.len()>1 { args.at(1) } else { text("static") })? }
@@ -127,6 +130,7 @@ pub fn Machine.builtin(mut vm: Machine, name: str, args: Arguments) -> Val needs
         "class_exists" | "interface_exists" | "trait_exists" | "enum_exists" => {
             let class = std.text.strip_prefix(a.data,"\\") ?? a.data.clone()
             if args.items.items.len()<2 || b.truth() { let _ = vm.load_class(class)? }
+            if class.eq_ignore_ascii_case("Throwable") { return boolean(name=="interface_exists") }
             let entry = vm.classes.lookup(std.text.lower(class)) ?? return boolean(name=="class_exists" && native_class(class))
             boolean(name=="${entry.kind}_exists" || (name=="class_exists" && entry.kind=="enum"))
         }
@@ -136,6 +140,10 @@ pub fn Machine.builtin(mut vm: Machine, name: str, args: Arguments) -> Val needs
             let _ = vm.load_class(class)?
             if name=="method_exists" { return boolean(vm.functions.contains(vm.method_name(class,b.data))) }
             if name=="property_exists" && a.kind is .Handle && vm.deref(a).has(b.data) { return boolean(true) }
+            if name=="get_parent_class" && !exception_parent(class).is_empty() {
+                let parent=exception_parent(class)
+                return if parent=="Throwable" { boolean(false) } else { text(parent) }
+            }
             let entry = vm.classes.lookup(std.text.lower(class)) ?? return boolean(false)
             if name=="get_parent_class" { return if entry.parent.is_empty() { boolean(false) } else { text(entry.parent) } }
             boolean(entry.props.has(b.data) || vm.statics.contains("$class::${b.data}"))

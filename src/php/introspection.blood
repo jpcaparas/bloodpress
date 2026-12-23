@@ -2,14 +2,15 @@ namespace bloodpress
 
 pub fn native_class(name: str) -> bool {
     match std.text.lower(name) {
-        "wpdb" | "closure" | "generator" | "stdclass" | "exception" | "runtimeexception" | "wp_error" | "wp_role" | "wp_roles" | "wp_post_type" | "wp_taxonomy" | "wp_screen" | "wp_block_type" | "wp_user" | "wp_post" | "wp_term" | "wp_comment" | "wp_image_editor" | "wp_rest_controller" | "wp_rest_response" | "wp_rest_server" | "wp_rest_request" | "wp_http_response" => true
-        _ => false
+        "throwable" | "wpdb" | "closure" | "generator" | "stdclass" | "exception" | "runtimeexception" | "wp_error" | "wp_role" | "wp_roles" | "wp_post_type" | "wp_taxonomy" | "wp_screen" | "wp_block_type" | "wp_user" | "wp_post" | "wp_term" | "wp_comment" | "wp_image_editor" | "wp_rest_controller" | "wp_rest_response" | "wp_rest_server" | "wp_rest_request" | "wp_http_response" => true
+        _ => !exception_parent(name).is_empty()
     }
 }
 
 /// Keep in sync with the native PHP and site dispatchers.
 pub fn intrinsic(name: str) -> bool {
     match name {
+        "set_exception_handler" | "restore_exception_handler" => true
         "wp_cache_get" | "wp_cache_set" | "wp_cache_add" | "wp_cache_replace" => true
         "wp_cache_delete" | "wp_cache_get_multiple" | "wp_cache_add_multiple" | "wp_cache_set_multiple" => true
         "wp_cache_delete_multiple" | "wp_cache_incr" | "wp_cache_decr" | "wp_cache_flush" => true

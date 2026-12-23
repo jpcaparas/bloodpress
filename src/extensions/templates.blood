@@ -90,7 +90,7 @@ pub fn Machine.render_theme(mut vm: Machine) -> bool needs { Db, std.sys.Fs, std
     let file = std.path.normalize(choice.php_string())
     if !file.starts_with("${vm.content}/") || !file.ends_with(".php") { fail vm.error("Invalid template path") }
     let _ = vm.load_template(file,true,array())?
-    if vm.flow is .Throw { fail vm.error("Uncaught exception rendering template") }
+    vm.handle_exception()?
     true
 }
 

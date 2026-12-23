@@ -1,0 +1,90 @@
+namespace bloodpress
+
+pub fn exception_parent(class: str) -> str {
+    match std.text.lower(class) {
+        "exception" | "error" => "Throwable"
+        "errorexception" | "logicexception" | "runtimeexception" | "jsonexception" | "reflectionexception" => "Exception"
+        "badfunctioncallexception" | "domainexception" | "invalidargumentexception" | "lengthexception" | "outofrangeexception" => "LogicException"
+        "badmethodcallexception" => "BadFunctionCallException"
+        "outofboundsexception" | "overflowexception" | "rangeexception" | "underflowexception" | "unexpectedvalueexception" => "RuntimeException"
+        "arithmeticerror" | "assertionerror" | "compileerror" | "typeerror" | "valueerror" | "unhandledmatcherror" | "fibererror" => "Error"
+        "argumentcounterror" => "TypeError"
+        "divisionbyzeroerror" => "ArithmeticError"
+        "parseerror" => "CompileError"
+        _ => ""
+    }
+}
+
+pub fn Machine.exception_fields(vm: Machine, name: str, args: Val, mut props: Val) {
+    let location=vm.error("")
+    let error=name.eq_ignore_ascii_case("ErrorException")
+    props.put("message",text(args.at(0).php_string()))
+    props.put("code",integer(args.at(1).int()))
+    props.put("previous",args.at(if error { 5 } else { 2 }))
+    props.put("file",if error && args.at(3).truth() { args.at(3) } else { text(location.file) })
+    props.put("line",if error && args.at(4).truth() { args.at(4) } else { uint(location.line) })
+    props.put("trace",vm.backtrace(2,0))
+    if error { props.put("severity",if args.items.len()>=3 { args.at(2) } else { uint(1) }) }
+}
+
+pub fn Machine.exception_method(mut vm: Machine, receiver: Val, key: str, args: Val) -> Option<Val> {
+    let object=vm.deref(receiver)
+    let value=match key {
+        "__construct" => {
+            let name=vm.class_name(receiver)
+            vm.exception_fields(name,args,mut object)
+            vm.cells[number(receiver.data)]=object
+            null()
+        }
+        "getmessage" => object.get("message")
+        "getcode" => object.get("code")
+        "getprevious" => object.get("previous")
+        "getfile" => object.get("file")
+        "getline" => object.get("line")
+        "gettrace" => object.get("trace")
+        "getseverity" => object.get("severity")
+        "gettraceasstring" => {
+            let trace=object.get("trace")
+            let result=""
+            for i in 0..trace.items.len() {
+                let item=trace.items[i]
+                result.push("#$i ${item.str_at("file")}(${item.str_at("line")}): ${item.str_at("class")}${item.str_at("type")}${item.str_at("function")}()\n")
+            }
+            result.push("#${trace.items.len()} {main}")
+            text(result)
+        }
+        _ => return .None
+    }
+    .Some(value)
+}
+
+pub fn Machine.handle_exception(mut vm: Machine) needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+    if !(vm.flow is .Throw) { return }
+    let e=vm.result.clone()
+    if vm.exception_handlers.is_empty() || !vm.exception_handlers[vm.exception_handlers.len()-1].truth() {
+        fail vm.error("Uncaught ${vm.class_name(e)}: ${vm.deref(e).str_at("message")}")
+    }
+    let handler=vm.exception_handlers.pop() ?? fail vm.error("Missing exception handler")
+    vm.flow=.Normal
+    vm.result=null()
+    let _=vm.invoke(handler,arr([e]))?
+    if vm.flow is .Throw { fail vm.error("Exception in PHP exception handler") }
+    if vm.flow is .Normal { vm.flow=.Exit }
+}
+
+test "exception subclasses participate in typed catches and external handlers" {
+    provide { std.sys.Host, NoSite } {
+        let vm=Machine.new()
+        let _=vm.run_source(r#"<?php
+            class Broken extends InvalidArgumentException {}
+            set_exception_handler(function($error) {echo $error->getPrevious()->getMessage(),$error->getCode();});
+            set_exception_handler(function($e) {echo "ignored";});
+            restore_exception_handler();
+            try {throw new Broken("input");}
+            catch (LogicException $e) { throw new RuntimeException("wrapped",9,$e); }
+        "#,"exception.php")?
+        assert vm.flow is .Throw
+        vm.handle_exception()?
+        assert vm.flow is .Exit && vm.output=="input9"
+    }
+}

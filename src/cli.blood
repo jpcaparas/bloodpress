@@ -67,7 +67,7 @@ pub fn site_cli(cfg: Config, args: Vec<str>, start: u64) -> u8 needs { Db, std.s
         for i in start+2..args.len() { params.push(text(args[i])) }
         vm.store_global("args",params)
         let _ = vm.run_file(verb,false)?
-        if vm.flow is .Throw { fail vm.error("Uncaught PHP exception") }
+        vm.handle_exception()?
         vm.complete(true)?
         vm.report_log()
         std.sys.Stdio.write_out(vm.output)?

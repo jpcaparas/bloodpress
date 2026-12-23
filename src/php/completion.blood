@@ -65,6 +65,7 @@ pub fn Machine.completion_api(mut vm: Machine, name: str, args: Val) -> Option<V
 /// callbacks registered during shutdown run after the original queue.
 pub fn Machine.complete(mut vm: Machine, site: bool) needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
     if vm.finished || vm.frames.is_empty() { return }
+    vm.handle_exception()?
     vm.finished=true
     let previous=vm.flow
     let value=std.mem.replace(mut vm.result,null())

@@ -73,6 +73,7 @@ pub struct Machine {
     buffers: Vec<PhpBuffer> = []
     reporting: i64 = 22527
     error_handlers: Vec<(Val,i64)> = []
+    exception_handlers: Vec<Val> = []
     last_error: Val = null()
     in_handler: bool = false
     log: str = ""

@@ -72,6 +72,17 @@ pub fn Machine.diagnostic_api(mut vm: Machine, name: str, args: Val) -> Option<V
             vm.error_handlers.push((cb,if args.items.len()<2 { 32767 } else { args.at(1).int() }))
             old
         }
+        "set_exception_handler" => {
+            let cb=args.at(0)
+            if !(cb.kind is .Null) && !vm.php_callable(cb)? { fail vm.error("Invalid PHP exception handler") }
+            let old=if vm.exception_handlers.is_empty() { null() } else { vm.exception_handlers[vm.exception_handlers.len()-1].clone() }
+            vm.exception_handlers.push(cb)
+            old
+        }
+        "restore_exception_handler" => {
+            if !vm.exception_handlers.is_empty() { let _=vm.exception_handlers.pop() ?? return .Some(boolean(false)) }
+            boolean(true)
+        }
         "restore_error_handler" => {
             if !vm.error_handlers.is_empty() { let _=vm.error_handlers.pop() ?? return .Some(boolean(false)) }
             boolean(true)
