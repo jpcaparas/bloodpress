@@ -133,7 +133,8 @@ pub fn intrinsic(name: str) -> bool {
         "get_intermediate_image_sizes" | "wp_get_registered_image_subsizes" | "wp_get_additional_image_sizes" | "add_image_size" => true
         "set_post_thumbnail_size" | "has_image_size" | "remove_image_size" | "image_resize_dimensions" => true
         "wp_constrain_dimensions" => true
-        "get_rest_url" => true
+        "get_rest_url" | "url_to_postid" | "get_post_embed_html" | "get_post_embed_url" => true
+        "get_oembed_endpoint_url" | "get_oembed_response_data" | "wp_oembed_add_discovery_links" => true
         "wp_send_json" | "wp_send_json_error" | "wp_send_json_success" | "status_header" => true
         "nocache_headers" | "wp_get_nocache_headers" => true
         "header" | "header_remove" | "headers_sent" | "headers_list" => true

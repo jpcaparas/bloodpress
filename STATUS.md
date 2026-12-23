@@ -115,6 +115,14 @@ is still unverified.
   revisions, autosaves and edit-context fields. Schema discovery, validation
   and authenticated responses still have gaps. The route registry
   advertises methods separately from which handlers are complete.
+- Public posts and pages advertise JSON and XML oEmbed data and a
+  responsive embed document. The public provider serves local content.
+  Editors can discover remote JSON providers when both the site and the
+  provider are listed in `BP_HTTP_ORIGINS`. No remote origin is enabled
+  by default. Provider-specific adapters and a persistent proxy cache
+  are pending. The comparison projects metadata because each iframe
+  carries a new message ID. Chromium checked a cross-origin card on
+  loopback, including resize and navigation to the original post.
 - Visitors can submit comments on open posts. The Comments desk supports
   search, status filters, approval, editing, replies, spam, trash and permanent
   deletion. REST includes permission checks and edit-context fields. Comment
@@ -166,7 +174,12 @@ is still unverified.
   compares a running candidate with a separate reference on port 8081.
   `BP_REFERENCE` and `BP_CANDIDATE` override the origins. The
   [report](parity/PARITY.md) identifies differences and check scopes.
-  Exit status 1 means at least one comparison failed.
+  Exit status 1 means at least one comparison failed. For the checked-in
+  report the WordPress site runs at the origin root on a database copy.
+  Unknown file paths must reach the front controller, including `.txt`,
+  `.xml` and `/wp-json/oembed/1.0/`. A separate run on the subdirectory
+  install found nine more differences. Its development server returned
+  static 404s on dotted paths, and `?robots=1` redirected.
 
 ## PHP and extensions
 

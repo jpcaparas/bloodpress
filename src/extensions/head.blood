@@ -85,6 +85,9 @@ pub fn Machine.theme_head(mut vm: Machine) needs { PhpHost } fails { PhpError } 
         let title = vm.document_title()?
         vm.write("<title>${esc(title.php_string())}</title>\n")?
     }
+    if vm.archive.single && !vm.archive.missing && !vm.archive.posts.is_empty() {
+        vm.write(vm.archive.posts[0].embed_discovery(vm.site))?
+    }
     if vm.data.get("supports").has("automatic-feed-links") {
         let feed = esc(vm.bloginfo("rss2_url"))
         vm.write("<link rel=\"alternate\" type=\"application/rss+xml\" href=\"$feed\">\n")?

@@ -108,6 +108,44 @@ priv fn Machine.send_redirect(mut vm: Machine, safe: bool, args: Val) -> Val nee
 
 pub fn Machine.links_api(mut vm: Machine, name: str, args: Val) -> Option<Val> needs { PhpHost } fails { PhpError } {
     let result=match name {
+        "get_oembed_endpoint_url" => {
+            let format=if args.items.len()>1 { args.at(1).php_string() } else { "json" }
+            let address=args.at(0).php_string()
+            let url=vm.site.embed_endpoint(address,format)
+            vm.apply("oembed_endpoint_url",arr([text(url),text(address),text(format)]),true)?
+        }
+        "url_to_postid" => {
+            let url=vm.apply("url_to_postid",arr([args.at(0)]),true)?.php_string()
+            let p=(vm.site.public_resource(url) ?? fail vm.error("Could not resolve post")) ?? Post {}
+            uint(p.id)
+        }
+        "get_post_embed_url" => {
+            let p=vm.post_arg(args.at(0))?
+            if p.id==0 { return .Some(boolean(false)) }
+            let link=p.frame_url(vm.site)
+            vm.apply("post_embed_url",arr([text(link),vm.instance("WP_Post",p.php_fields())]),true)?
+        }
+        "get_post_embed_html" => {
+            let p=vm.post_arg(args.at(2))?
+            if p.id==0 || !p.password.is_empty() || p.status!="publish" { return .Some(boolean(false)) }
+            let width=number(args.at(0).data)
+            let height=number(args.at(1).data)
+            let title=strip_tags(vm.filtered_title(p)?)
+            let code=p.frame_code(vm.site,title,width,height) ?? fail vm.error("Could not build post frame")
+            vm.apply("embed_html",arr([text(code),vm.instance("WP_Post",p.php_fields()),uint(width),uint(height)]),true)?
+        }
+        "get_oembed_response_data" => {
+            let p=vm.post_arg(args.at(0))?
+            let width=embed_width(if args.items.len()>1 { args.at(1).php_string() } else { "600" })
+            let data=vm.embed_data(vm.site.clone(),p,width) ?? fail vm.error("Could not prepare oEmbed data")
+            if data.kind is .Object { data.php_array() } else { data }
+        }
+        "wp_oembed_add_discovery_links" => {
+            if vm.archive.single && !vm.archive.missing && !vm.archive.posts.is_empty() {
+                vm.write(vm.archive.posts[0].embed_discovery(vm.site))?
+            }
+            null()
+        }
         "build_query" | "_http_build_query" => {
             let encode_values=name=="_http_build_query" && (args.items.len()<5 || args.at(4).truth())
             let sep=if args.at(2).truth() { args.at(2).php_string() } else { "&" }

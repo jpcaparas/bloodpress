@@ -65,6 +65,8 @@ Compose secrets directory private.
 - `src/query/` resolves search, date, taxonomy and author archives.
   `src/feeds/` uses those queries to serve RSS and Atom, including comments.
   `src/sitemaps.blood` builds robots policies and XML sitemap pages.
+  The standalone embed card lives in `src/embeds.blood`. The oEmbed
+  provider and editor proxy live in `src/rest/oembed.blood`.
 - `src/xml/` reads XML and serves a subset of XML-RPC. Only advertise
   implemented methods, and check permissions for each call in a multicall.
 - `src/auth/` handles passwords, capabilities, cookies, sessions and account

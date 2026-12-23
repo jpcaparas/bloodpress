@@ -194,11 +194,25 @@ priv fn ApiRoute.arguments(route: ApiRoute, group: str) -> Val {
     if path.ends_with("/url-details") || route.ns == "oembed/1.0" {
         let url = argument("string",true)
         url.put("format",text("uri"))
-        url.put("description",text("The URL to process."))
+        let embed=route.ns=="oembed/1.0"
+        url.put("description",text(if embed { "The URL of the resource for which to fetch oEmbed data." } else { "The URL to process." }))
         args.put("url",url)
-        if route.ns == "oembed/1.0" {
-            args.put("format",default_arg("string",text("json")))
-            args.put("maxwidth",default_arg("integer",uint(600)))
+        if embed && path.ends_with("/proxy") {
+            let format=enum_arg(["json","xml"],"json")
+            format.put("description",text("The oEmbed format to use."))
+            args.put("format",format)
+            for key in ["width","height"] {
+                let arg=argument("integer",false)
+                if key=="width" { arg.put("default",uint(600)) }
+                arg.put("description",text("The maximum $key of the embed frame in pixels."))
+                args.put("max$key",arg)
+            }
+            let discover=default_arg("boolean",boolean(true))
+            discover.put("description",text("Whether to perform an oEmbed discovery request for unsanctioned providers."))
+            args.put("discover",discover)
+        } else if embed {
+            args.put("format",default_arg("",text("json")))
+            args.put("maxwidth",default_arg("",uint(600)))
         }
         return args
     }

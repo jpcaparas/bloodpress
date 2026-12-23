@@ -1,0 +1,166 @@
+namespace bloodpress
+
+priv fn xml_embed_node(value: Val, depth: u64) -> str {
+    if depth>32 { return "" }
+    if !(value.kind is .Object | .Array) { return xml_text(value.php_string()) }
+    let out=""
+    for i in 0..value.keys.len() {
+        let name=value.keys[i]
+        let key=if identifier(name) && !std.text.is_ascii_digit(name.byte(0)) { name.clone() } else { "oembed" }
+        out.push("<$key>${xml_embed_node(value.items[i],depth+1)}</$key>")
+    }
+    out
+}
+
+pub fn oembed_xml(data: Val) -> str {
+    feed_xml("<?xml version=\"1.0\"?>\n<oembed>${xml_embed_node(data,0)}</oembed>\n")
+}
+
+pub fn embed_width(value: str) -> u64 {
+    let n=text(value).int()
+    if n<=-600 || n>=600 { return 600 }
+    std.num.max(200u64,(if n<0 { -n } else { n }).to_u64())
+}
+
+pub fn Machine.embed_data(mut vm: Machine, site: Site, p: Post, width: u64) -> Val needs { PhpHost } fails { DbError, PhpError } {
+    if p.id==0 || p.status!="publish" || !p.password.is_empty() { return boolean(false) }
+    let user=get_user(p.author)? ?? User {}
+    let title=strip_tags(p.title)
+    if !vm.frames.is_empty() { title=strip_tags(vm.filtered_title(p)?) }
+    let height=std.num.max(200u64,(width*9+15)/16)
+    let result=obj([("version",text("1.0")),("provider_name",text(site.name)),("provider_url",text(site.home)),
+        ("author_name",text(user.name)),("author_url",text(user.link(site))),("title",text(title)),
+        ("type",text("rich")),("width",uint(width)),("height",uint(height))])
+    let code=p.frame_code(site,title,width,height)?
+    if !vm.frames.is_empty() && vm.has_hook("embed_html",null()).truth() {
+        code=vm.apply("embed_html",arr([text(code),vm.instance("WP_Post",p.php_fields()),uint(width),uint(height)]),true)?.php_string()
+    }
+    result.put("html",text(code))
+    let id=number(post_meta(p.id,"_thumbnail_id")?)
+    if id!=0 && get_attachment(id,site)? is .Some(image) {
+        let best="full"
+        let max=0u64
+        for size in image.details.get("sizes").keys {
+            let w=image.dimension(size,"width")
+            if w>max && w<=width { best=size.clone(); max=w }
+        }
+        let w=image.dimension(best,"width")
+        let h=image.dimension(best,"height")
+        if w>0 && h>0 {
+            result.put("thumbnail_url",text(image.source(best)))
+            result.put("thumbnail_width",uint(w))
+            result.put("thumbnail_height",uint(h))
+        }
+    }
+    if !vm.frames.is_empty() && vm.has_hook("oembed_response_data",null()).truth() {
+        let filtered=vm.apply("oembed_response_data",arr([result.php_array(),vm.instance("WP_Post",p.php_fields()),uint(width),uint(height)]),true)?
+        return vm.export_value(filtered)
+    }
+    result
+}
+
+/// Remote discovery is available to editors only. Pass every request,
+/// including discovery URLs, through the site's trusted origin policy.
+priv fn embed_remote(site: Site, address: str) -> Option<str> needs { PluginTransport } {
+    if site.http_origins.is_empty() { return .None }
+    let url=std.url.parse(address) ?? return .None
+    if url.origin()==site.origin() || !http_origin_allowed(site.http_origins,url) { return .None }
+    let req=http.ClientRequest {method:.Get,url:url.text.clone(),max_response_bytes:524288,timeout:http.ClientTimeout {total_ms:4000}}
+    let result=PluginTransport.send(site.http_origins,req) ?? return .None
+    if result.status!=200 { return .None }
+    .Some(result.text() ?? return .None)
+}
+
+priv fn discover_embed(site: Site, address: str, width: u64, height: str) -> Option<Val> needs { PluginTransport } {
+    let html=embed_remote(site,address) ?? return .None
+    for piece in html.split("<link ") {
+        let end=piece.find(">") ?? continue
+        if end>8192 { continue }
+        let link=tag_attributes("link ${piece[0..end]}")
+        if link.str_at("rel")!="alternate" || link.str_at("type")!="application/json+oembed" { continue }
+        let dest=link.str_at("href")
+        let options=obj([("maxwidth",uint(width)),("format",text("json"))])
+        if digits(height) { options.put("maxheight",uint(number(height))) }
+        let target=query_link(dest,options)
+        let info=parse_json(embed_remote(site,target) ?? continue) ?? continue
+        if !(info.kind is .Object) || !info.has("type") || !info.has("version") { continue }
+        return .Some(info)
+    }
+    .None
+}
+
+pub fn Machine.rest_oembed(mut vm: Machine, site: Site, req: Request, proxy: bool) -> Rest needs { PhpHost } fails { DbError, PhpError } {
+    let can_proxy=req.can("edit_posts")
+    let allow=if proxy && !can_proxy { "" } else { "GET" }
+    if req.missing(["url"]) is .Some(e) { return e.allowed(allow) }
+    if proxy && !can_proxy {
+        return rest_error(req.auth_status(),"rest_forbidden","Sorry, you are not allowed to make proxied oEmbed requests.")
+    }
+    let address=req.get("url")
+    let width=embed_width(req.param("maxwidth","600"))
+    if site.public_resource(address)? is .Some(p) {
+        let data=vm.embed_data(site,p,width)?
+        if data.kind is .Object | .Array { return rest_ok(data) }
+    } else if proxy && req.get("discover")!="false" && req.get("discover")!="0" {
+        if discover_embed(site,address,width,req.get("maxheight")) is .Some(data) { return rest_ok(data) }
+    }
+    rest_error(404,"oembed_invalid_url","Not Found").allowed(allow)
+}
+
+test "oEmbed resolves public URLs on a mount and protects the proxy and frame" {
+    provide { std.sys.Host } {
+        let tmp=std.r#test.TempDir.with_prefix("bp-embed")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let cfg=Config {sqlite:"${tmp.path()}/db.sqlite",prefix:"news_",writable:true,demo_password:"test account",url:"https://site.example/journal"}
+        prepare_demo(cfg)?
+        provide { PluginTransport.Offline, SQLite(cfg) } {
+            let site=Site.load(cfg)?
+            let vm=Machine {}
+            let path="/wp-json/oembed/1.0/embed"
+            let url="${site.home}/before-the-ferry/"
+            let req=Request {path:path.clone(),params:[("url",url.clone()),("maxwidth","371")]}
+            let reg=core_routes()?
+            let res=api_request(reg,site,req,"/oembed/1.0/embed",mut vm,null())?
+            assert res.status==200 && res.data.str_at("width")=="371" && res.data.str_at("height")=="209"
+            let code=res.data.str_at("html")
+            assert code.contains("${url}embed/") && code.contains("data-secret") && code.contains("<iframe ")
+            let card=site.embed_document(Request {path:"/before-the-ferry/embed/"})? ?? fail DbError.Missing
+            assert card.status==200
+            if card.body is .Text(body) { assert body.contains("herons") && !body.contains("rainy-thursday") }
+            else { assert false }
+            let denied=vm.rest_oembed(site,req,true)?
+            assert denied.status==401 && denied.allow.is_empty()
+            let proxy=req.clone()
+            proxy.user_id=1
+            assert vm.rest_oembed(site,proxy,true)?.status==403
+            proxy.caps=["edit_posts"]
+            assert vm.rest_oembed(site,proxy,true)?.status==200
+            let _=Db.query("UPDATE news_posts SET post_title=? WHERE ID=1",["A & B <em>at</em> the quay"])?
+            let xml=req.clone()
+            xml.params.push(("format","xml"))
+            let reply=vm.rest_oembed(site,xml,false)?.response(xml,site)
+            assert (reply.header("Content-Type") ?? "")=="text/xml; charset=UTF-8"
+            if reply.body is .Text(body) {
+                let x=parse_xml(body) ?? fail DbError.Missing
+                assert x.field("title")=="A & B at the quay"
+                assert x.field("html").contains("A &amp; B") && !x.field("html").contains("<em>")
+            } else { assert false }
+            let php=Machine.for_site(site,req,cfg)
+            let data=php.run_source(r#"<?php
+                add_filter('oembed_response_data',function($data,$post){$data['source']=$post->ID;return $data;},10,2);
+                $result=get_oembed_response_data(1,40);
+                return [get_post_embed_url(1),url_to_postid(get_permalink(1)),get_oembed_endpoint_url(get_permalink(1),'xml'),$result['source'],$result['width']];
+            "#,"embeds.php")?
+            assert data.at(0).data=="${url}embed/" && data.at(1).data=="1"
+            assert data.at(2).data==site.embed_endpoint(url,"xml") && data.at(3).data=="1" && data.at(4).data=="200"
+            for missing in ["https://remote.example/journal/before-the-ferry/","/journal/rainy-thursday/","/journal/before-the/","/journal/","/elsewhere/before-the-ferry/"] {
+                let none=vm.rest_oembed(site,Request {params:[("url",missing.clone())]},false)?
+                assert none.status==404 && none.data.str_at("code")=="oembed_invalid_url"
+            }
+            let _=Db.query("UPDATE news_posts SET post_password='locked' WHERE ID=1",[])?
+            assert vm.rest_oembed(site,req,false)?.status==404
+            let locked=site.embed_document(Request {path:"/before-the-ferry/embed/"})? ?? fail DbError.Missing
+            assert locked.status==404
+        }
+    }
+}

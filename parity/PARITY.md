@@ -1,6 +1,6 @@
 # Bloodpress parity
 
-**393 passed, 10 failed** across 403 paired requests.
+**413 passed, 10 failed** across 423 paired requests.
 
 Both servers receive the same method, path, query, supplied headers and body. Redirects stay visible. Each row compares status, Content-Type and Location. Transport ends there. Title compares the HTML title, with a content marker when indicated. Exact compares the UTF-8 body. Feed headers include Last-Modified, ETag and Link. Conditional requests reuse the reference validators. REST checks Allow, pagination, robots, nosniff, Link, Vary and CORS headers. JSON compares the entire decoded body, including error messages, ignoring object order. HEAD checks for empty bodies. Differences show reference first and the first divergent JSON path where applicable.
 
@@ -18,6 +18,12 @@ These rows are a sample. They do not certify complete route or schema coverage, 
 | pass | `GET /2026/12/23/hello-world/` | title + marker |  |
 | pass | `GET /2026/12/23/hello-world/feed/` | exact + feed headers |  |
 | pass | `GET /2026/12/23/hello-world/feed/atom/` | exact + feed headers |  |
+| pass | `GET /?rest_route=/oembed/1.0/embed&url=%2F2026%2F12%2F23%2Fhello-world%2F&_fields=version,provider_name,provider_url,author_name,author_url,title,type,width,height,thumbnail_url,thumbnail_width,thumbnail_height` | REST JSON |  |
+| pass | `GET /?rest_route=/oembed/1.0/embed&url=%2F2026%2F12%2F23%2Fhello-world%2F&_fields=version,provider_name,provider_url,author_name,author_url,title,type,width,height,thumbnail_url,thumbnail_width,thumbnail_height&maxwidth=187` | REST JSON |  |
+| pass | `GET /?rest_route=/oembed/1.0/embed&url=%2F2026%2F12%2F23%2Fhello-world%2F&_fields=version,provider_name,provider_url,author_name,author_url,title,type,width,height,thumbnail_url,thumbnail_width,thumbnail_height&maxwidth=470` | REST JSON |  |
+| pass | `GET /?rest_route=/oembed/1.0/embed&url=%2F2026%2F12%2F23%2Fhello-world%2F&_fields=version,provider_name,provider_url,author_name,author_url,title,type,width,height,thumbnail_url,thumbnail_width,thumbnail_height&maxwidth=1800` | REST JSON |  |
+| pass | `GET /?rest_route=/oembed/1.0/embed&url=%2F2026%2F12%2F23%2Fhello-world%2F&_fields=version,provider_name,provider_url,author_name,author_url,title,type,width,height,thumbnail_url,thumbnail_width,thumbnail_height&format=xml` | exact |  |
+| pass | `GET /2026/12/23/hello-world/embed/` | title + marker |  |
 | pass | `GET /2026/` | title + marker |  |
 | pass | `GET /2026/12/` | title + marker |  |
 | pass | `GET /2026/12/23/` | title + marker |  |
@@ -27,6 +33,12 @@ These rows are a sample. They do not certify complete route or schema coverage, 
 | pass | `GET /sample-page/` | title + marker |  |
 | pass | `GET /sample-page/feed/` | exact + feed headers |  |
 | pass | `GET /sample-page/feed/atom/` | exact + feed headers |  |
+| pass | `GET /?rest_route=/oembed/1.0/embed&url=%2Fsample-page%2F&_fields=version,provider_name,provider_url,author_name,author_url,title,type,width,height,thumbnail_url,thumbnail_width,thumbnail_height` | REST JSON |  |
+| pass | `GET /?rest_route=/oembed/1.0/embed&url=%2Fsample-page%2F&_fields=version,provider_name,provider_url,author_name,author_url,title,type,width,height,thumbnail_url,thumbnail_width,thumbnail_height&maxwidth=187` | REST JSON |  |
+| pass | `GET /?rest_route=/oembed/1.0/embed&url=%2Fsample-page%2F&_fields=version,provider_name,provider_url,author_name,author_url,title,type,width,height,thumbnail_url,thumbnail_width,thumbnail_height&maxwidth=470` | REST JSON |  |
+| pass | `GET /?rest_route=/oembed/1.0/embed&url=%2Fsample-page%2F&_fields=version,provider_name,provider_url,author_name,author_url,title,type,width,height,thumbnail_url,thumbnail_width,thumbnail_height&maxwidth=1800` | REST JSON |  |
+| pass | `GET /?rest_route=/oembed/1.0/embed&url=%2Fsample-page%2F&_fields=version,provider_name,provider_url,author_name,author_url,title,type,width,height,thumbnail_url,thumbnail_width,thumbnail_height&format=xml` | exact |  |
+| pass | `GET /sample-page/embed/` | title + marker |  |
 | pass | `GET /?p=1` | transport |  |
 | pass | `GET /?page_id=2` | transport |  |
 | pass | `GET /?page_id=3` | transport |  |
@@ -132,6 +144,14 @@ These rows are a sample. They do not certify complete route or schema coverage, 
 | pass | `GET /sitemap.xml` | exact |  |
 | pass | `GET /?sitemap=index` | exact |  |
 | pass | `GET /?sitemap=posts&sitemap-subtype=post&paged=1` | exact |  |
+| pass | `GET /?rest_route=/oembed/1.0/embed&url=not-an-entry` | REST JSON |  |
+| pass | `GET /?rest_route=/oembed/1.0/embed&url=https%3A%2F%2Freader.example%2Foutside%2F` | REST JSON |  |
+| pass | `GET /?rest_route=/oembed/1.0/embed&url=` | REST JSON |  |
+| pass | `GET /?rest_route=/oembed/1.0/proxy` | REST JSON |  |
+| pass | `GET /?rest_route=/oembed/1.0/proxy&url=http%3A%2F%2Freader.example%2F` | REST JSON |  |
+| pass | `GET /?rest_route=/oembed/1.0/embed&format=xml` | exact |  |
+| pass | `GET /?rest_route=/oembed/1.0/embed&format=xml&url=not-an-entry` | exact |  |
+| pass | `GET /?rest_route=/oembed/1.0` | REST JSON |  |
 | FAIL | `GET /wp-json/` | REST JSON | body.routes./batch/v1.endpoints[0].args.requests.maxItems missing |
 | pass | `GET /?rest_route=/wp/v2/posts` | REST JSON |  |
 | FAIL | `GET /wp-json/wp/v2` | REST JSON | body.routes./wp/v2/posts.endpoints[0].allow_batch missing |

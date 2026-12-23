@@ -20,7 +20,7 @@ pub fn api_request(reg: Registry, site: Site, req: Request, route: str, mut vm: 
     if route == "/" { return discovery(reg,site,"") }
     if reg.namespaces.contains(std.text.trim_matches(route,"/")) { return discovery(reg,site,reg.routes[i].ns) }
     if reg.routes[i].ns == "oembed/1.0" {
-        if req.missing(["url"]) is .Some(e) { return e.allowed("GET") }
+        return vm.rest_oembed(site,req,route.ends_with("/proxy"))?
     }
     if route == "/wp/v2/settings" { return rest_settings(req)? }
     if req.is_read() && editorial_permission(path,req) is .Some(denial) { return denial }

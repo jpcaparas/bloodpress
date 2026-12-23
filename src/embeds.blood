@@ -1,0 +1,88 @@
+namespace bloodpress
+
+/// Only resolve public, local resources. Canonical guesses, drafts and
+/// documents on another origin do not turn into local posts.
+pub fn Site.public_resource(site: Site, address: str) -> Option<Post> needs { Db } fails { DbError } {
+    if address.is_empty() || address.starts_with("//") { return .None }
+    let home=std.url.parse(site.home) ?? return .None
+    let value=if address.starts_with("/") { "${home.origin()}$address" } else { address.clone() }
+    let url=std.url.parse(value) ?? return .None
+    if !url.userinfo.is_empty() || url.origin()!=home.origin() { return .None }
+    if !site.mount.is_empty() && url.path!=site.mount && !url.path.starts_with("${site.mount}/") { return .None }
+    let query=url.query ?? ""
+    let req=Request {path:site.local(url.path),original_path:url.path.clone(),params:http.Form.parse(query),query_string:query}
+    let a=public_query(req,site)?
+    if !a.single || a.missing || a.posts.is_empty() { return .None }
+    let p=a.posts[0]
+    if !req.has("p") && !req.has("page_id") && !req.has("name") && !req.has("pagename") && no_slash(p.link(site))!="${home.origin()}${no_slash(url.path)}" { return .None }
+    if p.status!="publish" { return .None }
+    .Some(p.clone())
+}
+
+pub fn Post.frame_url(p: Post, site: Site) -> str {
+    let link=p.link(site)
+    if link.contains("?") { return "$link&embed=true" }
+    if site.pattern.is_empty() { return "${no_slash(link)}/?embed=true" }
+    let slash=if site.pattern.ends_with("/") { "/" } else { "" }
+    "${no_slash(link)}/embed$slash"
+}
+
+pub fn Site.embed_endpoint(site: Site, address: str, format: str) -> str {
+    let base="${site.api()}/oembed/1.0/embed"
+    if address.is_empty() { return base }
+    let sep=if base.contains("?") { "&" } else { "?" }
+    let suffix=if format=="json" { "" } else if format.is_empty() { "&format" } else { "&format=${encode(format)}" }
+    "$base${sep}url=${encode(address)}$suffix"
+}
+
+pub fn Post.embed_discovery(p: Post, site: Site) -> str {
+    if p.status!="publish" || !p.password.is_empty() { return "" }
+    let out=""
+    for format in ["json","xml"] {
+        let endpoint=site.embed_endpoint(p.link(site),format)
+        let mime=if format=="xml" { "text/xml+oembed" } else { "application/json+oembed" }
+        out.push("<link rel=\"alternate\" type=\"$mime\" title=\"oEmbed ($format)\" href=\"${esc(endpoint)}\">\n")
+    }
+    out
+}
+
+pub fn Post.frame_code(p: Post, site: Site, title: str, width: u64, height: u64) -> str needs { std.sys.Random } fails { DbError } {
+    let token=random_alnum(10)?
+    let name=esc(title)
+    let url=esc(p.link(site))
+    let source=esc(p.frame_url(site))
+    // The fallback remains useful to readers that strip iframes or JS.
+    // Match both the sending window and this instance's random ID.
+    let code="<blockquote class=\"wp-embedded-content\" data-secret=\"$token\"><a href=\"$url\">$name</a></blockquote>"
+    code.push("<iframe class=\"wp-embedded-content\" sandbox=\"allow-scripts allow-top-navigation-by-user-activation\" src=\"$source#?secret=$token\" width=\"$width\" height=\"$height\" title=\"${esc(site.name)} · $name\" data-secret=\"$token\" style=\"max-width:100%;border:0\"></iframe>")
+    code.push(r#"<script>(()=>{const s=document.currentScript,f=s&&s.previousElementSibling;if(!f||f.tagName!=='IFRAME')return;const update=e=>{if(!f.isConnected){removeEventListener('message',update);return}const d=e.data;if(e.source!==f.contentWindow||!d||d.secret!==f.dataset.secret||d.message!=='height'||!Number.isFinite(d.value))return;f.height=Math.max(200,Math.min(1000,Math.ceil(d.value)));const b=f.previousElementSibling;if(b&&b.dataset.secret===d.secret)b.hidden=true};addEventListener('message',update)})()</script>"#)
+    code
+}
+
+/// Embeds use a small, independent public document even when the active
+/// theme does not provide an embed template. Never render private content.
+pub fn Site.embed_document(site: Site, req: Request) -> Option<http.Response> needs { Db } fails { DbError } {
+    if !req.is_read() { return .None }
+    let suffix=no_slash(req.path)
+    let query=req.clone()
+    if !site.pattern.is_empty() && suffix.ends_with("/embed") {
+        query.path=std.text.strip_suffix(suffix,"embed") ?? "/"
+    } else if req.get("embed")!="true" && req.get("embed")!="1" { return .None }
+    let a=public_query(query,site)?
+    if !a.single || a.missing || a.posts.is_empty() { return .Some(html(404,"No public page here.")) }
+    let p=a.posts[0]
+    if !p.password.is_empty() { return .Some(html(404,"No public page here.")) }
+    if !a.redirect.is_empty() && query.path==req.path && !site.pattern.is_empty() {
+        let separator=if a.redirect.contains("?") { "&" } else { "?" }
+        return .Some(redirect(301,"${a.redirect}${separator}embed=true"))
+    }
+    let title=esc(strip_tags(p.title))
+    let name=esc(site.name)
+    let link=esc(p.link(site))
+    let summary=esc(html_string("html_entity_decode",arr([text(strip_tags(p.summary()).trim())])).php_string())
+    let out="<!doctype html><html><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>$title &#8211; $name</title>"
+    out.push("<link rel=\"canonical\" href=\"$link\"><style>body{margin:0;background:#fff6f0;color:#271629;font:1rem/1.5 system-ui;overflow-wrap:anywhere}article{padding:clamp(1rem,5vw,2rem);border-top:4px solid #ba1643}h1{font:600 clamp(1.4rem,6vw,2rem)/1.15 Georgia,serif;margin:0}a{color:inherit;text-decoration-thickness:.06em;text-underline-offset:.14em}footer{font-weight:600;color:#98123a}</style></head><body>")
+    out.push("<article><h1><a href=\"$link\" target=\"_top\">$title</a></h1><p>$summary</p><footer><a href=\"${esc(site.home)}/\" target=\"_top\">$name</a></footer></article>")
+    out.push(r#"<script>(()=>{const secret=new URLSearchParams(location.hash.slice(2)).get('secret');if(!secret||parent===window)return;const send=()=>parent.postMessage({message:'height',secret,value:document.body.offsetHeight},'*');addEventListener('load',send);if(window.ResizeObserver)new ResizeObserver(send).observe(document.body)})()</script></body></html>"#)
+    .Some(html(200,out).with_header("X-Robots-Tag","noindex"))
+}

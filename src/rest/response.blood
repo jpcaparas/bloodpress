@@ -115,9 +115,10 @@ pub fn Rest.response(r: Rest, req: Request, site: Site) -> http.Response {
         data = obj([("body", data), ("status", uint(status.to_u64())), ("headers", meta)])
         status = 200
     }
-    let body = if status == 204 { "" } else { data.json() }
+    let as_xml = req.get("format")=="xml" && (req.route() ?? "")=="/oembed/1.0/embed"
+    let body = if status == 204 { "" } else if as_xml { oembed_xml(data) } else { data.json() }
     let response = http.Response.text(status, body)
-        .with_content_type("application/json; charset=UTF-8")
+        .with_content_type(if as_xml { "text/xml; charset=UTF-8" } else { "application/json; charset=UTF-8" })
         .with_header("X-Robots-Tag", "noindex")
         .with_header("X-Content-Type-Options", "nosniff")
         .with_header("Access-Control-Expose-Headers", "X-WP-Total, X-WP-TotalPages, Link")

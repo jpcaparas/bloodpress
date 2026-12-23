@@ -29,7 +29,7 @@ priv fn remote_method(name: str) -> Option<http.Method> {
     }
 }
 
-priv fn http_origin_allowed(origins: str, dest: std.url.Url) -> bool {
+pub fn http_origin_allowed(origins: str, dest: std.url.Url) -> bool {
     if !dest.userinfo.is_empty() || dest.host.is_empty() || !(dest.scheme=="http" || dest.scheme=="https") { return false }
     for entry in origins.split(",") {
         let url=std.url.parse(entry.trim()) ?? continue
