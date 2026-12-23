@@ -115,7 +115,7 @@ test "direct filesystem API writes only in site content and respects read-only m
             assert result.json()==r#"[true,true,true,"pear\napple",416,false]"#
         }
         cfg.writable=false
-        provide { SQLite(cfg) } {
+        provide { NoSite } {
             let vm=Machine.for_site(Site {},Request {},cfg)
             assert !vm.run_source("<?php return WP_Filesystem();","readonly.php")?.truth()
         }
