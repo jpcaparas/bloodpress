@@ -21,6 +21,7 @@ pub struct Results {
     passed: u64 = 0
     failed: u64 = 0
     rows: str = ""
+    inventory: str = "Route inventory unavailable."
 }
 
 priv fn request_case(base: str, c: Case) -> http.ClientResponse needs { http.Client } fails { http.ClientError } {
@@ -145,6 +146,7 @@ priv fn report(r: Results) -> str {
     let out = "# Bloodpress parity\n\n"
     out.push("**${r.passed} passed, ${r.failed} failed** across ${r.passed + r.failed} paired requests.\n\n")
     out.push("Both servers receive the same method, path, query, supplied headers and body. Redirects stay visible. Each row compares status, Content-Type and Location. Transport ends there. Title compares the HTML title, with a content marker when indicated. Exact compares the UTF-8 body. REST checks Allow, pagination, robots, nosniff, Link, Vary and CORS headers. JSON compares the entire decoded body, including error messages, ignoring object order. HEAD checks for empty bodies. Differences show reference first and the first divergent JSON path where applicable.\n\n")
+    out.push("## REST discovery\n\n${r.inventory}\n\n")
     out.push("## Coverage limits\n\n")
     out.push("These rows are a sample. They do not certify complete route or schema coverage, authenticated writes, persistence, editor interactions, plugin behavior, scheduling, multisite or performance. HTML styling and chrome intentionally differ. No response is replayed by the product.\n\n")
     out.push("| Result | Request | Scope | Differences |\n|---|---|---|---|\n")
@@ -165,6 +167,9 @@ priv fn run() -> u8 needs { http.Client, std.sys.Env, std.sys.Fs, std.sys.Stdio 
         let a = try request_case(base, c)
         let b = try request_case(candidate, c)
         if a is .Ok(x) && b is .Ok(y) {
+            if c.path == "/wp-json/" && x.status == 200 && y.status == 200 {
+                results.inventory = inventory(x.bytes(),y.bytes()) ?? "At least one route index was malformed."
+            }
             row(mut results, c, compare(x, y, c))
         } else {
             row(mut results, c, if a.is_err() { "reference request failed" } else { "candidate request failed" })
@@ -191,3 +196,30 @@ test "compare JSON by shape without normalizing away actual differences" {
 
 priv fn env(key: str, fallback: str) -> str needs { std.sys.Env } { std.sys.Env.var(key) ?? fallback.clone() }
 priv fn no_slash(s: str) -> str { std.text.strip_suffix(s, "/") ?? s.clone() }
+
+priv fn methods(bytes: [u8]) -> Map<str,Vec<str>> fails { std.json.Bad } {
+    let routes = std.json.Cursor.new(bytes).field("routes")?
+    let output: Map<str,Vec<str>> = []
+    while routes.next_field()? is .Some(field) {
+        let verbs = field.value.field("methods")?.decode<Vec<str>>()?
+        verbs.sort()
+        output.insert(field.key_str()?,verbs)
+    }
+    output
+}
+
+priv fn inventory(reference: [u8], candidate: [u8]) -> str fails { std.json.Bad } {
+    let a = methods(reference)?
+    let b = methods(candidate)?
+    let equal: u64 = 0
+    let missing: u64 = 0
+    let different: u64 = 0
+    let extra: u64 = 0
+    for key in a.keys_view() {
+        if !b.contains(key) { missing += 1 }
+        else if a.lookup(key) == b.lookup(key) { equal += 1 }
+        else { different += 1 }
+    }
+    for key in b.keys_view() { if !a.contains(key) { extra += 1 } }
+    "$equal of ${a.len()} reference route patterns advertise the same method sets. Missing $missing, extra $extra, different methods $different. This measures declarations only. Invocation and schema checks are separate rows."
+}

@@ -20,7 +20,10 @@ pub fn cases_for(base: str) -> Vec<Case> needs { http.Client } {
     for path in ["/robots.txt", "/feed/", "/comments/feed/", "/wp-sitemap.xml", "/wp-sitemap-posts-post-1.xml"] {
         cases.push(Case { path: path.clone(), check: .Exact })
     }
-    for path in ["/wp-json/", "/?rest_route=/wp/v2/posts", "/wp-json/wp/v2", "/wp-json/missing/v1/route", "/wp-json/oembed/1.0/embed", "/wp-json/wp-abilities/v1", "/wp-json/wp-site-health/v1", "/wp-json/wp-block-editor/v1"] {
+    for path in ["/wp-json/", "/?rest_route=/wp/v2/posts", "/wp-json/wp/v2", "/wp-json/missing/v1/route", "/wp-json/oembed/1.0/embed", "/wp-json/wp-abilities/v1", "/wp-json/wp-site-health/v1", "/wp-json/wp-block-editor/v1",
+        "/index.php/wp-json/oembed/1.0/embed", "/?rest_route=/oembed/1.0/embed", "/index.php/wp-json/wp/v2/posts",
+        "/wp-json/wp-site-health/v1/tests/https-status", "/wp-json/wp-block-editor/v1/export",
+        "/wp-json/wp-abilities/v1/abilities", "/wp-json/wp-abilities/v1/categories"] {
         cases.push(Case { path: path.clone() })
     }
     for route in [
@@ -38,7 +41,19 @@ pub fn cases_for(base: str) -> Vec<Case> needs { http.Client } {
         "statuses", "statuses/publish", "taxonomies", "taxonomies/category", "settings", "plugins", "themes",
         "widgets", "sidebars", "menus", "menu-items", "menu-locations", "navigation", "templates", "template-parts",
         "blocks", "block-types", "block-renderer/core/archives", "block-patterns/patterns", "font-families",
-        "icons", "icon-collections", "view-config", "entity-actions", "entity-fields"
+        "icons", "icon-collections", "view-config", "entity-actions", "entity-fields",
+        "posts/1?context=edit", "posts?per_page=nan", "posts?per_page=-1", "posts?per_page=1.5",
+        "posts?orderby=include", "posts?orderby=relevance", "posts?exclude=abc", "posts?author=0", "posts?context=bad",
+        "posts?include%5B%5D=1&include%5B%5D=99", "posts?after=2021-01-01T00:00:00Z&_fields=id",
+        "posts?_fields=id,_links.self", "posts?context=embed&_fields=id,slug", "posts?_envelope=1",
+        "comments/0", "comments?post=3", "comments?type=pingback", "comments?author=1", "comments?search=Hi",
+        "comments?context=embed", "comments?context=edit", "users/0", "users?roles=editor", "users?context=edit",
+        "users?context=embed", "users?who=authors", "categories?post=1", "categories?context=embed",
+        "categories/1?context=edit", "search?type=bad", "search?type=post-format", "types/attachment",
+        "types/post?context=embed", "types/missing", "statuses/draft", "statuses/missing", "statuses?context=embed",
+        "taxonomies?type=page", "taxonomies/post_tag", "taxonomies/missing", "wp_pattern_category", "widget-types",
+        "block-patterns/categories", "font-collections", "block-directory/search", "pattern-directory/patterns",
+        "block-renderer/core/latest-posts?context=edit", "posts/0/revisions"
     ] {
         cases.push(Case { path: "/wp-json/wp/v2/$route" })
     }

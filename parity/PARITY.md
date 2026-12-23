@@ -1,8 +1,12 @@
 # Bloodpress parity
 
-**101 passed, 23 failed** across 124 paired requests.
+**155 passed, 24 failed** across 179 paired requests.
 
 Both servers receive the same method, path, query, supplied headers and body. Redirects stay visible. Each row compares status, Content-Type and Location. Transport ends there. Title compares the HTML title, with a content marker when indicated. Exact compares the UTF-8 body. REST checks Allow, pagination, robots, nosniff, Link, Vary and CORS headers. JSON compares the entire decoded body, including error messages, ignoring object order. HEAD checks for empty bodies. Differences show reference first and the first divergent JSON path where applicable.
+
+## REST discovery
+
+135 of 135 reference route patterns advertise the same method sets. Missing 0, extra 0, different methods 0. This measures declarations only. Invocation and schema checks are separate rows.
 
 ## Coverage limits
 
@@ -42,6 +46,13 @@ These rows are a sample. They do not certify complete route or schema coverage, 
 | FAIL | `GET /wp-json/wp-abilities/v1` | REST JSON | body.routes./wp-abilities/v1/categories.endpoints[0].args type |
 | pass | `GET /wp-json/wp-site-health/v1` | REST JSON |  |
 | pass | `GET /wp-json/wp-block-editor/v1` | REST JSON |  |
+| pass | `GET /index.php/wp-json/oembed/1.0/embed` | REST JSON |  |
+| pass | `GET /?rest_route=/oembed/1.0/embed` | REST JSON |  |
+| pass | `GET /index.php/wp-json/wp/v2/posts` | REST JSON |  |
+| pass | `GET /wp-json/wp-site-health/v1/tests/https-status` | REST JSON |  |
+| pass | `GET /wp-json/wp-block-editor/v1/export` | REST JSON |  |
+| pass | `GET /wp-json/wp-abilities/v1/abilities` | REST JSON |  |
+| pass | `GET /wp-json/wp-abilities/v1/categories` | REST JSON |  |
 | pass | `GET /wp-json/wp/v2/posts` | REST JSON |  |
 | pass | `GET /wp-json/wp/v2/posts/1` | REST JSON |  |
 | pass | `GET /wp-json/wp/v2/posts/0` | REST JSON |  |
@@ -124,6 +135,54 @@ These rows are a sample. They do not certify complete route or schema coverage, 
 | pass | `GET /wp-json/wp/v2/view-config` | REST JSON |  |
 | pass | `GET /wp-json/wp/v2/entity-actions` | REST JSON |  |
 | pass | `GET /wp-json/wp/v2/entity-fields` | REST JSON |  |
+| pass | `GET /wp-json/wp/v2/posts/1?context=edit` | REST JSON |  |
+| pass | `GET /wp-json/wp/v2/posts?per_page=nan` | REST JSON |  |
+| pass | `GET /wp-json/wp/v2/posts?per_page=-1` | REST JSON |  |
+| pass | `GET /wp-json/wp/v2/posts?per_page=1.5` | REST JSON |  |
+| pass | `GET /wp-json/wp/v2/posts?orderby=include` | REST JSON |  |
+| pass | `GET /wp-json/wp/v2/posts?orderby=relevance` | REST JSON |  |
+| pass | `GET /wp-json/wp/v2/posts?exclude=abc` | REST JSON |  |
+| pass | `GET /wp-json/wp/v2/posts?author=0` | REST JSON |  |
+| pass | `GET /wp-json/wp/v2/posts?context=bad` | REST JSON |  |
+| pass | `GET /wp-json/wp/v2/posts?include%5B%5D=1&include%5B%5D=99` | REST JSON |  |
+| pass | `GET /wp-json/wp/v2/posts?after=2021-01-01T00:00:00Z&_fields=id` | REST JSON |  |
+| pass | `GET /wp-json/wp/v2/posts?_fields=id,_links.self` | REST JSON |  |
+| pass | `GET /wp-json/wp/v2/posts?context=embed&_fields=id,slug` | REST JSON |  |
+| FAIL | `GET /wp-json/wp/v2/posts?_envelope=1` | REST JSON | Allow, X-WP-Total, X-WP-TotalPages, body.headers.X-WP-Total value |
+| pass | `GET /wp-json/wp/v2/comments/0` | REST JSON |  |
+| pass | `GET /wp-json/wp/v2/comments?post=3` | REST JSON |  |
+| pass | `GET /wp-json/wp/v2/comments?type=pingback` | REST JSON |  |
+| pass | `GET /wp-json/wp/v2/comments?author=1` | REST JSON |  |
+| pass | `GET /wp-json/wp/v2/comments?search=Hi` | REST JSON |  |
+| pass | `GET /wp-json/wp/v2/comments?context=embed` | REST JSON |  |
+| pass | `GET /wp-json/wp/v2/comments?context=edit` | REST JSON |  |
+| pass | `GET /wp-json/wp/v2/users/0` | REST JSON |  |
+| pass | `GET /wp-json/wp/v2/users?roles=editor` | REST JSON |  |
+| pass | `GET /wp-json/wp/v2/users?context=edit` | REST JSON |  |
+| pass | `GET /wp-json/wp/v2/users?context=embed` | REST JSON |  |
+| pass | `GET /wp-json/wp/v2/users?who=authors` | REST JSON |  |
+| pass | `GET /wp-json/wp/v2/categories?post=1` | REST JSON |  |
+| pass | `GET /wp-json/wp/v2/categories?context=embed` | REST JSON |  |
+| pass | `GET /wp-json/wp/v2/categories/1?context=edit` | REST JSON |  |
+| pass | `GET /wp-json/wp/v2/search?type=bad` | REST JSON |  |
+| pass | `GET /wp-json/wp/v2/search?type=post-format` | REST JSON |  |
+| pass | `GET /wp-json/wp/v2/types/attachment` | REST JSON |  |
+| pass | `GET /wp-json/wp/v2/types/post?context=embed` | REST JSON |  |
+| pass | `GET /wp-json/wp/v2/types/missing` | REST JSON |  |
+| pass | `GET /wp-json/wp/v2/statuses/draft` | REST JSON |  |
+| pass | `GET /wp-json/wp/v2/statuses/missing` | REST JSON |  |
+| pass | `GET /wp-json/wp/v2/statuses?context=embed` | REST JSON |  |
+| pass | `GET /wp-json/wp/v2/taxonomies?type=page` | REST JSON |  |
+| pass | `GET /wp-json/wp/v2/taxonomies/post_tag` | REST JSON |  |
+| pass | `GET /wp-json/wp/v2/taxonomies/missing` | REST JSON |  |
+| pass | `GET /wp-json/wp/v2/wp_pattern_category` | REST JSON |  |
+| pass | `GET /wp-json/wp/v2/widget-types` | REST JSON |  |
+| pass | `GET /wp-json/wp/v2/block-patterns/categories` | REST JSON |  |
+| pass | `GET /wp-json/wp/v2/font-collections` | REST JSON |  |
+| pass | `GET /wp-json/wp/v2/block-directory/search` | REST JSON |  |
+| pass | `GET /wp-json/wp/v2/pattern-directory/patterns` | REST JSON |  |
+| pass | `GET /wp-json/wp/v2/block-renderer/core/latest-posts?context=edit` | REST JSON |  |
+| pass | `GET /wp-json/wp/v2/posts/0/revisions` | REST JSON |  |
 | FAIL | `OPTIONS /wp-json/wp/v2/posts` | REST JSON | body.endpoints[0].allow_batch missing |
 | FAIL | `OPTIONS /wp-json/wp/v2/posts/1` | REST JSON | body.endpoints[0].allow_batch missing |
 | FAIL | `OPTIONS /wp-json/wp/v2/pages` | REST JSON | body.endpoints[0].allow_batch missing |
