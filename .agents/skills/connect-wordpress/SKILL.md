@@ -1,0 +1,24 @@
+---
+name: connect-wordpress
+description: Open an existing WordPress database with Bloodpress, preserving table prefixes, links, content and serialized data.
+---
+
+# Connect an existing site
+
+Start with a backed-up copy. Check the database name and the prefix on the
+posts, options and users tables. For MariaDB, supply BP_DB_HOST as an IP
+address, BP_DB_PORT, BP_DB_USER, BP_DB_PASSWORD, BP_DB_NAME and BP_TABLE_PREFIX
+via the environment. The current driver expects native password authentication
+and local TCP. For a compatible SQLite file set BP_SQLITE instead. Keep BP_WRITE
+unset for inspection.
+
+Run `make deps`, `make dev` and `bin/bloodpress serve` from the repository
+root. Check the site name, a published permalink, a page and a draft. When
+the database points to another server, set BP_URL to a full preview URL
+before launching. The override changes link generation in memory. Embedded
+URLs in stored content and GUIDs remain as saved. Do not search and replace
+inside PHP-serialized values.
+
+Compare both installations before considering a migration. Check
+`STATUS.md` for support for the site's content directory, plugins, theme,
+auth and writes. Keep the original site available for rollback.
