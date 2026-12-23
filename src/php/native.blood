@@ -126,10 +126,6 @@ pub fn Machine.builtin(mut vm: Machine, name: str, args: Arguments) -> Val needs
         }
         "count" | "sizeof" => uint(a.items.len())
         "strlen" => uint(a.php_string().len())
-        "strtolower" => text(std.text.lower(a.php_string()))
-        "strtoupper" => text(std.text.upper(a.php_string()))
-        "strpos" => uint(a.php_string().find(b.php_string()) ?? return boolean(false))
-        "trim" => text(a.php_string().trim())
         "implode" | "join" => {
             let list = if a.kind is .Array { a.clone() } else { b.clone() }
             let separator = if a.kind is .Array { "" } else { a.php_string() }
@@ -137,7 +133,6 @@ pub fn Machine.builtin(mut vm: Machine, name: str, args: Arguments) -> Val needs
             for item in list.items { strings.push(item.php_string()) }
             text(std.text.join(strings,separator))
         }
-        "explode" => strings(b.php_string().split(a.php_string()))
         "array_merge" | "array_replace" => merge_arrays(args.items,name=="array_replace")
         "array_values" => arr(a.items.clone())
         "array_keys" => strings(a.keys)
@@ -203,6 +198,7 @@ pub fn Machine.builtin(mut vm: Machine, name: str, args: Arguments) -> Val needs
             if name == "ob_get_clean" { text(captured) } else { boolean(true) }
         }
         _ => {
+            if vm.string_api(name,args)? is .Some(out) { return out }
             if vm.runtime_api(name,args.items) is .Some(out) { return out }
             if vm.hook_api(name,args.items)? is .Some(value) { return value }
             vm.cms_api(name,args.items)?

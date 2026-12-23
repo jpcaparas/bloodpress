@@ -10,6 +10,14 @@ pub fn native_class(name: str) -> bool {
 /// Keep in sync with the native PHP and site dispatchers.
 pub fn intrinsic(name: str) -> bool {
     match name {
+        "lcfirst" | "ucfirst" | "ucwords" | "strrpos" => true
+        "stripos" | "strripos" | "strstr" | "stristr" => true
+        "strchr" | "strrchr" | "str_contains" | "str_starts_with" => true
+        "str_ends_with" | "ltrim" | "rtrim" | "chop" => true
+        "substr" | "substr_count" | "substr_replace" | "str_repeat" => true
+        "str_replace" | "str_ireplace" | "strtr" | "strcmp" => true
+        "strncmp" | "strcasecmp" | "strncasecmp" | "ord" => true
+        "chr" => true
         "filter_input" | "filter_var" | "filter_has_var" => true
         "phpversion" | "php_sapi_name" | "ini_get" | "ini_set" => true
         "ini_alter" | "get_defined_vars" | "get_defined_constants" | "get_included_files" => true

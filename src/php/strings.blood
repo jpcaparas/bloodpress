@@ -1,0 +1,252 @@
+namespace bloodpress
+
+/// Offsets count bytes, like PHP's standard string functions. A negative
+/// length cuts bytes from the end before applying the starting offset.
+pub fn php_range(size: u64, offset: i64, length: Val) -> (u64,u64) {
+    let n=size.to_i64()
+    let pos=if offset<0 { std.num.max(0i64,n+offset) } else { std.num.min(n,offset) }
+    let count=if length.kind is .Null { n } else { length.int() }
+    let end=if count<0 { std.num.max(pos,n+count) } else { pos+std.num.min(count,n-pos) }
+    (pos.to_u64(),end.to_u64())
+}
+
+pub fn php_slice(s: str, offset: i64, length: Val) -> str {
+    let (start,end)=php_range(s.len(),offset,length)
+    if !s.is_char_boundary(start) || !s.is_char_boundary(end) { return "" }
+    s[start..end].clone()
+}
+
+priv fn trim_member(mask: str, c: u8) -> bool {
+    let i: u64=0
+    while i<mask.len() {
+        if i+3<mask.len() && mask.byte(i+1)==46 && mask.byte(i+2)==46 {
+            if c>=mask.byte(i) && c<=mask.byte(i+3) { return true }
+            i+=4
+        } else {
+            if mask.byte(i)==c { return true }
+            i+=1
+        }
+    }
+    false
+}
+
+pub fn php_trim(s: str, mask: str, left: bool, right: bool) -> str {
+    let start: u64=0
+    let end=s.len()
+    if left { while start<end && trim_member(mask,s.byte(start)) { start+=1 } }
+    if right { while start<end && trim_member(mask,s.byte(end-1)) { end-=1 } }
+    if !s.is_char_boundary(start) || !s.is_char_boundary(end) { return s.clone() }
+    s[start..end].clone()
+}
+
+priv fn php_find(name: str, s: str, pattern: str, arg: Val) -> Val {
+    let reverse=name=="strrpos" || name=="strripos" || name=="strrchr"
+    let slice=name=="strstr" || name=="stristr" || name=="strchr" || name=="strrchr"
+    let ignore=name=="stripos" || name=="strripos" || name=="stristr"
+    let offset=if slice { 0i64 } else { arg.int() }
+    let start=if reverse && offset<0 { 0u64 } else { php_range(s.len(),offset,null()).0 }
+    let sought=if ignore { std.text.ascii_lower_str(pattern) } else { pattern.clone() }
+    if name=="strrchr" { sought=php_slice(pattern,0,uint(1)) }
+    let end=if reverse && offset<0 { std.num.min(s.len(),php_range(s.len(),offset,null()).0+sought.len()) } else { s.len() }
+    if !s.is_char_boundary(start) || !s.is_char_boundary(end) { return boolean(false) }
+    let source=if ignore { std.text.ascii_lower_str(s[start..end].clone()) } else { s[start..end].clone() }
+    let relative=if reverse { std.text.rfind(source,sought) ?? return boolean(false) }
+        else { source.find(sought) ?? return boolean(false) }
+    let pos=start+relative
+    if !slice { return uint(pos) }
+    if arg.truth() { text(s[0..pos].clone()) } else { text(s[pos..s.len()].clone()) }
+}
+
+priv fn translate_pairs(s: str, pairs: Val) -> str {
+    let out=""
+    let skip: u64=0
+    let pos: u64=0
+    for c in s.chars() {
+        let ch=std.text.from_scalar(c)
+        if pos>=skip {
+            let best: u64=0
+            let match_index: u64=0
+            for i in 0..pairs.keys.len() {
+                let key=pairs.keys[i]
+                if key.len()>best && s[pos..s.len()].starts_with(key) { best=key.len(); match_index=i }
+            }
+            if best==0 { out.push(ch) }
+            else { out.push(pairs.items[match_index].php_string()); skip=pos+best }
+        }
+        pos+=ch.len()
+    }
+    out
+}
+
+priv fn translated(s: str, source: Val, dest: Val) -> str {
+    if source.kind is .Array { return translate_pairs(s,source) }
+    let out=""
+    for scalar in s.chars() {
+        let ch=std.text.from_scalar(scalar)
+        if (try source.data.find(ch)) is .Ok(index) && index<dest.data.len() && dest.data.is_char_boundary(index) && dest.data.is_char_boundary(index+1) {
+            out.push(dest.data[index..index+1])
+        } else { out.push(ch) }
+    }
+    out
+}
+
+pub fn Machine.return_arg(mut vm: Machine, args: Arguments, index: u64, move value: Val) {
+    let cell=args.references.get_cloned(index) ?? 0
+    if cell!=0 { vm.cells[cell]=value }
+}
+
+priv fn Machine.replace_string(mut vm: Machine, source: str, search: str, replacement: str, insensitive: bool, mut count: u64) -> str fails { PhpError } {
+    if search.is_empty() { return source.clone() }
+    let haystack=if insensitive { std.text.ascii_lower_str(source) } else { source.clone() }
+    let needle=if insensitive { std.text.ascii_lower_str(search) } else { search.clone() }
+    let out=""
+    let start: u64=0
+    loop {
+        let i=haystack.find_from(needle,start) ?? break
+        if out.len()+i-start+replacement.len()>16777216 { fail vm.error("Replacement exceeds string limit") }
+        out.push(source[start..i])
+        out.push(replacement)
+        start=i+needle.len()
+        count+=1
+    }
+    out.push(source[start..source.len()])
+    out
+}
+
+priv fn Machine.string_replace(mut vm: Machine, args: Arguments, insensitive: bool) -> Val fails { PhpError } {
+    let a=args.items.at(0)
+    let b=args.items.at(1)
+    let c=args.items.at(2)
+    let subjects=if c.kind is .Array { c.clone() } else { arr([c.clone()]) }
+    let needles=if a.kind is .Array { a.clone() } else { arr([a.clone()]) }
+    let count: u64=0
+    let out=array()
+    for i in 0..subjects.items.len() {
+        let value=subjects.at(i)
+        if value.kind is .Array | .Object | .Handle { out.put(subjects.keys[i],value); continue }
+        let s=value.php_string()
+        for j in 0..needles.items.len() {
+            let replacement=if b.kind is .Array { b.at(j).php_string() } else { b.php_string() }
+            s=vm.replace_string(s,needles.items[j].php_string(),replacement,insensitive,mut count)?
+        }
+        out.put(subjects.keys[i],text(s))
+    }
+    vm.return_arg(args,3,uint(count))
+    if c.kind is .Array { out } else { out.at(0) }
+}
+
+priv fn ascii_words(input: str, split: str, lower: bool) -> str {
+    let out=""
+    let change=true
+    for c in input.chars() {
+        let ch=std.text.from_scalar(c)
+        if change { out.push(if lower { std.text.ascii_lower_str(ch) } else { std.text.ascii_upper_str(ch) }) }
+        else { out.push(ch) }
+        change=split.contains(ch)
+    }
+    out
+}
+
+priv fn explode_limit(separator: str, input: str, limit: Val) -> Val {
+    if separator.is_empty() { return boolean(false) }
+    let parts=input.split(separator)
+    let max=limit.int()
+    if limit.kind is .Null || max>=parts.len().to_i64() { return strings(parts) }
+    let n=if max<=0 { if max==0 { 1u64 } else { std.num.max(0i64,parts.len().to_i64()+max).to_u64() } } else { max.to_u64() }
+    let result=array()
+    let tail=""
+    for i in 0..parts.len() {
+        if max<0 {
+            if i>=n { break }
+            result.push(text(parts[i]))
+        } else if i+1<n { result.push(text(parts[i])) }
+        else {
+            if i+1>n { tail.push(separator) }
+            tail.push(parts[i])
+        }
+    }
+    if max>=0 { result.push(text(tail)) }
+    result
+}
+
+pub fn Machine.string_api(mut vm: Machine, name: str, args: Arguments) -> Option<Val> fails { PhpError } {
+    let a=args.items.at(0)
+    let b=args.items.at(1)
+    let c=args.items.at(2)
+    let s=a.php_string()
+    let value=match name {
+        "strtolower" => text(std.text.ascii_lower_str(s))
+        "strtoupper" => text(std.text.ascii_upper_str(s))
+        "lcfirst" | "ucfirst" => text(ascii_words(s,"",name=="lcfirst"))
+        "ucwords" => text(ascii_words(s,if b.kind is .Null { " \t\r\n\u{c}\u{b}" } else { b.data.clone() },false))
+        "strpos" | "strrpos" | "stripos" | "strripos" | "strstr" | "stristr" | "strchr" | "strrchr" => php_find(name,s,b.php_string(),c)
+        "str_contains" => boolean(s.contains(b.php_string()))
+        "str_starts_with" => boolean(s.starts_with(b.php_string()))
+        "str_ends_with" => boolean(s.ends_with(b.php_string()))
+        "trim" | "ltrim" | "rtrim" | "chop" => {
+            let mask=if b.kind is .Null { " \n\r\t\u{b}\u{0}" } else { b.php_string() }
+            text(php_trim(s,mask,name!="rtrim" && name!="chop",name!="ltrim"))
+        }
+        "substr" => text(php_slice(s,b.int(),c))
+        "substr_count" => {
+            let part=php_slice(s,c.int(),args.items.at(3))
+            let token=b.php_string()
+            let n: u64=0
+            let pos: u64=0
+            if !token.is_empty() {
+                loop {
+                    let i=part.find_from(token,pos) ?? break
+                    pos=i+token.len()
+                    n+=1
+                }
+            }
+            uint(n)
+        }
+        "substr_replace" => {
+            let (i,j)=php_range(s.len(),c.int(),args.items.at(3))
+            if !s.is_char_boundary(i) || !s.is_char_boundary(j) { return .Some(boolean(false)) }
+            text("${s[0..i]}${b.php_string()}${s[j..s.len()]}")
+        }
+        "str_repeat" => {
+            if b.int()<0 || (!s.is_empty() && b.int().to_u64()>16777216/s.len()) { fail vm.error("Invalid string repetition length") }
+            text(if s.is_empty() { "" } else { std.text.repeat(s,b.int().to_u64()) })
+        }
+        "str_replace" | "str_ireplace" => vm.string_replace(args,name=="str_ireplace")?
+        "strtr" => text(translated(s,b,c))
+        "strcmp" | "strncmp" | "strcasecmp" | "strncasecmp" => {
+            let left=php_slice(s,0,c)
+            let right=php_slice(b.php_string(),0,c)
+            if name.contains("case") {
+                left=std.text.ascii_lower_str(left)
+                right=std.text.ascii_lower_str(right)
+            }
+            let n=std.num.min(left.len(),right.len())
+            let diff=left.len().to_i64()-right.len().to_i64()
+            for i in 0..n {
+                if left.byte(i)!=right.byte(i) { diff=left.byte(i).to_i64()-right.byte(i).to_i64(); break }
+            }
+            integer(diff)
+        }
+        "explode" => explode_limit(s,b.php_string(),c)
+        "ord" => uint(if s.is_empty() { 0u64 } else { s.byte(0).to_u64() })
+        "chr" => text(std.text.from_scalar((a.int()&255).to_u32()))
+        _ => return .None
+    }
+    .Some(value)
+}
+
+test "string helpers preserve keys and support ranges, counts and offsets" {
+    provide { std.sys.Host, NoSite } {
+        let vm=Machine.new()
+        let output=vm.run_source(r#"<?php
+            $data=str_ireplace(['ab','c'],['xy','!'],['a'=>'ABcD','b'=>'cc'],$n);
+            return [substr("letter",-5,-1),substr("book",9),substr_replace('reef','ow',1,-1),
+                ltrim("135abc",'0..9'),rtrim("xxyxx",'x'),trim(' A '),str_repeat('ab',2),
+                strpos("foofoo","oo",3), strrpos("foofoo","o",-2),stripos("ALBUM","bu"),
+                stristr("Black Ink","ink",true),strtr("blue sky",["bl"=>"g","blue"=>"red","r"=>"a"]),
+                strtr("A\\Tea\\Leaf","\\","/"), $data, $n,substr_count('aaaaaa','aa',1,4),
+                strncmp('cat','catch',3),strcasecmp('Abc','aBd'),explode('|','a|b|c',2),explode('|','a|b|c',-1),ucwords('tea cup')];
+        "#,"strings.php")?
+        assert output.json()==r#"["ette","","rowf","abc","xxy","A","abab",4,4,2,"Black ","red sky","A/Tea/Leaf",{"a":"xy!D","b":"!!"},4,2,0,-1,["a","b|c"],["a","b"],"Tea Cup"]"#
+    }
+}
