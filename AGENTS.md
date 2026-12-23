@@ -47,7 +47,9 @@ from loading, set `BP_SKIP_PLUGINS=1` or `BP_SKIP_THEMES=1` while recovering.
 - `src/query/` resolves search, date, taxonomy and author archives.
 - `src/xml/` reads XML and serves a subset of XML-RPC. Only advertise
   implemented methods, and check permissions for each call in a multicall.
-- `src/auth/` handles passwords, capabilities, cookie signatures and sessions.
+- `src/auth/` handles passwords, capabilities, cookies, sessions and account
+  changes. Application passwords are separate credentials for API clients.
+  Issue and revoke them on the user profile. Keep the development server local.
 - `src/php/` owns the PHP lexer, parser, evaluator, callable dispatch, hooks,
   output buffers and serialization. `src/extensions/` connects that interpreter
   to the CMS. Update `src/php/introspection.blood` when adding a native function.

@@ -39,6 +39,7 @@ bin/bloodpress serve
 | BP_WRITE | Set to 1 for a writable copy. Existing sites default to read-only, which prevents login. |
 | BP_DEMO_PASSWORD | Optional initial or reset password. Restarting preserves the stored hash. |
 | BP_SESSION_SECRET | Private random value of 32+ bytes for persistent cookie signing. Defaults to a new key per process. |
+| BP_APPLICATION_PASSWORDS | Set to 1 to enable client credentials on loopback HTTP. The demo enables them by default. HTTPS site URLs enable them automatically. |
 | BP_CONTENT | Extension and upload directory, wp-content for existing sites or data/demo-content in the demo |
 | BP_SKIP_PLUGINS | Set to 1 to skip startup of installed plugins, including mu-plugins. |
 | BP_SKIP_THEMES | Set to 1 to skip installed theme code and fall back to Folio. |
@@ -61,7 +62,15 @@ is still unverified.
 - Login by username or email works on writable SQLite and MariaDB copies.
   The desk shows live counts, recent edits, post and page lists, status filters
   and search. Logout revokes the stored session. REST cookie requests use
-  `X-WP-Nonce`. Other login methods and account recovery are pending.
+  `X-WP-Nonce`. Account recovery and external sign-in services are pending.
+- The desk and REST manage users, profiles, roles, category hierarchies, tags
+  and core settings. Account deletion can reassign authored content. Email
+  changes take effect directly. The settings screens cover a subset of options.
+- Application passwords work with REST Basic authentication and XML-RPC.
+  Create and revoke them in a profile, request approval through
+  `/wp-admin/authorize-application.php` or use the REST resource. Client
+  redirects require HTTPS. Manual approval and revocation have been tested
+  locally. Delivery to external clients and custom URL schemes are untested.
 - REST posts, pages, navigation, comments, users, terms and search support public reads, field selection, filtering,
   paging, headers and common input errors. Basic embedding works. Posts and
   pages have authenticated create, edit, trash, restore and permanent deletion,
