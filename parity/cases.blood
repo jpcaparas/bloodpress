@@ -153,6 +153,32 @@ pub fn cases_for(base: str) -> Vec<Case> needs { http.Client } {
     ] {
         cases.push(Case { path: "/wp-json/wp/v2/$route" })
     }
+    cases.push(Case {path:"/wp-json/batch/v1",method:.Options})
+    for body in [
+        r#"{}"#,
+        r#"{"requests":[]}"#,
+        r#"{"requests":[{}]}"#,
+        r#"{"requests":[{"method":"GET","path":"/wp/v2/posts"}]}"#,
+        r#"{"requests":"bad"}"#,
+        r#"{"requests":[{"path":22}]}"#,
+        r#"{"requests":[{"path":"/wp/v2/posts","body":"no"}]}"#,
+        r#"{"requests":[{"path":"/wp/v2/posts","headers":{"X-Z":[1,"ok"]}}]}"#,
+        r#"{"validation":"bad","requests":[{"path":"/wp/v2/posts"}]}"#,
+        r#"{"validation":"bad","requests":[{"method":"bad","path":"/wp/v2/posts"}]}"#,
+        r#"{"requests":[{"path":"/wp/v2/posts"},{"path":"/wp/v2/posts/1","body":{"title":1}},{"path":"/wp/v2/comments"},{"path":"/missing"},{"path":"/batch/v1"}]}"#,
+        r#"{"validation":"require-all-validate","requests":[{"path":"/wp/v2/posts"},{"path":"/wp/v2/posts/1","body":{"status":"illegal"}},{"path":"/wp/v2/comments"},{"path":"/missing"},{"path":"/batch/v1"}]}"#,
+        r#"{"validation":"require-all-validate","requests":[{"path":"/wp/v2/posts","body":{"status":"draft"}},{"path":"/wp/v2/categories","body":{"name":"No change"}}]}"#,
+        r#"{"requests":[{"path":"/wp/v2/users"},{"path":"/wp/v2/categories"},{"path":"/wp/v2/posts/9999999","method":"DELETE"},{"path":"/wp/v2/settings"},{"path":"/wp/v2/posts","method":"PUT"}]}"#,
+        r#"{"requests":[{"path":"wp/v2/posts"},{"path":"/wp/v2/posts/1?status=bad"},{"method":"PATCH","path":"/wp/v2/posts/1/","body":{"date":"bad"}}]}"#,
+        r#"{"requests":[{"path":"/wp/v2/posts","method":"DELETE"}]}"#,
+        r#"{"requests":[{"path":"/wp/v2/posts","body":{"categories":["x"]},"headers":{"X-Header":"hi"}}]}"#,
+        r#"{"validation":"require-all-validate","requests":[{"path":"/wp/v2/posts","body":{"status":"illegal"}},{"path":"/wp/v2/posts"},{"path":"/wp/v2/posts/99999999","method":"DELETE"}]}"#,
+        r#"{"requests":[{"path":"/wp/v2/posts/1?force=nothing","method":"DELETE"},{"path":"/wp/v2/posts/1","method":"PATCH","body":{"status":"bad"}},{"path":"/wp/v2/posts/1","method":"DELETE"},{"path":"/wp/v2/categories/1","method":"DELETE"}]}"#,
+        r#"{"requests":null}"#,
+        r#"{"requests":[],"validation":false}"#
+    ] {
+        cases.push(Case {path:"/wp-json/batch/v1",method:.Post,body:body.clone()})
+    }
     for route in ["posts", "posts/1", "pages", "comments", "users", "settings"] {
         cases.push(Case { path: "/wp-json/wp/v2/$route", method: .Options })
     }

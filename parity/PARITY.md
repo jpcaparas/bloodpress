@@ -1,6 +1,6 @@
 # Bloodpress parity
 
-**413 passed, 10 failed** across 423 paired requests.
+**435 passed, 10 failed** across 445 paired requests.
 
 Both servers receive the same method, path, query, supplied headers and body. Redirects stay visible. Each row compares status, Content-Type and Location. Transport ends there. Title compares the HTML title, with a content marker when indicated. Exact compares the UTF-8 body. Feed headers include Last-Modified, ETag and Link. Conditional requests reuse the reference validators. REST checks Allow, pagination, robots, nosniff, Link, Vary and CORS headers. JSON compares the entire decoded body, including error messages, ignoring object order. HEAD checks for empty bodies. Differences show reference first and the first divergent JSON path where applicable.
 
@@ -152,9 +152,9 @@ These rows are a sample. They do not certify complete route or schema coverage, 
 | pass | `GET /?rest_route=/oembed/1.0/embed&format=xml` | exact |  |
 | pass | `GET /?rest_route=/oembed/1.0/embed&format=xml&url=not-an-entry` | exact |  |
 | pass | `GET /?rest_route=/oembed/1.0` | REST JSON |  |
-| FAIL | `GET /wp-json/` | REST JSON | body.routes./batch/v1.endpoints[0].args.requests.maxItems missing |
+| FAIL | `GET /wp-json/` | REST JSON | body.routes./wp/v2/posts.endpoints[0].args.context.description missing |
 | pass | `GET /?rest_route=/wp/v2/posts` | REST JSON |  |
-| FAIL | `GET /wp-json/wp/v2` | REST JSON | body.routes./wp/v2/posts.endpoints[0].allow_batch missing |
+| FAIL | `GET /wp-json/wp/v2` | REST JSON | body.routes./wp/v2/posts.endpoints[0].args.context.description missing |
 | pass | `GET /wp-json/missing/v1/route` | REST JSON |  |
 | pass | `GET /wp-json/oembed/1.0/embed` | REST JSON |  |
 | FAIL | `GET /wp-json/wp-abilities/v1` | REST JSON | body.routes./wp-abilities/v1/categories.endpoints[0].args type |
@@ -360,11 +360,33 @@ These rows are a sample. They do not certify complete route or schema coverage, 
 | pass | `GET /wp-json/wp/v2/pattern-directory/patterns` | REST JSON |  |
 | pass | `GET /wp-json/wp/v2/block-renderer/core/latest-posts?context=edit` | REST JSON |  |
 | pass | `GET /wp-json/wp/v2/posts/0/revisions` | REST JSON |  |
-| FAIL | `OPTIONS /wp-json/wp/v2/posts` | REST JSON | body.endpoints[0].allow_batch missing |
-| FAIL | `OPTIONS /wp-json/wp/v2/posts/1` | REST JSON | body.endpoints[0].allow_batch missing |
-| FAIL | `OPTIONS /wp-json/wp/v2/pages` | REST JSON | body.endpoints[0].allow_batch missing |
+| pass | `OPTIONS /wp-json/batch/v1` | REST JSON |  |
+| pass | `POST /wp-json/batch/v1 {}` | REST JSON |  |
+| pass | `POST /wp-json/batch/v1 {"requests":[]}` | REST JSON |  |
+| pass | `POST /wp-json/batch/v1 {"requests":[{}]}` | REST JSON |  |
+| pass | `POST /wp-json/batch/v1 {"requests":[{"method":"GET","path":"/wp/v2/posts"}]}` | REST JSON |  |
+| pass | `POST /wp-json/batch/v1 {"requests":"bad"}` | REST JSON |  |
+| pass | `POST /wp-json/batch/v1 {"requests":[{"path":22}]}` | REST JSON |  |
+| pass | `POST /wp-json/batch/v1 {"requests":[{"path":"/wp/v2/posts","body":"no"}]}` | REST JSON |  |
+| pass | `POST /wp-json/batch/v1 {"requests":[{"path":"/wp/v2/posts","headers":{"X-Z":[1,"ok"]}}]}` | REST JSON |  |
+| pass | `POST /wp-json/batch/v1 {"validation":"bad","requests":[{"path":"/wp/v2/posts"}]}` | REST JSON |  |
+| pass | `POST /wp-json/batch/v1 {"validation":"bad","requests":[{"method":"bad","path":"/wp/v2/posts"}]}` | REST JSON |  |
+| pass | `POST /wp-json/batch/v1 {"requests":[{"path":"/wp/v2/posts"},{"path":"/wp/v2/posts/1","body":{"title":1}},{"path":"/wp/v2/comments"},{"path":"/missing"},{"path":"/batch/v1"}]}` | REST JSON |  |
+| pass | `POST /wp-json/batch/v1 {"validation":"require-all-validate","requests":[{"path":"/wp/v2/posts"},{"path":"/wp/v2/posts/1","body":{"status":"illegal"}},{"path":"/wp/v2/comments"},{"path":"/missing"},{"path":"/batch/v1"}]}` | REST JSON |  |
+| pass | `POST /wp-json/batch/v1 {"validation":"require-all-validate","requests":[{"path":"/wp/v2/posts","body":{"status":"draft"}},{"path":"/wp/v2/categories","body":{"name":"No change"}}]}` | REST JSON |  |
+| pass | `POST /wp-json/batch/v1 {"requests":[{"path":"/wp/v2/users"},{"path":"/wp/v2/categories"},{"path":"/wp/v2/posts/9999999","method":"DELETE"},{"path":"/wp/v2/settings"},{"path":"/wp/v2/posts","method":"PUT"}]}` | REST JSON |  |
+| pass | `POST /wp-json/batch/v1 {"requests":[{"path":"wp/v2/posts"},{"path":"/wp/v2/posts/1?status=bad"},{"method":"PATCH","path":"/wp/v2/posts/1/","body":{"date":"bad"}}]}` | REST JSON |  |
+| pass | `POST /wp-json/batch/v1 {"requests":[{"path":"/wp/v2/posts","method":"DELETE"}]}` | REST JSON |  |
+| pass | `POST /wp-json/batch/v1 {"requests":[{"path":"/wp/v2/posts","body":{"categories":["x"]},"headers":{"X-Header":"hi"}}]}` | REST JSON |  |
+| pass | `POST /wp-json/batch/v1 {"validation":"require-all-validate","requests":[{"path":"/wp/v2/posts","body":{"status":"illegal"}},{"path":"/wp/v2/posts"},{"path":"/wp/v2/posts/99999999","method":"DELETE"}]}` | REST JSON |  |
+| pass | `POST /wp-json/batch/v1 {"requests":[{"path":"/wp/v2/posts/1?force=nothing","method":"DELETE"},{"path":"/wp/v2/posts/1","method":"PATCH","body":{"status":"bad"}},{"path":"/wp/v2/posts/1","method":"DELETE"},{"path":"/wp/v2/categories/1","method":"DELETE"}]}` | REST JSON |  |
+| pass | `POST /wp-json/batch/v1 {"requests":null}` | REST JSON |  |
+| pass | `POST /wp-json/batch/v1 {"requests":[],"validation":false}` | REST JSON |  |
+| FAIL | `OPTIONS /wp-json/wp/v2/posts` | REST JSON | body.endpoints[0].args.context.description missing |
+| FAIL | `OPTIONS /wp-json/wp/v2/posts/1` | REST JSON | body.endpoints[0].args.id.description missing |
+| FAIL | `OPTIONS /wp-json/wp/v2/pages` | REST JSON | body.endpoints[0].args.context.description missing |
 | FAIL | `OPTIONS /wp-json/wp/v2/comments` | REST JSON | body.endpoints[0].args.context.description missing |
-| FAIL | `OPTIONS /wp-json/wp/v2/users` | REST JSON | body.endpoints[0].allow_batch missing |
+| FAIL | `OPTIONS /wp-json/wp/v2/users` | REST JSON | body.endpoints[0].args.context.description missing |
 | FAIL | `OPTIONS /wp-json/wp/v2/settings` | REST JSON | body.endpoints[1].args.title.description value |
 | pass | `POST /wp-json/wp/v2/posts {}` | REST JSON |  |
 | pass | `POST /wp-json/wp/v2/pages {}` | REST JSON |  |
