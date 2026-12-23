@@ -19,6 +19,10 @@ The site starts with one administrator, a default category and no posts.
 By default it asks crawlers to skip indexing. This preference does not
 restrict access. Restart with `make site`.
 
+The executable can run from another directory with its own data and
+content. Keep the bundled `assets/` beside the binary or one level above
+it, as in a repository build.
+
 For an existing site configure the environment first, then run
 
 ```sh

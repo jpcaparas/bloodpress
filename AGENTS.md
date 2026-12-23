@@ -27,7 +27,9 @@ For an existing database, use `make deps` and `make build`, then
 `bin/bloodpress serve` with the settings in [STATUS.md](STATUS.md).
 Use an isolated copy for development. The default connection is read-only.
 Keep secrets in the environment, uploads and database files outside source
-control, and run the binary from the repository root so it can find assets.
+control. The server looks for `assets/` beside the executable, then one
+directory above it, then in the working directory. Relative site paths
+use the working directory.
 
 To try installed code, use the [plugin](.agents/skills/write-plugin/SKILL.md)
 or [classic theme](.agents/skills/write-theme/SKILL.md) walkthrough.

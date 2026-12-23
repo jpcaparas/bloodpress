@@ -104,7 +104,7 @@ priv fn browser_request(raw: http.Request, site: Site, req: Request, keys: Signi
 
 priv fn handle_http(raw: http.Request, cfg: Config, reg: Registry, keys: SigningKeys) -> http.Response needs { std.sys.Stdio, std.sys.Net, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { DbError, PhpError } {
     let path = std.text.from_utf8_slice(raw.path()) ?? return http.Response.status(400)
-    if static_asset(path) is .Some(response) { return response }
+    if static_asset(path,cfg.assets) is .Some(response) { return response }
     if !cfg.sqlite.is_empty() { return provide { SQLite(cfg) } { dispatch(raw, cfg, reg, keys)? } }
     provide { MySQL(cfg) } { dispatch(raw, cfg, reg, keys)? }
 }
@@ -156,6 +156,7 @@ pub fn main() -> u8 {
                     prepare_demo(cfg)?
                     cfg.demo_password = ""
                 }
+                cfg.assets=asset_directory()
                 let reg = core_routes()?
                 let keys = signing_keys()?
                 provide { std.tasks.Tasks = std.tasks.PoolTasks, Server(cfg,reg,keys) } {
