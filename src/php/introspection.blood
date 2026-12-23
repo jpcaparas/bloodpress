@@ -2,7 +2,7 @@ namespace bloodpress
 
 pub fn intrinsic_interface(name: str) -> bool {
     match std.text.lower(name) {
-        "throwable" | "iterator" | "iteratoraggregate" | "seekableiterator" | "traversable" | "arrayaccess" | "countable" | "jsonserializable" => true
+        "datetimeinterface" | "throwable" | "iterator" | "iteratoraggregate" | "seekableiterator" | "traversable" | "arrayaccess" | "countable" | "jsonserializable" => true
         _ => false
     }
 }
@@ -45,6 +45,7 @@ pub fn intrinsic(name: str) -> bool {
         "wp_remote_retrieve_headers" | "wp_remote_retrieve_cookies" | "wp_remote_retrieve_cookie" | "wp_remote_retrieve_cookie_value" => true
         "wp_http_supports" | "wp_http_validate_url" | "_wp_http_get_object" => true
         "get_post_datetime" | "get_post_timestamp" | "get_post_time" | "get_post_modified_time" => true
+        "date_create_from_format" | "date_create_immutable_from_format" | "timezone_open" | "timezone_name_get" => true
         "date_create" | "date_create_immutable" | "date_format" | "date_timestamp_get" => true
         "current_datetime" | "get_plugin_updates" | "get_plugins" | "get_mu_plugins" => true
         "get_plugin_data" => true

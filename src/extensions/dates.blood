@@ -26,6 +26,8 @@ pub fn date_text(sql: str, pattern: str, offset: i64) -> str {
         if c == "\\" { escaped = true; continue }
         let piece = match c {
             "Y" => sql[0..4].clone()
+            "X" => "+${sql[0..4]}"
+            "x" => sql[0..4].clone()
             "y" => sql[2..4].clone()
             "F" => std.time.month_long(date.month)
             "M" => std.time.month_short(date.month)
@@ -139,13 +141,14 @@ pub fn Machine.parse_datetime(mut vm: Machine, class: str, args: Val) -> Val nee
     vm.date_instance(class,stamp.checked_sub(offset*60) ?? return boolean(false),offset)
 }
 
-pub fn Machine.datetime_method(mut vm: Machine, receiver: Val, class: str, key: str, args: Val) -> Val fails { PhpError } {
+pub fn Machine.datetime_method(mut vm: Machine, receiver: Val, class: str, key: str, args: Val) -> Val needs { std.sys.Clock } fails { PhpError } {
     let date=vm.deref(receiver)
     let stamp=date.get("timestamp").int()
     let offset=date.get("offset").int()
     let civil=date.str_at("date")
     let a=args.at(0)
     match key {
+        "createfromformat" => vm.read_date(class,args)
         "format" => text(date_text(civil,a.php_string(),offset))
         "gettimestamp" => integer(stamp)
         "getoffset" => integer(offset*60)
@@ -169,6 +172,9 @@ pub fn Machine.datetime_method(mut vm: Machine, receiver: Val, class: str, key: 
 pub fn Machine.datetime_api(mut vm: Machine, name: str, args: Val) -> Option<Val> needs { PhpHost } fails { PhpError } {
     let result=match name {
         "current_datetime" => vm.date_instance("DateTimeImmutable",std.sys.Clock.wall().ns/1000000000,date_offset(vm.site))
+        "date_create_from_format" | "date_create_immutable_from_format" => vm.read_date(if name=="date_create_from_format" { "DateTime" } else { "DateTimeImmutable" },args)
+        "timezone_open" => vm.instance("DateTimeZone",timezone_fields(args.at(0).php_string()) ?? return .Some(boolean(false)))
+        "timezone_name_get" => vm.deref(args.at(0)).get("name")
         "date_create" | "date_create_immutable" => vm.parse_datetime(if name=="date_create" { "DateTime" } else { "DateTimeImmutable" },args)
         "date_timestamp_get" | "date_format" => vm.datetime_method(args.at(0),"DateTime",if name=="date_format" { "format" } else { "gettimestamp" },args.tail(1))?
         "get_post_datetime" | "get_post_timestamp" | "get_post_time" | "get_post_modified_time" => {

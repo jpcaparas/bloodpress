@@ -1,0 +1,113 @@
+namespace bloodpress
+
+/// PHP's server clock uses UTC. A numeric timezone carries its offset
+/// with the value and never changes the clock for another request.
+pub fn timezone_fields(name: str) -> Option<Val> {
+    let upper=std.text.upper(name)
+    let offset=0i64
+    let label=name.clone()
+    if upper!="UTC" && upper!="Z" && upper!="GMT" && upper!="ETC/UTC" {
+        if !name.starts_with("-") && !name.starts_with("+") { return .None }
+        let parts=name[1..name.len()].clone().replace(":","")
+        if !digits(parts) || (parts.len()!=4 && parts.len()!=2) { return .None }
+        let hour=number(parts[0..2])
+        let minutes=if parts.len()==4 { number(parts[2..4]) } else { 0u64 }
+        if hour>23 || minutes>59 { return .None }
+        offset=(hour*60+minutes).to_i64()
+        if name.starts_with("-") { offset=0-offset }
+        label="${name[0..1]}${two_digits(hour)}:${two_digits(minutes)}"
+    }
+    .Some(obj([("name",text(label)),("offset",integer(offset))]))
+}
+
+priv fn date_number(source: str, mut pos: u64, length: u64) -> Option<u64> {
+    let start=pos
+    while pos<source.len() && pos<start+length && std.text.is_ascii_digit(source.byte(pos)) { pos+=1 }
+    if start==pos { return .None }
+    .Some(number(source[start..pos]))
+}
+
+/// Read numeric civil formats including compact dates, reset markers,
+/// explicit timezone offsets and escaped separators. Reject unmatched
+/// input rather than treating it as an expression relative to today.
+pub fn Machine.read_date(mut vm: Machine, class: str, args: Val) -> Val needs { std.sys.Clock } {
+    let pattern=args.at(0).php_string()
+    let data=args.at(1).php_string()
+    if pattern.is_empty() || !data.is_ascii() || data.len()>1024 { return boolean(false) }
+    if pattern=="U" || pattern=="!U" {
+        return vm.date_instance(class,std.num.parse_i64(data) ?? return boolean(false),0)
+    }
+    let offset=vm.deref(args.at(2)).get("offset").int()
+    let epoch=pattern.contains("!") || pattern.contains("|")
+    let current=if epoch { "1970-01-01 00:00:00" } else {
+        civil_sql(std.sys.Clock.wall().ns/1000000000+offset*60) ?? return boolean(false)
+    }
+    let year=number(current[0..4])
+    let month=number(current[5..7])
+    let day=number(current[8..10])
+    let hour=0u64
+    let minute=0u64
+    let second=0u64
+    let time=false
+    let escaped=false
+    let pos=0u64
+    for scalar in pattern.chars() {
+        let key=std.text.from_scalar(scalar)
+        if !escaped {
+            match key {
+                "\\" => { escaped=true; continue }
+                "!" | "|" => continue
+                "Y" => { year=date_number(data,mut pos,4) ?? return boolean(false); continue }
+                "y" => {
+                    year=date_number(data,mut pos,2) ?? return boolean(false)
+                    year+=if year<70 { 2000 } else { 1900 }
+                    continue
+                }
+                "m" | "n" => { month=date_number(data,mut pos,2) ?? return boolean(false); continue }
+                "d" | "j" => { day=date_number(data,mut pos,2) ?? return boolean(false); continue }
+                "h" | "g" | "H" | "G" => { time=true; hour=date_number(data,mut pos,2) ?? return boolean(false); continue }
+                "i" => { time=true; minute=date_number(data,mut pos,2) ?? return boolean(false); continue }
+                "s" => { time=true; second=date_number(data,mut pos,2) ?? return boolean(false); continue }
+                "a" | "A" => {
+                    if pos+2>data.len() { return boolean(false) }
+                    let meridian=std.text.lower(data[pos..pos+2])
+                    if meridian!="am" && meridian!="pm" { return boolean(false) }
+                    hour=hour%12+if meridian=="pm" { 12 } else { 0 }
+                    pos+=2
+                    continue
+                }
+                "P" | "O" | "T" | "e" => {
+                    let zone=timezone_fields(data[pos..data.len()].clone()) ?? return boolean(false)
+                    offset=zone.get("offset").int()
+                    pos=data.len()
+                    continue
+                }
+                _ => ()
+            }
+        }
+        if pos>=data.len() || !data[pos..data.len()].starts_with(key) { return boolean(false) }
+        escaped=false
+        pos+=key.len()
+    }
+    if escaped || pos!=data.len() || year==0 || hour>23 || minute>59 || second>59 { return boolean(false) }
+    let y="000$year"
+    let clock=if time { "${two_digits(hour)}:${two_digits(minute)}:${two_digits(second)}" } else { current[11..19].clone() }
+    let date="${y[y.len()-4..y.len()]}-${two_digits(month)}-${two_digits(day)} $clock"
+    let seconds=php_timestamp(date,0) ?? return boolean(false)
+    vm.date_instance(class,seconds-offset*60,offset)
+}
+
+test "fixed timezone constructors and formatted dates support W3C and mail timestamps" {
+    provide { std.sys.Host, NoSite } {
+        let vm=Machine.new()
+        let state=vm.run_source(r#"<?php
+            $utc=new DateTimeZone('UTC');
+            $a=date_create_immutable_from_format('Y-m-d H:i:s','2026-11-12 09:47:03',$utc);
+            $b=DateTime::createFromFormat('!d/m/Y H:i','03/09/2026 16:15',timezone_open('+05:30'));
+            $c=date_create_from_format('!Ymd','20240907');
+            return [$a instanceof DateTimeInterface,$a->format(\DATE_W3C),$b->format(DateTime::ATOM),
+                $c->format(DATE_RSS),date_create_from_format('Ymd','bad'),$a->format(DATE_RFC7231)];
+        "#,"datetime.php")?
+        assert state.json()==r#"[true,"2026-11-12T09:47:03+00:00","2026-09-03T16:15:00+05:30","Sat, 07 Sep 2024 00:00:00 +0000",false,"Thu, 12 Nov 2026 09:47:03 GMT"]"#
+    }
+}

@@ -3,6 +3,7 @@ namespace bloodpress
 pub fn Machine.construct_native(mut vm: Machine, name: str, args: Val) -> Option<Val> {
     let props = object()
     match std.text.lower(name) {
+        "datetimezone" => props=timezone_fields(args.at(0).php_string()) ?? return .None
         "arrayiterator" | "arrayobject" => props=array_container_fields(args)
         "wp" => props=wp_fields()
         "wp_rewrite" => props=rewrite_fields(vm.site)

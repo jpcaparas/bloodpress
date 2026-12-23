@@ -48,6 +48,7 @@ pub fn Machine.is_a(vm: Machine, object: Val, name: str) -> bool {
     for _ in 0..64 {
         if class_name.is_empty() { return false }
         if class_name.eq_ignore_ascii_case(target) { return true }
+        if target.eq_ignore_ascii_case("DateTimeInterface") && (class_name.eq_ignore_ascii_case("DateTime") || class_name.eq_ignore_ascii_case("DateTimeImmutable")) { return true }
         if class_name.eq_ignore_ascii_case("WP_Filesystem_Direct") && target.eq_ignore_ascii_case("WP_Filesystem_Base") { return true }
         if container_class(class_name) {
             if target.eq_ignore_ascii_case("Traversable") || target.eq_ignore_ascii_case("Countable") || target.eq_ignore_ascii_case("ArrayAccess") { return true }
@@ -201,6 +202,9 @@ pub fn Machine.member_value(mut vm: Machine, ins: Instruction) -> Val needs { Ph
         }
         let name = vm.eval(ins.kids[1])?.php_string()
         if name.eq_ignore_ascii_case("class") { return text(class) }
+        if class.eq_ignore_ascii_case("DateTime") || class.eq_ignore_ascii_case("DateTimeInterface") || class.eq_ignore_ascii_case("DateTimeImmutable") {
+            if vm.constants.has("DATE_$name") { return vm.constants.get("DATE_$name") }
+        }
         if container_class(class) {
             if name=="STD_PROP_LIST" { return uint(1) }
             if name=="ARRAY_AS_PROPS" { return uint(2) }

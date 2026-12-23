@@ -1,6 +1,22 @@
 namespace bloodpress
 
 pub fn Machine.runtime_constants(mut vm: Machine) {
+    for (name,pattern) in [
+        ("DATE_ATOM",r#"Y-m-d\TH:i:sP"#),
+        ("DATE_COOKIE",r#"l, d-M-Y H:i:s T"#),
+        ("DATE_ISO8601",r#"Y-m-d\TH:i:sO"#),
+        ("DATE_ISO8601_EXPANDED",r#"X-m-d\TH:i:sP"#),
+        ("DATE_RFC822",r#"D, d M y H:i:s O"#),
+        ("DATE_RFC850",r#"l, d-M-y H:i:s T"#),
+        ("DATE_RFC1036",r#"D, d M y H:i:s O"#),
+        ("DATE_RFC1123",r#"D, d M Y H:i:s O"#),
+        ("DATE_RFC7231",r#"D, d M Y H:i:s \G\M\T"#),
+        ("DATE_RFC2822",r#"D, d M Y H:i:s O"#),
+        ("DATE_RFC3339",r#"Y-m-d\TH:i:sP"#),
+        ("DATE_RFC3339_EXTENDED",r#"Y-m-d\TH:i:s.vP"#),
+        ("DATE_RSS",r#"D, d M Y H:i:s O"#),
+        ("DATE_W3C",r#"Y-m-d\TH:i:sP"#)
+    ] { vm.constants.put(name,text(pattern)) }
     vm.constants.put("ZLIB_ENCODING_RAW",integer(-15))
     vm.constants.put("ZLIB_ENCODING_GZIP",uint(31))
     vm.constants.put("ZLIB_ENCODING_DEFLATE",uint(15))
