@@ -77,6 +77,7 @@ pub fn Machine.builtin(mut vm: Machine, name: str, args: Arguments) -> Val needs
     let a = args.items.at(0)
     let b = args.items.at(1)
     match name {
+        "html_entity_decode" | "htmlspecialchars" | "htmlspecialchars_decode" => html_string(name,args.items)
         "extension_loaded" => boolean(match std.text.lower(a.data) { "core" | "standard" | "date" | "json" => true, _ => false })
         "get_loaded_extensions" => if a.truth() { array() } else { strings(["Core","standard","date","json"]) }
         "version_compare" => version_compare(args.items)
