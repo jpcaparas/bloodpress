@@ -3,6 +3,7 @@ namespace bloodpress
 pub fn Machine.construct_native(mut vm: Machine, name: str, args: Val) -> Option<Val> {
     let props = object()
     match std.text.lower(name) {
+        "arrayiterator" | "arrayobject" => props=array_container_fields(args)
         "wp_error" => {
             props.put("code",args.at(0))
             props.put("message",args.at(1))
@@ -26,6 +27,7 @@ pub fn Machine.construct_native(mut vm: Machine, name: str, args: Val) -> Option
 
 pub fn Machine.native_method(mut vm: Machine, receiver: Val, class: str, method: str, args: Val) -> Val needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
     let key = std.text.lower(method)
+    if container_class(class) { return vm.container_method(receiver,key,args)? }
     if class.eq_ignore_ascii_case("WP_Query") { return vm.query_method(receiver,key,args)? }
     if class.eq_ignore_ascii_case("wpdb") { return vm.database_method(receiver,key,args)? }
     let object = vm.deref(receiver)
@@ -133,7 +135,7 @@ pub fn Machine.builtin(mut vm: Machine, name: str, args: Arguments) -> Val needs
             let class = std.text.strip_prefix(a.data,"\\") ?? a.data.clone()
             if args.items.items.len()<2 || b.truth() { let _ = vm.load_class(class)? }
             else { let _=vm.load_declared(std.text.lower(class))? }
-            if class.eq_ignore_ascii_case("Throwable") { return boolean(name=="interface_exists") }
+            if intrinsic_interface(class) { return boolean(name=="interface_exists") }
             let entry = vm.classes.lookup(std.text.lower(class)) ?? return boolean(name=="class_exists" && native_class(class))
             boolean(name=="${entry.kind}_exists" || (name=="class_exists" && entry.kind=="enum"))
         }
@@ -171,7 +173,9 @@ pub fn Machine.builtin(mut vm: Machine, name: str, args: Arguments) -> Val needs
             if name == "printf" || name == "vprintf" { vm.write(output)?; uint(output.len()) }
             else { text(output) }
         }
-        "count" | "sizeof" => uint(a.items.len())
+        "count" | "sizeof" => {
+            if vm.is_a(a,"Countable") { vm.invoke(arr([a,text("count")]),array())? } else { uint(a.items.len()) }
+        }
         "strlen" => uint(a.php_length())
         "implode" | "join" => {
             let list = if a.kind is .Array { a.clone() } else { b.clone() }

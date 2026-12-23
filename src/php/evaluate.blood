@@ -42,6 +42,8 @@ pub fn Machine.eval(mut vm: Machine, id: u64) -> Val needs { Db, std.sys.Fs, std
             } else {
                 let arr = vm.eval(ins.kids[0])?
                 if arr.kind is .Handle && vm.is_a(arr,"WP_REST_Request") { vm.deref(arr).get("params").get(key) }
+                else if arr.kind is .Handle && container_class(vm.class_name(arr)) { vm.cells[number(arr.data)].get("storage").get(key) }
+                else if arr.kind is .Handle && vm.is_a(arr,"ArrayAccess") { vm.read_offset(arr,key)? }
                 else { arr.php_get(key) }
             }
         }
@@ -134,6 +136,8 @@ pub fn Machine.location(mut vm: Machine, id: u64) -> Location needs { Db, std.sy
             let target = vm.read_at(loc)
             if target.kind is .Handle && vm.is_a(target,"WP_REST_Request") {
                 loc = Location {cell:number(target.data),keys:["params"]}
+            } else if target.kind is .Handle && container_class(vm.class_name(target)) {
+                loc=Location {cell:number(target.data),keys:["storage"]}
             }
             let key = if ins.kids[1] == 0 { vm.read_at(loc).next_index() } else { vm.eval(ins.kids[1])?.php_key() }
             loc.keys.push(key)

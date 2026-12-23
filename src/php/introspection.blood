@@ -1,9 +1,16 @@
 namespace bloodpress
 
+pub fn intrinsic_interface(name: str) -> bool {
+    match std.text.lower(name) {
+        "throwable" | "iterator" | "iteratoraggregate" | "seekableiterator" | "traversable" | "arrayaccess" | "countable" | "jsonserializable" => true
+        _ => false
+    }
+}
+
 pub fn native_class(name: str) -> bool {
     match std.text.lower(name) {
-        "throwable" | "wpdb" | "closure" | "generator" | "stdclass" | "exception" | "runtimeexception" | "wp_error" | "wp_role" | "wp_roles" | "wp_post_type" | "wp_taxonomy" | "wp_screen" | "wp_block_type" | "wp_query" | "wp_user" | "wp_post" | "wp_term" | "wp_comment" | "wp_image_editor" | "wp_rest_controller" | "wp_rest_response" | "wp_rest_server" | "wp_rest_request" | "wp_http_response" => true
-        _ => !exception_parent(name).is_empty()
+        "arrayiterator" | "arrayobject" | "wpdb" | "closure" | "generator" | "stdclass" | "exception" | "runtimeexception" | "wp_error" | "wp_role" | "wp_roles" | "wp_post_type" | "wp_taxonomy" | "wp_screen" | "wp_block_type" | "wp_query" | "wp_user" | "wp_post" | "wp_term" | "wp_comment" | "wp_image_editor" | "wp_rest_controller" | "wp_rest_response" | "wp_rest_server" | "wp_rest_request" | "wp_http_response" => true
+        _ => intrinsic_interface(name) || !exception_parent(name).is_empty()
     }
 }
 

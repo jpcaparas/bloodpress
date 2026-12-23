@@ -1,0 +1,88 @@
+namespace bloodpress
+
+pub fn Machine.read_offset(mut vm: Machine, receiver: Val, key: str) -> Val needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+    vm.invoke(arr([receiver.clone(),text("offsetGet")]),arr([php_index(key)]))?
+}
+
+pub fn container_class(class: str) -> bool {
+    class.eq_ignore_ascii_case("ArrayIterator") || class.eq_ignore_ascii_case("ArrayObject")
+}
+
+pub fn array_container_fields(args: Val) -> Val {
+    obj([("storage",args.at(0).php_array()),("flags",integer(args.at(1).int())),("position",uint(0))])
+}
+
+pub fn Machine.container_method(mut vm: Machine, receiver: Val, method: str, args: Val) -> Val needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+    let slot=number(receiver.data)
+    let values=vm.cells[slot].get("storage")
+    let position=number(vm.cells[slot].str_at("position"))
+    let a=args.at(0)
+    match method {
+        "__construct" => {
+            let fields=array_container_fields(args)
+            for key in fields.keys { vm.cells[slot].put(key,fields.get(key)) }
+            null()
+        }
+        "valid" => boolean(position<values.items.len())
+        "key" => if position<values.items.len() { php_index(values.keys[position]) } else { null() }
+        "current" => values.at(position)
+        "rewind" => { vm.cells[slot].put("position",uint(0)); null() }
+        "next" => { vm.cells[slot].put("position",uint(std.num.min(position+1,values.items.len()))); null() }
+        "seek" => {
+            if a.int()<0 || a.int().to_u64()>=values.items.len() {
+                let error=vm.make_instance("OutOfBoundsException",Arguments {items:arr([text("Position is outside the iterator")])})?
+                vm.result=error
+                vm.flow=.Throw
+            } else { vm.cells[slot].put("position",integer(a.int())) }
+            null()
+        }
+        "count" => uint(values.items.len())
+        "getarraycopy" => values
+        "getflags" => vm.cells[slot].get("flags")
+        "setflags" => { vm.cells[slot].put("flags",a); null() }
+        "getiterator" => vm.instance("ArrayIterator",array_container_fields(arr([values,vm.cells[slot].get("flags")])))
+        "exchangearray" => { vm.cells[slot].put("storage",vm.deref(a).php_array()); values }
+        "offsetexists" => boolean(values.has(a.php_key()))
+        "offsetget" => values.get(a.php_key())
+        "offsetset" | "append" | "offsetunset" => {
+            if method=="offsetunset" { values.drop_key(a.php_key()) }
+            else {
+                let index=if method=="append" || a.kind is .Null { values.next_index() } else { a.php_key() }
+                values.put(index,if method=="append" { a } else { args.at(1) })
+            }
+            vm.cells[slot].put("storage",values)
+            null()
+        }
+        "asort" | "ksort" | "natsort" | "natcasesort" | "uasort" | "uksort" => {
+            let flags=if method=="natsort" { 6i64 } else if method=="natcasesort" { 14i64 } else { a.int() }
+            let cb=if method.starts_with("u") { a } else { null() }
+            let order=vm.sorted_indices(values,method.contains("ksort"),flags,cb,false)?
+            let sorted=array()
+            for i in order { sorted.put(values.keys[i],values.at(i)) }
+            vm.cells[slot].put("storage",sorted)
+            vm.cells[slot].put("position",uint(0))
+            boolean(true)
+        }
+        _ => fail vm.error("Unknown container method $method")
+    }
+}
+
+test "SPL array iterators support aggregate traversal, key preservation and seek errors" {
+    provide { std.sys.Host, NoSite } {
+        let vm=Machine.new()
+        let output=vm.run_source(r#"<?php
+            class ListSet implements IteratorAggregate {
+                public function getIterator():Traversable {return new ArrayIterator(['b'=>2,'a'=>1]);}
+            }
+            $x=new ArrayIterator(['red'=>4,'blue'=>3]);
+            $x['green']=8;
+            $x->asort();
+            $x->seek(1);
+            $found=[$x->key(),$x->current(),count($x)];
+            try {$x->seek(22);} catch (OutOfBoundsException $e){ $found[]='out'; }
+            $y=new ArrayObject(['q'=>5]);$y[]=9;
+            return [$found,$x['blue'],iterator_to_array(new ListSet),iterator_to_array($y),$x instanceof Countable];
+        "#,"array_iterator.php")?
+        assert output.json()==r#"[["red",4,3,"out"],3,{"b":2,"a":1},{"q":5,"0":9},true]"#
+    }
+}

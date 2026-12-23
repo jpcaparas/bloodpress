@@ -39,6 +39,7 @@ pub fn Machine.actual_class(vm: Machine, name: str) -> str {
 }
 
 pub fn Machine.is_a(vm: Machine, object: Val, name: str) -> bool {
+    if !(object.kind is .Object | .Handle) { return false }
     let class_name = vm.class_name(object)
     let target = std.text.strip_prefix(name,"\\") ?? name.clone()
     target=vm.actual_class(target)
@@ -47,6 +48,11 @@ pub fn Machine.is_a(vm: Machine, object: Val, name: str) -> bool {
     for _ in 0..64 {
         if class_name.is_empty() { return false }
         if class_name.eq_ignore_ascii_case(target) { return true }
+        if container_class(class_name) {
+            if target.eq_ignore_ascii_case("Traversable") || target.eq_ignore_ascii_case("Countable") || target.eq_ignore_ascii_case("ArrayAccess") { return true }
+            if class_name.eq_ignore_ascii_case("ArrayIterator") && (target.eq_ignore_ascii_case("Iterator") || target.eq_ignore_ascii_case("SeekableIterator")) { return true }
+            if class_name.eq_ignore_ascii_case("ArrayObject") && target.eq_ignore_ascii_case("IteratorAggregate") { return true }
+        }
         if !vm.classes.contains(std.text.lower(class_name)) {
             class_name=exception_parent(class_name)
             continue
@@ -193,6 +199,10 @@ pub fn Machine.member_value(mut vm: Machine, ins: Instruction) -> Val needs { Db
         }
         let name = vm.eval(ins.kids[1])?.php_string()
         if name.eq_ignore_ascii_case("class") { return text(class) }
+        if container_class(class) {
+            if name=="STD_PROP_LIST" { return uint(1) }
+            if name=="ARRAY_AS_PROPS" { return uint(2) }
+        }
         if class.eq_ignore_ascii_case("WP_REST_Server") {
             return text(match name {
                 "READABLE" => "GET"
