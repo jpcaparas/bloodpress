@@ -4,10 +4,10 @@ pub fn endpoint_methods(endpoint: Val) -> Vec<str> {
     let methods = endpoint.get("methods")
     let verbs: Vec<str> = []
     if !methods.truth() { return ["GET"] }
-    for i in 0..methods.php_array().items.len() {
-        let source = if methods.kind is .Text { methods.data.clone() }
-            else if is_integer(methods.keys[i]) { methods.items[i].data.clone() }
-            else if methods.items[i].truth() { methods.keys[i].clone() }
+    let entries = methods.php_array()
+    for i in 0..entries.items.len() {
+        let source = if is_integer(entries.keys[i]) { entries.items[i].data.clone() }
+            else if entries.items[i].truth() { entries.keys[i].clone() }
             else { "" }
         for item in source.split(",") {
             let name = std.text.upper(item.trim())
@@ -150,4 +150,6 @@ test "custom REST routes support named captures and grouped methods" {
     assert result.str_at("issue")=="72" && result.str_at("slug")=="early-tide"
     assert route.params("/reading/v1/0/").is_none()
     assert route.methods() == ["GET","POST","PUT","DELETE"]
+    let flags = obj([("get",boolean(true)),("put",boolean(false)),("POST",boolean(true))])
+    assert endpoint_methods(obj([("methods",flags)])) == ["GET","POST"]
 }
