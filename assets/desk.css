@@ -26,6 +26,10 @@ input:not([type=checkbox],[type=radio]),select,textarea {
 input:focus, textarea:focus {outline:0; border-color:var(--red)!important; box-shadow:0 0 0 3px #c4142f20}
 input[type=checkbox],input[type=radio] {accent-color:var(--red); width:17px; height:17px; margin:0}
 button[hidden],[hidden] {display:none!important}
+.skip-nav {position:fixed; z-index:100000; top:12px; left:12px; padding:10px 16px; background:var(--paper);
+  color:var(--ink); font-weight:650; border-radius:6px; box-shadow:0 4px 18px #2a0a1030}
+.skip-nav:not(:focus) {transform:translateY(-180%)}
+.workspace:focus {outline:none}
 .icon {display:inline-block; flex:none; vertical-align:middle}
 .brand img {width:175px; height:auto; display:block}
 .kicker {color:var(--red); font-size:.78rem; font-weight:700; letter-spacing:.13em; text-transform:uppercase; margin-bottom:12px}
@@ -87,6 +91,7 @@ button[hidden],[hidden] {display:none!important}
 .work {margin-left:var(--rail)}
 .bar {display:flex; align-items:center; min-height:72px; padding:0 clamp(24px,4vw,68px); gap:20px; border-bottom:1px solid var(--rule)}
 .bar [data-menu] {display:none}
+#wp-admin-bar-wp-logo {display:contents}
 .visit {font-size:1rem; letter-spacing:-.015em}
 .visit .icon,.link .icon {width:17px}
 .new,.link {font-size:.92rem; color:var(--red)}

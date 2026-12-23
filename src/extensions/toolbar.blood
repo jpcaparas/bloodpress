@@ -70,7 +70,8 @@ priv fn Machine.toolbar_markup(vm: Machine, nodes: Val) -> str {
     let items=vm.toolbar_children(nodes,"",0)
     if items.is_empty() { return "" }
     let output="<link rel=\"stylesheet\" href=\"/bp-assets/toolbar.css\"><div id=\"wpadminbar\" role=\"navigation\" aria-label=\"Site tools\">"
-    output.push("<div id=\"wp-toolbar\"><ul id=\"wp-admin-bar-root-default\" class=\"ab-top-menu\">$items</ul></div></div>")
+    let target=if vm.req.admin() { "bp-extension-tools" } else { "wp-toolbar" }
+    output.push("<div id=\"$target\"><ul id=\"wp-admin-bar-root-default\" class=\"ab-top-menu\">$items</ul></div></div>")
     output
 }
 

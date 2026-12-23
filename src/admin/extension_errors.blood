@@ -69,7 +69,7 @@ pub fn recovery_page(raw: http.Request, site: Site, req: Request, cfg: Config, k
     } else { admin_page(site,req,keys,mut vm)? }
     if page.status==200 {
         if std.mem.replace(mut page.body,.Empty) is .Text(document) {
-            let marker="<main class=\"workspace\">"
+            let marker=desk_workspace()
             page.body=.Text(document.replace(marker,"$marker$notice"))
         }
     }

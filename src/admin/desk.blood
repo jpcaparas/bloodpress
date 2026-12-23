@@ -2,12 +2,14 @@ namespace bloodpress
 
 pub fn Request.admin(req: Request) -> bool { req.path == "/wp-admin" || req.path.starts_with("/wp-admin/") }
 
+pub fn desk_workspace() -> str { "<main class=\"workspace\" id=\"wpbody-content\" tabindex=\"-1\">" }
+
 pub fn desk_start(site: Site, req: Request, section: str, title: str) -> str needs { Db } fails { DbError } {
     let base = "${esc(site.base)}/wp-admin"
     let who = get_user(req.user_id)? ?? fail DbError.Missing
     let out = desk_head(site,title,req.rest_nonce)
-    out.push("<body class=\"desk\"><aside class=\"sidebar\" id=\"sidebar\"><a class=\"brand\" href=\"$base/\"><img src=\"/bp-assets/brand/bloodpress-logo-dark.svg\" alt=\"Bloodpress\"></a>")
-    out.push("<nav aria-label=\"Admin\">")
+    out.push("<body class=\"desk\"><a class=\"skip-nav\" href=\"#wpbody-content\">Skip to the main panel</a><a class=\"skip-nav\" href=\"#wp-toolbar\">Skip to site tools</a><aside class=\"sidebar\" id=\"sidebar\"><a class=\"brand\" href=\"$base/\"><img src=\"/bp-assets/brand/bloodpress-logo-dark.svg\" alt=\"Bloodpress\"></a>")
+    out.push("<nav aria-label=\"Admin\" id=\"adminmenu\">")
     for (name,label,href,cap) in [
         ("home","Overview","","read"),
         ("posts","Posts","edit.php","edit_posts"),
@@ -25,10 +27,11 @@ pub fn desk_start(site: Site, req: Request, section: str, title: str) -> str nee
         out.push("<a href=\"$base/$href\"$attr>${icon(name)}$label</a>")
     }
     out.push("</nav><div class=\"session\"><span class=\"avatar\"><img src=\"/bp-assets/brand/bloodpress-mark-dark.svg\" width=\"24\" height=\"25\" alt=\"\"></span><div><strong><a class=\"profile-link\" href=\"$base/profile.php\">${esc(who.name)}</a></strong><a href=\"${esc(site.base)}/wp-login.php?action=logout&amp;_wpnonce=${req.logout_nonce}\">Sign out</a></div></div></aside>")
-    out.push("<div class=\"work\"><header class=\"bar\"><button type=\"button\" data-menu aria-label=\"Toggle navigation\" aria-controls=\"sidebar\" aria-expanded=\"false\">${icon("menu")}</button>")
-    out.push("<a href=\"${esc(site.home)}/\" class=\"visit\"><img src=\"/bp-assets/brand/bloodpress-mark-light.svg\" width=\"22\" height=\"23\" alt=\"\">${esc(site.name)} ${icon("open")}</a>")
+    out.push("<div class=\"work\" id=\"wpcontent\"><header class=\"bar\" id=\"wp-toolbar\" tabindex=\"-1\"><button type=\"button\" data-menu aria-label=\"Toggle navigation\" aria-controls=\"sidebar\" aria-expanded=\"false\">${icon("menu")}</button>")
+    out.push("<span id=\"wp-admin-bar-wp-logo\"><a href=\"${esc(site.home)}/\" class=\"visit\"><img src=\"/bp-assets/brand/bloodpress-mark-light.svg\" width=\"22\" height=\"23\" alt=\"\">${esc(site.name)} ${icon("open")}</a></span>")
     if req.can("edit_posts") { out.push("<a class=\"new\" href=\"$base/post-new.php\">${icon("plus")} New post</a>") }
-    out.push("</header><main class=\"workspace\">")
+    out.push("</header>")
+    out.push(desk_workspace())
     out
 }
 
