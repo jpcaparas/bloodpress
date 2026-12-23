@@ -1,0 +1,101 @@
+namespace bloodpress
+
+priv fn file_problem(file: Upload) -> Option<Rest> {
+    if file.bytes.is_empty() { return .Some(rest_error(400,"rest_upload_no_data","No data supplied.")) }
+    if file.bytes.len()>MAX_UPLOAD { return .Some(rest_error(413,"rest_upload_file_too_big","The file exceeds the upload limit.")) }
+    if !file.form {
+        if file.mime.is_empty() { return .Some(rest_error(400,"rest_upload_no_content_type","No Content-Type supplied.")) }
+        if file.disposition.is_empty() { return .Some(rest_error(400,"rest_upload_no_content_disposition","No Content-Disposition supplied.")) }
+        if file.name.is_empty() { return .Some(rest_error(400,"rest_upload_invalid_disposition","Invalid Content-Disposition supplied.")) }
+    }
+    if !file.digest.is_empty() && std.text.lower(file.digest)!=std.enc.hex_str(std.crypto.md5(file.bytes.view_of())) {
+        return .Some(rest_error(412,"rest_upload_hash_mismatch","Content hash did not match expected."))
+    }
+    if file.file_type().is_empty() {
+        return .Some(rest_error(400,"rest_upload_invalid_file_type","Choose a supported file whose extension and type match its contents."))
+    }
+    .None
+}
+
+priv fn media_args(args: Val) -> Val {
+    let fields = object()
+    for name in ["date","date_gmt","title","slug","status","author","comment_status","ping_status","alt_text"] {
+        if args.has(name) { fields.put(name,args.get(name)) }
+    }
+    if args.has("post") { fields.put("parent",args.get("post")) }
+    if args.has("caption") { fields.put("excerpt",args.get("caption")) }
+    if args.has("description") { fields.put("content",args.get("description")) }
+    fields
+}
+
+pub fn mutate_media(req: Request, site: Site, id: Option<u64>) -> Rest needs { Db, std.sys.Fs } fails { DbError } {
+    if req.bad_body { return bad_json() }
+    let args = req.payload()
+    let creating = id.is_none()
+    let allow = if req.can_collection("attachment") { "GET, POST" } else { "GET" }
+    let invalid = rest_error(404,"rest_post_invalid_id","Invalid post ID.")
+    if req.method is .Delete {
+        let issues = Issues {}
+        issues.bool_input(args,"force")
+        if issues.any() { return issues.response().allowed("") }
+    } else if validate_write(mut args,"attachment") is .Some(err) {
+        return err.allowed(if creating { allow } else { "" })
+    }
+    let p = new_post(site,"attachment",req.user_id,req.now)
+    if id is .Some(key) {
+        p = get_post(key)? ?? return invalid
+        if p.kind!="attachment" { return invalid }
+        allow = std.text.join(post_verbs(p,req),", ")
+        let action = if req.method is .Delete { "delete" } else { "edit" }
+        if !req.can_post(action,p) { return write_forbidden(req,action).allowed(allow) }
+    } else {
+        if number(args.str_at("id")) > 0 { return rest_error(400,"rest_post_exists","Cannot create existing post.").allowed(allow) }
+        if !req.can("edit_posts") { return write_forbidden(req,"create").allowed(allow) }
+        if !req.can("upload_files") {
+            return rest_error(req.auth_status(),"rest_cannot_create","Sorry, you are not allowed to upload media on this site.").allowed(allow)
+        }
+        p.status = "inherit"
+        p.comments = site.option("default_comment_status")
+    }
+    if !Db.writable() { return rest_error(403,"rest_forbidden","This site is open for reading only.") }
+    if req.method is .Delete {
+        if !args.flag("force") {
+            return rest_error(501,"rest_trash_not_supported","Attachments do not support trashing. Set 'force=true' to delete.").allowed(allow)
+        }
+        let before = saved_document(p,site,req)?
+        delete_attachment(site,p)?
+        return rest_ok(obj([("deleted",boolean(true)),("previous",before.data)])).allowed("")
+    }
+    let fields = media_args(args)
+    let parent = number(fields.str_at("parent"))
+    let upload_date = p.date.clone()
+    if parent>0 {
+        let post = get_post(parent)? ?? return rest_error(400,"rest_post_invalid_id","Invalid post ID.").allowed(allow)
+        if post.kind=="attachment" || post.kind=="revision" { return rest_error(400,"rest_invalid_param","Invalid parent type.").allowed(allow) }
+        if !req.can_post("edit",post) {
+            return rest_error(req.auth_status(),"rest_cannot_edit","Sorry, you are not allowed to upload media to this post.").allowed(allow)
+        }
+        if post.kind!="page" { upload_date = post.date.clone() }
+    }
+    if creating {
+        if file_problem(req.upload) is .Some(bad) { return bad.allowed(allow) }
+        p.mime = req.upload.file_type()
+        if fields.raw_field("title").trim().is_empty() { fields.put("title",text(strip_tags(media_stem(req.upload.name)))) }
+    }
+    if prepare_post(mut p,fields,site,req)? is .Some(error) { return error.allowed(allow) }
+    let files = if creating {
+        req.upload.save(site,upload_date,p.mime) catch {
+            DbError.Encoding => return rest_error(400,"rest_upload_invalid_file_type","The image could not be decoded.").allowed(allow)
+            _ => return rest_error(500,"rest_upload_sideload_error","Could not store the uploaded file.").allowed(allow)
+        }
+    } else { MediaFiles {} }
+    let saved = store_attachment(site,p,fields,req.user_id,files)?
+    let result = saved_document(saved,site,req)?
+    if creating {
+        result.status = 201
+        result.allow = allow
+        result.headers.push(("Location",saved.api_link(site)))
+        result.headers.push(("X-WP-Upload-Attachment-ID","${saved.id}"))
+    }
+    result
+}

@@ -1,6 +1,6 @@
 namespace bloodpress
 
-priv fn write_forbidden(req: Request, action: str) -> Rest {
+pub fn write_forbidden(req: Request, action: str) -> Rest {
     if action == "create" { return rest_error(req.auth_status(),"rest_cannot_create","Sorry, you are not allowed to create posts as this user.") }
     rest_error(req.auth_status(),"rest_cannot_$action","Sorry, you are not allowed to $action this post.")
 }
