@@ -1,0 +1,154 @@
+namespace bloodpress
+
+priv fn hidden_input(key: str, value: str) -> str {
+    "<input type=\"hidden\" name=\"${esc(key)}\" value=\"${esc(value)}\">"
+}
+
+pub fn Machine.nonce_api(mut vm: Machine, name: str, args: Val) -> Val fails { PhpError } {
+    let keys = vm.signing ?? return boolean(false)
+    let now = (vm.req.now/1000000000).to_u64()
+    let verify = name=="wp_verify_nonce"
+    let i = if verify { 1u64 } else { 0u64 }
+    let action = if args.items.len()>i { args.at(i).php_string() } else { "-1" }
+    let nonce = keys.nonce_value(vm.req,action,now)
+    if verify {
+        let value = args.at(0).php_string()
+        if value.len()!=10 { return boolean(false) }
+        if std.crypto.ct_eq(value,nonce) { return uint(1) }
+        let tick = (now+43199)/43200
+        if tick>0 && std.crypto.ct_eq(value,keys.nonce_at(vm.req,action,tick-1)) { return uint(2) }
+        return boolean(false)
+    }
+    if name=="wp_create_nonce" { return text(nonce) }
+    let key = if args.items.len()>1 { args.at(1).php_string() } else { "_wpnonce" }
+    let out = "<input type=\"hidden\" id=\"${esc(key)}\" name=\"${esc(key)}\" value=\"$nonce\">"
+    if args.items.len()<3 || args.at(2).truth() {
+        let path = vm.req.original_path.clone()
+        if !vm.req.query_string.is_empty() { path.push("?${vm.req.query_string}") }
+        out.push(hidden_input("_wp_http_referer",path))
+    }
+    if args.items.len()<4 || args.at(3).truth() { vm.write(out)? }
+    text(out)
+}
+
+pub fn Machine.settings_hidden(mut vm: Machine, group: str) -> str fails { PhpError } {
+    let fields = hidden_input("option_page",group)
+    fields.push(hidden_input("action","update"))
+    let signature = vm.nonce_api("wp_nonce_field",arr([text("$group-options"),text("_wpnonce"),boolean(true),boolean(false)]))?
+    fields.push(signature.data)
+    fields
+}
+
+pub fn Machine.preference_fields(mut vm: Machine, page: str, section: str) needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+    let fields = vm.data.get("fields:$page")
+    for field in fields.items {
+        if field.str_at("section")!=section { continue }
+        let args = field.get("args")
+        let label = args.str_at("label_for")
+        let title = field.str_at("title")
+        if !label.is_empty() { title="<label for=\"${esc(label)}\">$title</label>" }
+        vm.write("<tr class=\"${esc(args.str_at("class"))}\"><th scope=\"row\">$title</th><td>")?
+        let _ = vm.invoke(field.get("callback"),arr([args]))?
+        vm.write("</td></tr>")?
+    }
+}
+
+pub fn Machine.preference_sections(mut vm: Machine, page: str, defaults: bool) needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+    let sections = vm.data.get("sections:$page")
+    if defaults && !sections.has("default") {
+        let first = obj([("default",obj([("id",text("default"))]))])
+        sections = merge_arrays(arr([first,sections]),true)
+    }
+    let fields = vm.data.get("fields:$page")
+    for entry in sections.items {
+        let section = entry.str_at("id")
+        let title = entry.str_at("title")
+        let args = entry.get("args")
+        let before = args.str_at("before_section").replace("%s",esc(args.str_at("section_class")))
+        vm.write(before)?
+        if !title.is_empty() { vm.write("<h3>$title</h3>")? }
+        if entry.get("callback").truth() {
+            let _ = vm.invoke(entry.get("callback"),arr([merge_arrays(arr([args,entry.clone()]),true)]))?
+        }
+        if fields.items.any({ field => field.str_at("section")==section }) {
+            vm.write("<table class=\"extension-fields\"><tbody>")?
+            vm.preference_fields(page,section)?
+            vm.write("</tbody></table>")?
+        }
+        vm.write(entry.get("args").str_at("after_section"))?
+    }
+}
+
+pub fn Machine.plugin_preferences(mut vm: Machine, page: str) -> str needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+    if !vm.data.get("fields:$page").truth() && !vm.data.get("sections:$page").truth() { return "" }
+    let existing = vm.drain()
+    let form = vm.settings_hidden(page)?
+    let out = "<script src=\"/bp-assets/extension-dom.js\"></script><h2 class=\"policy-heading\">Extensions</h2>"
+    out.push("<form class=\"preferences\" method=\"post\" action=\"${esc(vm.site.base)}/wp-admin/options.php\">$form")
+    vm.preference_sections(page,true)?
+    out.push(vm.drain())
+    vm.output = existing
+    out.push("<button class=\"button\" type=\"submit\">Save extension settings</button></form>")
+    out
+}
+
+pub fn Machine.save_preferences(mut vm: Machine, site: Site, req: Request, keys: SigningKeys) -> http.Response needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { DbError, PhpError } {
+    let page = req.get("option_page")
+    let now = (req.now/1000000000).to_u64()
+    if !(req.method is .Post) || req.get("action")!="update" || !req.can("manage_options") || !Db.writable() ||
+        (!req.origin.is_empty() && req.origin!=site.origin()) || page.is_empty() ||
+        !keys.valid_nonce(req,"$page-options",req.get("_wpnonce"),now) {
+        return html(403,"Open the settings page again before saving.")
+    }
+    let allowed = vm.apply("allowed_options",arr([vm.data.get("allowed_options").php_array()]),true)?.get(page)
+    if allowed.items.is_empty() { return html(400,"This page has no registered options.") }
+    let payload = php_form(req.params,http.Form.parse(req.query_string).len())
+    begin_write()?
+    errdefer rollback_write()
+    for entry in allowed.items {
+        let key = entry.data
+        let value = payload.get(key)
+        if value.kind is .Text { value=text(value.data.trim()) }
+        let _ = vm.options_api("update_option",arr([text(key),value]))?
+        if !(vm.flow is .Normal) { fail vm.error("A settings callback stopped before saving") }
+    }
+    commit_write()?
+    let dest = match page {
+        "general" | "writing" | "reading" | "discussion" | "privacy" => "options-$page.php?saved=1&settings-updated=true"
+        _ => "options-general.php?page=${encode(page)}&settings-updated=true"
+    }
+    redirect(303,"${site.base}/wp-admin/$dest")
+}
+
+test "settings screen runs PHP callbacks and only writes signed options for its group" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("bp-settings")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let cfg = Config {sqlite:"${tmp.path()}/site.sqlite",writable:true,demo_password:"example for tests",
+            url:"http://journal.test",content:"${tmp.path()}/content"}
+        prepare_demo(cfg)?
+        provide { SQLite(cfg) } {
+            let site = Site.load(cfg)?
+            let keys = SigningKeys {auth:"a",front:"b",secure:"c",nonce:"d"}
+            let req = Request {path:"/wp-admin/options.php",method:.Post,user_id:1,caps:["manage_options"],
+                now:100000000000000,token:"s",params:[("option_page","writing"),("action","update"),("blogname","Test"),("paper"," BONE ")]}
+            let vm = Machine.for_site(site,req,cfg)
+            vm.signing=.Some(keys.clone())
+            let _ = vm.run_source(r#"<?php
+                register_setting('writing','paper',['sanitize_callback'=>'strtolower']);
+                add_settings_section('ink','Colors',function($info) { echo $info['id']; },'writing');
+                add_settings_field('paper','Paper',function($args) { echo $args['hint']; },'writing','ink',['hint'=>'Parchment']);
+            "#,"ink.php")?
+            let form = vm.plugin_preferences("writing")?
+            assert form.contains("<h3>Colors</h3>ink")
+            assert form.contains("<td>Parchment</td>")
+            let _ = vm.save_preferences(site,req,keys)?
+            assert Site.load(cfg)?.option("paper").is_empty()
+            req.params.push(("_wpnonce",keys.nonce_value(req,"writing-options",100000)))
+            let _ = vm.save_preferences(site,req,keys)?
+            let after = Site.load(cfg)?
+            assert after.option("paper")=="bone"
+            assert after.name==site.name
+        }
+    }
+}

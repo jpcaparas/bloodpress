@@ -138,19 +138,20 @@ priv fn admin_entries(site: Site, req: Request) -> http.Response needs { Db } fa
     desk_finish(out)
 }
 
-pub fn admin_page(site: Site, req: Request, keys: SigningKeys) -> http.Response needs { Db } fails { DbError } {
+pub fn admin_page(site: Site, req: Request, keys: SigningKeys, mut vm: Machine) -> http.Response needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { DbError, PhpError } {
     if !req.can("read") { return html(403,"Your account does not have access to this site.") }
     match req.path {
         "/wp-admin" | "/wp-admin/" | "/wp-admin/index.php" => dashboard(site,req)?
         "/wp-admin/options-general.php" | "/wp-admin/options-reading.php" | "/wp-admin/options-writing.php" |
-        "/wp-admin/options-discussion.php" | "/wp-admin/options-privacy.php" => admin_settings(site,req,keys)?
+        "/wp-admin/options-discussion.php" | "/wp-admin/options-privacy.php" => admin_settings(site,req,keys,mut vm)?
+        "/wp-admin/options.php" => vm.save_preferences(site,req,keys)?
         "/wp-admin/upload.php" | "/wp-admin/media-new.php" => admin_media(site,req)?
         "/wp-admin/users.php" => admin_users(site,req)?
         "/wp-admin/user-new.php" | "/wp-admin/profile.php" | "/wp-admin/user-edit.php" => admin_profile(site,req)?
         "/wp-admin/edit-tags.php" | "/wp-admin/term.php" => admin_terms(site,req)?
         "/wp-admin/edit-comments.php" => admin_comments(site,req)?
         "/wp-admin/edit.php" => admin_entries(site,req)?
-        "/wp-admin/post.php" | "/wp-admin/post-new.php" => editor_page(site,req)?
+        "/wp-admin/post.php" | "/wp-admin/post-new.php" => editor_page(site,req,mut vm)?
         _ => html(404,"This admin page is unavailable.")
     }
 }

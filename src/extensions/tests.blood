@@ -40,7 +40,7 @@ test "a plugin activation and a theme selection survive new requests" {
             let site = Site.load(cfg)?
             assert site.option("stylesheet") == "harbour"
             assert site.active_plugins() == ["marker.php"]
-            let vm = web_machine(site,Request {},cfg)?
+            let vm = web_machine(site,Request {},cfg,.None)?
             vm.archive = Archive {posts:Selection {where_sql:"p.post_status='publish' AND p.post_type='post'"}.posts()?}
             vm.prepare_loop()
             assert vm.render_theme()?

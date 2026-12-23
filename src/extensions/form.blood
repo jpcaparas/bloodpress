@@ -1,0 +1,39 @@
+namespace bloodpress
+
+/// PHP keeps bracketed form controls as nested arrays. A later scalar
+/// overwrites its namesake, while empty brackets append numeric keys.
+priv fn form_branch(move current: Val, keys: Vec<str>, level: u64, value: str) -> Val {
+    if level==keys.len() { return text(value) }
+    let out = if current.kind is .Array { current } else { array() }
+    let key = keys[level].clone()
+    if key.is_empty() { key=out.next_index() }
+    let branch = form_branch(out.get(key),keys,level+1,value)
+    out.put(key,branch)
+    out
+}
+
+pub fn php_form(params: Vec<(str,str)>, skip: u64) -> Val {
+    let out = array()
+    for i in skip..params.len() {
+        let (key,value) = params[i]
+        let names = key.split("[")
+        if names.len()>65 { continue }
+        let root = names[0].replace(".","_").replace(" ","_")
+        if root.is_empty() { continue }
+        let pieces: Vec<str> = [root.clone()]
+        for j in 1..names.len() {
+            let part = std.text.strip_suffix(names[j],"]") ?? break
+            pieces.push(part)
+        }
+        if pieces.len()==names.len() {
+            let branch = form_branch(out.get(root),pieces,1,value)
+            out.put(root,branch)
+        }
+    }
+    out
+}
+
+test "PHP form controls collect grouped options and arrays" {
+    let form = php_form(http.Form.parse("skip=a&color%5Bpaper%5D=peach&color%5Bink%5D=black&sort[]=5&sort[]=7&rows[0][n]=River"),1)
+    assert form.json()==r#"{"color":{"paper":"peach","ink":"black"},"sort":["5","7"],"rows":[{"n":"River"}]}"#
+}

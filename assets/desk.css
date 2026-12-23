@@ -290,3 +290,17 @@ tbody tr:hover {background:#fff7f2}
 .file-rotate,.remove-file {margin-top:22px}
 @media(max-width:980px) {.file-layout {grid-template-columns:1fr}.file-preview > img {max-height:320px}}
 @media(max-width:570px) {.media-grid {grid-template-columns:repeat(2,minmax(0,1fr)); gap:24px 14px}.media-card small {font-size:.75rem}.upload-box input[type=file] {padding:12px}.tools .filters {flex-wrap:wrap; gap:8px 18px}}
+
+.extension-fields {width:100%; border-collapse:collapse; text-align:left; margin:8px 0 20px}
+.extension-fields th,.extension-fields td {padding:20px 0; border-top:1px solid var(--rule); text-align:left}
+.extension-fields th {width:45%; padding-right:2rem; font-weight:640; font-size:1rem; text-transform:none; letter-spacing:normal}
+.extension-fields td {overflow-wrap:anywhere}
+.extension-fields p {margin:6px 0}
+.extension-fields label {font-weight:500; display:inline; vertical-align:middle}
+.extension-fields input:is([type=checkbox],[type=radio]) {vertical-align:middle; margin-right:6px}
+.extension-fields .highlight {background:var(--blush)}
+@media(max-width:650px) {
+  .extension-fields :is(tbody,tr,th,td) {display:block; width:100%}
+  .extension-fields th {padding:20px 0 0}
+  .extension-fields td {border-top:none; padding:5px 0 20px}
+}

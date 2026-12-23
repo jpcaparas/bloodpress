@@ -7,7 +7,7 @@ pub fn static_asset(path: str) -> Option<http.Response> needs { std.sys.Fs } {
         else { std.text.strip_prefix(path,"/bp-assets/") ?? return .None }
     let mime = match name {
         "folio.css" | "desk.css" | "editor.css" => "text/css; charset=UTF-8"
-        "desk.js" | "editor.js" | "block-codec.js" | "media-picker.js" => "text/javascript; charset=UTF-8"
+        "desk.js" | "extension-dom.js" | "editor.js" | "block-codec.js" | "media-picker.js" => "text/javascript; charset=UTF-8"
         "brand/bloodpress-logo-light.svg" | "brand/bloodpress-logo-dark.svg" |
         "brand/bloodpress-mark-light.svg" | "brand/bloodpress-mark-dark.svg" |
         "brand/favicon.svg" => "image/svg+xml"

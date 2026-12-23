@@ -16,15 +16,7 @@ pub fn parse_args(input: Val, defaults: Val) -> Val {
     let parsed = array()
     if input.kind is .Object | .Array { parsed = input.php_array() }
     else {
-        for (k,v) in http.Form.parse(input.php_string()) {
-            if k.ends_with("[]") {
-                let key = k[0..k.len()-2].clone()
-                let values = parsed.get(key)
-                if !(values.kind is .Array) { values = array() }
-                values.push(text(v))
-                parsed.put(key,values)
-            } else { parsed.put(k,text(v)) }
-        }
+        parsed = php_form(http.Form.parse(input.php_string()),0)
     }
     if !(defaults.kind is .Array) { return parsed }
     merge_arrays(arr([defaults.clone(),parsed]),false)
@@ -70,6 +62,17 @@ pub fn Machine.preference_api(mut vm: Machine, name: str, args: Val) -> Option<V
     let value = match name {
         "add_allowed_options" | "add_option_whitelist" => vm.allow_options(a,b,false)
         "remove_allowed_options" | "remove_option_whitelist" => vm.allow_options(a,b,true)
+        "settings_fields" => { let form = vm.settings_hidden(a.data)?; vm.echo_text(form)? }
+        "do_settings_sections" => { vm.preference_sections(a.data,false)?; null() }
+        "do_settings_fields" => { vm.preference_fields(a.data,b.data)?; null() }
+        "submit_button" | "get_submit_button" => {
+            let label = if a.truth() { a.php_string() } else { "Save settings" }
+            let id = if c.truth() { c.php_string() } else { "submit" }
+            let html = "<button type=\"submit\" name=\"${esc(id)}\" id=\"${esc(id)}\" class=\"button primary\">${esc(label)}</button>"
+            if args.items.len()<4 || args.at(3).truth() { html="<p class=\"submit\">$html</p>" }
+            if name=="submit_button" { vm.echo_text(html)? } else { text(html) }
+        }
+        "wp_create_nonce" | "wp_verify_nonce" | "wp_nonce_field" => vm.nonce_api(name,args)?
         "wp_parse_args" => parse_args(vm.deref(a),b)
         "use_block_editor_for_post_type" => boolean(vm.block_editor(a.data)?)
         "use_block_editor_for_post" => {

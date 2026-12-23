@@ -65,7 +65,7 @@ priv fn properties(p: Post, info: PostInfo, site: Site, req: Request) -> str nee
     out
 }
 
-pub fn editor_page(site: Site, req: Request) -> http.Response needs { Db } fails { DbError } {
+pub fn editor_page(site: Site, req: Request, mut vm: Machine) -> http.Response needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { DbError, PhpError } {
     let creating = req.path == "/wp-admin/post-new.php"
     let kind = if req.get("post_type") == "page" { "page" } else { "post" }
     let p = if creating { new_post(site,kind,req.user_id,req.now) }
@@ -76,7 +76,8 @@ pub fn editor_page(site: Site, req: Request) -> http.Response needs { Db } fails
     let label = if creating { "New ${p.kind}" } else { "Edit ${p.kind}" }
     let out = desk_start(site,req,noun,label)?
     let info = if creating { PostInfo {} } else { post_info([p.clone()])?[0].clone() }
-    let state = obj([("id",uint(p.id)),("type",text(p.kind)),("status",text(p.status)),("source",text(p.content)),
+    let classic = !vm.content.is_empty() && !vm.block_editor_for(p)?
+    let state = obj([("classic",boolean(classic)),("id",uint(p.id)),("type",text(p.kind)),("status",text(p.status)),("source",text(p.content)),
         ("canUpload",boolean(req.can("upload_files"))),("link",text(p.link(site))),("base",text("${site.base}/wp-admin")),("canPublish",boolean(req.can("publish_$noun")))])
     out.push("<link rel=\"stylesheet\" href=\"/bp-assets/editor.css\"><script src=\"/bp-assets/block-codec.js\" defer></script><script src=\"/bp-assets/media-picker.js\" defer></script><script src=\"/bp-assets/editor.js\" defer></script>")
     out.push("<form id=\"editor\"><textarea id=\"initial\" hidden>${esc(state.json())}</textarea><div class=\"editbar\">")
@@ -91,6 +92,6 @@ pub fn editor_page(site: Site, req: Request) -> http.Response needs { Db } fails
     out.push("<div id=\"inserter\"><button class=\"button\" type=\"button\" id=\"insert\" aria-expanded=\"false\" aria-controls=\"block-types\">${icon("plus")} Add block</button>")
     out.push("<div id=\"block-types\" hidden></div></div><p id=\"word-count\"></p></article>")
     out.push(properties(p,info,site,req)?)
-    out.push("</div><noscript>Enable JavaScript to use the block editor.</noscript></form>")
+    out.push("</div><noscript>Enable JavaScript to use the editor.</noscript></form>")
     desk_finish(out)
 }

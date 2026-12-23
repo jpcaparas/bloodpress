@@ -28,17 +28,17 @@ pub fn Machine.for_site(site: Site, req: Request, cfg: Config) -> Machine {
         vm.constants.put("${name}_IN_SECONDS",uint(seconds))
     }
     for key in ["OBJECT","OBJECT_K","ARRAY_A","ARRAY_N"] { vm.constants.put(key,text(key)) }
+    let page = std.path.file_name(req.path) ?? ""
+    if req.admin() && (req.path=="/wp-admin" || req.path=="/wp-admin/") { page="index.php" }
+    vm.store_global("pagenow",text(page))
     vm.store_global("wp_version",text("7.2"))
     vm.constants.put("REST_API_VERSION",text("2.0"))
-    let get = array()
-    let post = array()
-    for (k,v) in req.params {
-        if req.is_read() { get.put(k,text(v)) }
-        else { post.put(k,text(v)) }
-    }
+    let query = http.Form.parse(req.query_string)
+    let get = if req.is_read() { php_form(req.params,0) } else { php_form(query,0) }
+    let post = if req.is_read() { array() } else { php_form(req.params,query.len()) }
+    vm.store_global("_REQUEST",merge_arrays(arr([get.clone(),post.clone()]),true))
     vm.store_global("_GET",get)
     vm.store_global("_POST",post)
-    vm.store_global("_REQUEST",req.payload().php_array())
     vm.store_global("_COOKIE",array())
     vm.store_global("_FILES",array())
     let server = array()
@@ -131,10 +131,11 @@ pub fn Machine.switch_theme(mut vm: Machine, selected: Extension) needs { Db, st
     let _ = vm.apply("switch_theme",arr([text(selected.name),text(selected.key),text(old)]),false)?
 }
 
-pub fn web_machine(site: Site, req: Request, cfg: Config) -> Machine needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+pub fn web_machine(site: Site, req: Request, cfg: Config, keys: Option<SigningKeys>) -> Machine needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
     let manage = req.path == "/wp-admin/plugins.php" || req.path == "/wp-admin/themes.php" || extension_route(req.route() ?? "")
     if !manage && (cfg.content.is_empty() || !(std.sys.Fs.exists(cfg.content) ?? false)) { return Machine {} }
     let vm = Machine.for_site(site,req,cfg)
+    vm.signing = keys.clone()
     vm.load_extensions()?
     vm
 }

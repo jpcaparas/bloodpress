@@ -71,6 +71,7 @@ pub struct Machine {
     actions: Map<str,u64> = Map.new<str,u64>()
     shortcodes: Val = array()
     routes: Vec<PhpRoute> = []
+    signing: Option<SigningKeys> = .None
     site: Site = Site {}
     req: Request = Request {}
     content: str = ""

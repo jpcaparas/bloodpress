@@ -25,7 +25,7 @@ priv fn dispatch(raw: http.Request, cfg: Config, reg: Registry, keys: SigningKey
                 return private_page(rest_error(403,"rest_cookie_invalid_nonce","Cookie check failed").response(req,site))
             }
         }
-        let vm = web_machine(site,req,cfg)?
+        let vm = web_machine(site,req,cfg,.Some(keys.clone()))?
         if vm.flow is .Exit { return vm.web_response() }
         let reply = if vm.content.is_empty() { api_request(reg,site,req,route)? }
             else { vm.rest_response(reg,route)? }
@@ -35,7 +35,7 @@ priv fn dispatch(raw: http.Request, cfg: Config, reg: Registry, keys: SigningKey
         return res
     }
     restore_session(mut req,site,keys,cookies,!req.admin(),now)?
-    let vm = web_machine(site,req,cfg)?
+    let vm = web_machine(site,req,cfg,.Some(keys.clone()))?
     if vm.flow is .Exit { return vm.web_response() }
     if req.path == "/wp-comments-post.php" { return private_page(post_comment_form(site,req,keys)?) }
     if req.path == "/wp-login.php" {
@@ -49,7 +49,7 @@ priv fn dispatch(raw: http.Request, cfg: Config, reg: Registry, keys: SigningKey
         if req.path == "/wp-admin/plugins.php" || req.path == "/wp-admin/themes.php" {
             return private_page(vm.manage_extensions(keys)?)
         }
-        return private_page(admin_page(site,req,keys)?)
+        return private_page(admin_page(site,req,keys,mut vm)?)
     }
     let page = front(req, site, mut vm)?
     if site.option("blog_public") == "0" { return page.with_header("X-Robots-Tag","noindex, nofollow") }

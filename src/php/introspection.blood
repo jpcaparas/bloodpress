@@ -10,6 +10,8 @@ pub fn native_class(name: str) -> bool {
 /// Keep in sync with the native PHP and site dispatchers.
 pub fn intrinsic(name: str) -> bool {
     match name {
+        "settings_fields" | "do_settings_fields" | "do_settings_sections" | "submit_button" | "get_submit_button" => true
+        "wp_create_nonce" | "wp_verify_nonce" | "wp_nonce_field" => true
         "extension_loaded" | "get_loaded_extensions" | "is_customize_preview" => true
         "add_allowed_options" | "add_option_whitelist" | "remove_allowed_options" | "remove_option_whitelist" => true
         "wp_parse_args" | "array_merge" | "array_replace" | "use_block_editor_for_post" | "use_block_editor_for_post_type" => true
