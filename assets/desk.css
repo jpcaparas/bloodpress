@@ -344,3 +344,35 @@ tbody tr:hover {background:#fff7f2}
   .picture-picker form {flex-wrap:wrap}
   .picture-picker .media-grid {grid-template-columns:repeat(2,minmax(0,1fr))}
 }
+
+/* Shared admin markup used by installed extensions. */
+.extension-page {min-width:0; overflow-wrap:anywhere}
+.extension-page .subsubsub {display:flex; flex-wrap:wrap; align-items:baseline; gap:.6em; padding:0; list-style:none; color:var(--muted)}
+.extension-page .subsubsub a {display:inline-block; margin-right:.6em; color:var(--red)}
+.extension-page .subsubsub a.current {color:var(--ink); font-weight:650; border-bottom:2px solid}
+.extension-page .nav-tab-wrapper {display:flex; flex-wrap:wrap; gap:5px; border-bottom:1px solid var(--rule)}
+.extension-page .nav-tab {padding:10px 14px; border-radius:8px 8px 0 0; font:600 .95rem/1.4 system-ui,sans-serif; letter-spacing:normal}
+.extension-page .nav-tab-active {background:var(--ink); color:var(--paper)}
+.extension-page .tablenav,.extension-page .tablenav .actions {
+  display:flex; flex-wrap:wrap; align-items:center; gap:.55rem; min-height:0; height:auto; margin:.5rem 0}
+.extension-page .tablenav .actions {margin:.2rem 0}
+.extension-page .tablenav .tablenav-pages {margin-left:auto}
+.extension-page .tablenav :is(select,input:not([type=checkbox],[type=radio])) {width:auto; max-width:100%; min-width:0; padding:.52em .7em}
+.extension-page .tablenav :is(select,input,button) {font-size:.9rem; min-height:36px}
+.extension-page .wp-list-table {background:white; border:1px solid var(--rule)}
+.extension-page td:first-child {width:auto}
+.extension-page .wp-list-table .check-column {width:42px}
+.extension-page td:last-child {white-space:normal}
+.extension-page td:first-child a {display:inline}
+.extension-page .form-table th {width:28%; background:none; color:var(--ink); font-size:.96rem; text-align:left}
+.extension-page .form-table td {border-top:0}
+.extension-page .regular-text {width:min(100%,32rem)}
+.extension-page .small-text {width:7rem}
+.extension-page .button-primary {color:white; border-color:var(--red); background:var(--red)}
+.extension-page .button-primary:hover {color:white; background:var(--ink)}
+.extension-page .page-title-action {color:var(--red); padding:.45rem .65rem; border:1px solid var(--rule); background:white; border-radius:6px}
+@media (max-width:720px) {
+  .extension-page {overflow-x:auto}
+  .extension-page .form-table :is(th,td) {display:block; width:100%; padding-left:0}
+  .extension-page :is(input,select,textarea) {max-width:100%}
+}
