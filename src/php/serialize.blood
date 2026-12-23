@@ -41,6 +41,25 @@ priv fn serial_value(source: str, mut at: u64, depth: u64) -> Val fails { std.Ma
     }
     let tag = serial_until(source,mut at,":")?
     match tag {
+        "S" => {
+            let size=serial_size(source,mut at)?
+            serial_take(source,mut at,"\"")?
+            let buffer=std.bytes.Bytes.new()
+            for _ in 0..size {
+                if at>=source.len() { fail std.Malformed { at } }
+                if source.byte(at)==92 {
+                    if source.len()-at<3 || !source.is_char_boundary(at+3) { fail std.Malformed { at } }
+                    let _=buffer.push_hex_decoded(source[at+1..at+3]) ?? fail std.Malformed { at }
+                    at+=3
+                } else {
+                    buffer.push_byte(source.byte(at))
+                    at+=1
+                }
+            }
+            if !source.is_char_boundary(at) { fail std.Malformed { at } }
+            serial_take(source,mut at,"\";")?
+            php_bytes(buffer.view_of())
+        }
         "s" => {
             let s = serial_text(source,mut at)?
             serial_take(source,mut at,";")?
@@ -106,6 +125,13 @@ priv fn serial_append(v: Val, mut out: str) {
         .Int => out.push("i:${v.data};")
         .Real => out.push("d:${v.data};")
         .Text => out.push("s:${v.data.len()}:\"${v.data}\";")
+        .Bytes => {
+            // PHP accepts hex-escaped strings in serialized data. This keeps
+            // non-UTF-8 bytes reversible through a text database column.
+            out.push("S:${v.data.len()/2}:\"")
+            for i in 0..v.data.len()/2 { out.push("\\${v.data[i*2..i*2+2]}") }
+            out.push("\";")
+        }
         .Array | .Object => {
             if v.kind is .Object { out.push("O:${v.data.len()}:\"${v.data}\":") }
             else { out.push("a:") }

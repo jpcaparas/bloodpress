@@ -77,9 +77,9 @@ pub fn Machine.builtin(mut vm: Machine, name: str, args: Arguments) -> Val needs
     let a = args.items.at(0)
     let b = args.items.at(1)
     match name {
-        "html_entity_decode" | "htmlspecialchars" | "htmlspecialchars_decode" => html_string(name,args.items)
+        "htmlentities" | "html_entity_decode" | "htmlspecialchars" | "htmlspecialchars_decode" => html_string(name,args.items)
         "extension_loaded" => boolean(php_extension(a.data))
-        "get_loaded_extensions" => if a.truth() { array() } else { strings(["Core","standard","date","json","filter"]) }
+        "get_loaded_extensions" => if a.truth() { array() } else { strings(["Core","standard","date","json","filter","pcre","hash"]) }
         "iterator_to_array" | "iterator_count" => vm.iterator_array(a,args.items.items.len()<2 || b.truth(),name=="iterator_count")?
         "is_iterable" => boolean(a.kind is .Array || vm.is_iterator(a))
         "is_countable" => boolean(a.kind is .Array || vm.is_a(a,"Countable"))
@@ -125,7 +125,7 @@ pub fn Machine.builtin(mut vm: Machine, name: str, args: Arguments) -> Val needs
             else { text(output) }
         }
         "count" | "sizeof" => uint(a.items.len())
-        "strlen" => uint(a.php_string().len())
+        "strlen" => uint(a.php_length())
         "implode" | "join" => {
             let list = if a.kind is .Array { a.clone() } else { b.clone() }
             let separator = if a.kind is .Array { "" } else { a.php_string() }
@@ -135,7 +135,7 @@ pub fn Machine.builtin(mut vm: Machine, name: str, args: Arguments) -> Val needs
         }
         "is_array" => boolean(a.kind is .Array)
         "is_object" => boolean(a.kind is .Object | .Handle | .Callback)
-        "is_string" => boolean(a.kind is .Text)
+        "is_string" => boolean(a.kind is .Text | .Bytes)
         "is_bool" => boolean(a.kind is .Bool)
         "is_int" | "is_integer" => boolean(a.kind is .Int)
         "is_null" => boolean(a.kind is .Null)
@@ -170,6 +170,7 @@ pub fn Machine.builtin(mut vm: Machine, name: str, args: Arguments) -> Val needs
         _ => {
             if vm.pattern_api(name,args)? is .Some(out) { return out }
             if vm.array_api(name,args)? is .Some(out) { return out }
+            if vm.byte_api(name,args.items)? is .Some(out) { return out }
             if vm.file_api(name,args.items) is .Some(out) { return out }
             if vm.string_api(name,args)? is .Some(out) { return out }
             if vm.runtime_api(name,args.items) is .Some(out) { return out }

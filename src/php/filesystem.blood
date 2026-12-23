@@ -82,8 +82,8 @@ pub fn Machine.file_api(vm: Machine, name: str, args: Val) -> Option<Val> needs 
         "realpath" => text(file)
         "file_get_contents" => {
             let raw=std.sys.Fs.read_regular_bounded_nofollow(file,16777216) ?? return .Some(boolean(false))
-            let content=std.text.from_utf8_slice(raw.view_of()) ?? return .Some(boolean(false))
-            text(php_slice(content,args.at(3).int(),args.at(4)))
+            let (start,end)=php_range(raw.len(),args.at(3).int(),args.at(4))
+            php_bytes(raw.view_of()[start..end])
         }
         "scandir" => {
             let entries=std.sys.Fs.list(file) ?? return .Some(boolean(false))

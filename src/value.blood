@@ -4,7 +4,7 @@ namespace bloodpress
 /// array keys use their canonical decimal spelling. Keys preserve insertion
 /// order for the PHP codec, JSON encoder and hook argument lists.
 @derive(Copy, Eq, Show)
-pub enum Kind { Null, Bool, Int, Real, Text, Array, Object, Callback, Handle, Reference }
+pub enum Kind { Null, Bool, Int, Real, Text, Bytes, Array, Object, Callback, Handle, Reference }
 
 pub struct Val {
     kind: Kind = .Null
@@ -92,7 +92,7 @@ pub fn Val.is_list(v: Val) -> bool {
 
 priv fn json_into(v: Val, mut s: str) {
     match v.kind {
-        .Null | .Reference | .Handle | .Callback => s.push("null")
+        .Null | .Bytes | .Reference | .Handle | .Callback => s.push("null")
         .Bool => s.push(if v.data.is_empty() { "false" } else { "true" })
         .Real if v.data == "NAN" || v.data.ends_with("INF") => s.push("null")
         .Int | .Real => s.push(v.data)

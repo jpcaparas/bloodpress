@@ -190,7 +190,7 @@ pub fn Machine.string_api(mut vm: Machine, name: str, args: Arguments) -> Option
             let mask=if b.kind is .Null { " \n\r\t\u{b}\u{0}" } else { b.php_string() }
             text(php_trim(s,mask,name!="rtrim" && name!="chop",name!="ltrim"))
         }
-        "substr" => text(php_slice(s,b.int(),c))
+        "substr" => a.php_substr(b.int(),c)
         "substr_count" => {
             let part=php_slice(s,c.int(),args.items.at(3))
             let token=b.php_string()
@@ -231,8 +231,11 @@ pub fn Machine.string_api(mut vm: Machine, name: str, args: Arguments) -> Option
             integer(diff)
         }
         "explode" => explode_limit(s,b.php_string(),c)
-        "ord" => uint(if s.is_empty() { 0u64 } else { s.byte(0).to_u64() })
-        "chr" => text(std.text.from_scalar((a.int()&255).to_u32()))
+        "ord" => {
+            let raw=a.binary()
+            uint(if raw.is_empty() { 0u64 } else { raw[0].to_u64() })
+        }
+        "chr" => php_bytes([(a.int()&255).to_u8()])
         _ => return .None
     }
     .Some(value)

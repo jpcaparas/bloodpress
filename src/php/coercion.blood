@@ -37,13 +37,11 @@ pub fn Val.next_index(v: Val) -> str {
 }
 
 pub fn Val.php_get(v: Val, key: str) -> Val {
-    if v.kind is .Text {
+    if v.kind is .Text | .Bytes {
         let n = std.num.parse_i64(key) ?? return null()
-        let offset = if n < 0 { n + v.data.len().to_i64() } else { n }
-        if offset < 0 || offset.to_u64() >= v.data.len() { return null() }
-        let at = offset.to_u64()
-        if !v.data.is_char_boundary(at) || !v.data.is_char_boundary(at + 1) { return null() }
-        return text(v.data[at..at + 1].clone())
+        let size=v.php_length().to_i64()
+        if n < -size || n >= size { return null() }
+        return v.php_substr(n,uint(1))
     }
     v.get(key)
 }
@@ -132,6 +130,7 @@ pub fn php_compare(a: Val, b: Val) -> i64 {
 pub fn php_binary(op: str, a: Val, b: Val) -> Option<Val> {
     match op {
         "." => {
+            if a.kind is .Bytes || b.kind is .Bytes { return a.binary_concat(b) }
             let s = a.php_string()
             if s.len() + b.data.len() > 16777216 { return .None }
             s.push(b.php_string())
