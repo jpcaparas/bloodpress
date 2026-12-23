@@ -15,7 +15,7 @@ priv fn read_plugin_table(sql: PluginSQL, found: u64) -> (Table,u64) needs { Db 
         let words=" ${std.text.upper(sql.statement)} "
         if words.contains(" INTO ") || words.contains(" LOAD_FILE(") { fail .Parameters }
     }
-    let table=if Db.sqlite() && (command=="CREATE" || command=="SHOW" || command=="DESC" || command=="DESCRIBE") { plugin_schema_query(sql)? }
+    let table=if Db.sqlite() && (command=="CREATE" || command=="ALTER" || command=="SHOW" || command=="DESC" || command=="DESCRIBE") { plugin_schema_query(sql)? }
         else { Db.query(sql.statement,sql.bindings)? }
     let count=table.rows.len()
     if sql.calculate && !sql.count_query.is_empty() {

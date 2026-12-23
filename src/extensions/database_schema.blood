@@ -43,6 +43,82 @@ priv fn ddl_index_fields(part: str) -> Option<Vec<str>> {
     .Some(names)
 }
 
+priv struct ColumnDefinition {
+    name: str
+    sql: str
+    automatic: bool
+    touch: bool = false
+}
+
+priv fn sqlite_column_sql(part: str) -> Option<ColumnDefinition> {
+    let upper=std.text.upper(part)
+    let split=part.find(" ") ?? return .None
+    let key=ddl_name(part[0..split].clone()) ?? return .None
+    let quoted="`$key`"
+    let body=part[split+1..part.len()].trim()
+    let type_end=body.find(" ") ?? body.len()
+    let open_type=body.find("(") ?? body.len()
+    if open_type<type_end { type_end=(body.find(")") ?? return .None)+1 }
+    let base=std.text.upper(body[0..std.num.min(open_type,type_end)])
+    let suffix=body[type_end..body.len()].trim()
+    if std.text.upper(suffix).starts_with("UNSIGNED") { suffix=suffix[8..suffix.len()].trim().clone() }
+    if upper.contains(" AUTO_INCREMENT") {
+        return .Some(ColumnDefinition {name:key.clone(),sql:"$quoted INTEGER PRIMARY KEY AUTOINCREMENT",automatic:true})
+    }
+    let mapped=match base {
+        "BIGINT" | "INT" | "SMALLINT" | "TINYINT" | "MEDIUMINT" | "BOOL" | "BOOLEAN" => "INTEGER"
+        "LONGTEXT" | "MEDIUMTEXT" | "TINYTEXT" | "ENUM" | "SET" | "JSON" => "TEXT"
+        "LONGBLOB" | "MEDIUMBLOB" | "TINYBLOB" | "BINARY" | "VARBINARY" => "BLOB"
+        _ => body[0..type_end].clone()
+    }
+    let line="$quoted $mapped $suffix"
+    if base=="ENUM" { line.push(" CHECK ($quoted IN ${body[open_type..type_end]})") }
+    let touch=false
+    if base=="TIMESTAMP" || base=="DATETIME" {
+        for clause in [" ON UPDATE CURRENT_TIMESTAMP"," ON UPDATE CURRENT_TIMESTAMP()"] {
+            if std.text.upper(line).ends_with(clause) {
+                line=line[0..line.len()-clause.len()].trim().clone()
+                touch=true
+                break
+            }
+        }
+    }
+    .Some(ColumnDefinition {name:key.clone(),sql:line,automatic:false,touch})
+}
+
+/// MySQL's auto-updated timestamps become row triggers. Guard explicit
+/// timestamps and stop recursion even with recursive_triggers enabled.
+priv fn ColumnDefinition.updater(col: ColumnDefinition, table: str) -> str {
+    let key=col.name
+    "CREATE TRIGGER IF NOT EXISTS `${table}_touch_$key` AFTER UPDATE ON `$table` WHEN NEW.`$key` IS OLD.`$key` AND NEW.`$key` IS NOT CURRENT_TIMESTAMP BEGIN UPDATE `$table` SET `$key`=CURRENT_TIMESTAMP WHERE rowid=NEW.rowid; END"
+}
+
+priv fn sqlite_alter(statement: str) -> Option<Vec<str>> needs { Db } {
+    let rest=statement[12..statement.len()].trim()
+    let end=rest.find(" ") ?? return .None
+    let table=ddl_name(rest[0..end].clone()) ?? return .None
+    if !table.starts_with(Db.prefix()) { return .None }
+    let statements: Vec<str>=[]
+    for clause in (ddl_parts(rest[end+1..rest.len()]) ?? return .None) {
+        let upper=std.text.upper(clause)
+        if !upper.starts_with("ADD ") { return .None }
+        let prefix=if upper.starts_with("ADD COLUMN ") { 11u64 } else { 4u64 }
+        let column=sqlite_column_sql(clause[prefix..clause.len()].clone()) ?? return .None
+        if column.automatic { return .None }
+        statements.push("ALTER TABLE `$table` ADD COLUMN ${column.sql}")
+        if column.touch { statements.push(column.updater(table)) }
+    }
+    .Some(statements)
+}
+
+priv fn sqlite_migration(statements: Vec<str>) -> Table needs { Db } fails { DbError } {
+    begin_write()?
+    errdefer rollback_write()
+    for clause in statements { let _=Db.query(clause,[])? }
+    commit_write()?
+    Table {}
+}
+
 priv fn sqlite_table_sql(statement: str) -> Option<Vec<str>> needs { Db } {
     let open=statement.find("(") ?? return .None
     let end=std.text.rfind(statement,")") ?? return .None
@@ -74,31 +150,13 @@ priv fn sqlite_table_sql(statement: str) -> Option<Vec<str>> needs { Db } {
             }
             continue
         }
-        let split=part.find(" ") ?? return .None
-        let key=ddl_name(part[0..split].clone()) ?? return .None
-        let quoted="`$key`"
-        let body=part[split+1..part.len()].trim()
-        let type_end=body.find(" ") ?? body.len()
-        let open_type=body.find("(") ?? body.len()
-        if open_type<type_end { type_end=(body.find(")") ?? return .None)+1 }
-        let base=std.text.upper(body[0..std.num.min(open_type,type_end)])
-        let suffix=body[type_end..body.len()].trim()
-        if std.text.upper(suffix).starts_with("UNSIGNED") { suffix=suffix[8..suffix.len()].trim().clone() }
-        if upper.contains(" AUTO_INCREMENT") {
+        let column=sqlite_column_sql(part) ?? return .None
+        if column.automatic {
             if !auto.is_empty() { return .None }
-            auto=quoted.clone()
-            columns.push("$quoted INTEGER PRIMARY KEY AUTOINCREMENT")
-            continue
+            auto="`${column.name}`"
         }
-        let mapped=match base {
-            "BIGINT" | "INT" | "SMALLINT" | "TINYINT" | "MEDIUMINT" | "BOOL" | "BOOLEAN" => "INTEGER"
-            "LONGTEXT" | "MEDIUMTEXT" | "TINYTEXT" | "ENUM" | "SET" | "JSON" => "TEXT"
-            "LONGBLOB" | "MEDIUMBLOB" | "TINYBLOB" | "BINARY" | "VARBINARY" => "BLOB"
-            _ => body[0..type_end].clone()
-        }
-        let line="$quoted $mapped $suffix"
-        if base=="ENUM" { line.push(" CHECK ($quoted IN ${body[open_type..type_end]})") }
-        columns.push(line)
+        columns.push(column.sql.clone())
+        if column.touch { indexes.push(column.updater(table)) }
     }
     if !primary.is_empty() {
         if auto.is_empty() { columns.push("PRIMARY KEY (${std.text.join(primary,",")})") }
@@ -135,11 +193,11 @@ pub fn plugin_schema_query(sql: PluginSQL) -> Table needs { Db } fails { DbError
     }
     if upper.starts_with("CREATE TABLE ") {
         let statements=sqlite_table_sql(sql.statement) ?? fail DbError.Parameters
-        begin_write()?
-        errdefer rollback_write()
-        for clause in statements { let _=Db.query(clause,[])? }
-        commit_write()?
-        return Table {}
+        return sqlite_migration(statements)?
+    }
+    if upper.starts_with("ALTER TABLE ") && upper.contains(" ADD ") {
+        let statements=sqlite_alter(sql.statement) ?? fail DbError.Parameters
+        return sqlite_migration(statements)?
     }
     Db.query(sql.statement,sql.bindings)?
 }
@@ -169,6 +227,30 @@ test "plugin DDL maps generated keys, typed defaults and scoped indexes into SQL
                 return [$first,$second,$count,$n,$data,$indexes];
             "#,"tables.php")?
             assert state.json()==r#"[true,true,1,1,["1","open","2024-05-01 09:00:00"],["pub_cards_by_name"]]"#
+        }
+    }
+}
+
+test "plugin migrations preserve timestamp defaults and automatic updates in SQLite" {
+    provide { std.sys.Host } {
+        let tmp=std.r#test.TempDir.with_prefix("bp-alter")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let cfg=Config {sqlite:"${tmp.path()}/db.sqlite",prefix:"pub_",writable:true}
+        provide { PluginTransport.Offline, SQLite(cfg) } {
+            let vm=Machine.for_site(Site {},Request {},cfg)
+            let state=vm.run_source(r#"<?php
+                global $wpdb;
+                $create=$wpdb->query("CREATE TABLE pub_articles (id INT AUTO_INCREMENT, title varchar(140), PRIMARY KEY(id))");
+                $add=$wpdb->query("ALTER TABLE `pub_articles` ADD `created` DATETIME, ADD COLUMN `changed` timestamp DEFAULT CURRENT_TIMESTAMP NOT NULL ON UPDATE CURRENT_TIMESTAMP");
+                $wpdb->insert("pub_articles",["title"=>"Time"]);
+                $first=$wpdb->get_var("SELECT changed FROM pub_articles");
+                $wpdb->update("pub_articles",["changed"=>"2000-01-01 00:00:00"],["id"=>1]);
+                $fixed=$wpdb->get_var("SELECT changed FROM pub_articles");
+                $wpdb->update("pub_articles",["title"=>"Clock"],["id"=>1]);
+                $last=$wpdb->get_var("SELECT changed FROM pub_articles");
+                return [$create,$add,strlen($first),$fixed,strlen($last),$fixed!==$last];
+            "#,"timestamps.php")?
+            assert state.json()==r#"[true,true,19,"2000-01-01 00:00:00",19,true]"#
         }
     }
 }
