@@ -1,6 +1,6 @@
 # Bloodpress parity
 
-**279 passed, 16 failed** across 295 paired requests.
+**313 passed, 16 failed** across 329 paired requests.
 
 Both servers receive the same method, path, query, supplied headers and body. Redirects stay visible. Each row compares status, Content-Type and Location. Transport ends there. Title compares the HTML title, with a content marker when indicated. Exact compares the UTF-8 body. REST checks Allow, pagination, robots, nosniff, Link, Vary and CORS headers. JSON compares the entire decoded body, including error messages, ignoring object order. HEAD checks for empty bodies. Differences show reference first and the first divergent JSON path where applicable.
 
@@ -68,6 +68,10 @@ These rows are a sample. They do not certify complete route or schema coverage, 
 | pass | `GET /wp-admin/edit-comments.php` | transport |  |
 | pass | `GET /wp-admin/install.php` | transport |  |
 | pass | `GET /wp-admin/options-general.php` | transport |  |
+| pass | `GET /wp-admin/users.php` | transport |  |
+| pass | `GET /wp-admin/profile.php` | transport |  |
+| pass | `GET /wp-admin/user-edit.php?user_id=1` | transport |  |
+| pass | `GET /wp-admin/user-new.php` | transport |  |
 | pass | `GET /wp-admin/options-reading.php` | transport |  |
 | pass | `GET /wp-admin/options-writing.php` | transport |  |
 | pass | `GET /wp-admin/options-privacy.php` | transport |  |
@@ -223,6 +227,22 @@ These rows are a sample. They do not certify complete route or schema coverage, 
 | pass | `GET /wp-json/wp/v2/users?roles=editor` | REST JSON |  |
 | pass | `GET /wp-json/wp/v2/users?context=edit` | REST JSON |  |
 | pass | `GET /wp-json/wp/v2/users?context=embed` | REST JSON |  |
+| pass | `GET /wp-json/wp/v2/users/1?context=edit` | REST JSON |  |
+| pass | `GET /wp-json/wp/v2/users/me?context=edit` | REST JSON |  |
+| pass | `GET /wp-json/wp/v2/users/99999999?context=edit` | REST JSON |  |
+| pass | `GET /wp-json/wp/v2/users?orderby=wrong` | REST JSON |  |
+| pass | `GET /wp-json/wp/v2/users?who=notauthor` | REST JSON |  |
+| pass | `GET /wp-json/wp/v2/users?has_published_posts=true` | REST JSON |  |
+| pass | `GET /wp-json/wp/v2/users?has_published_posts=page` | REST JSON |  |
+| pass | `GET /wp-json/wp/v2/users?has_published_posts=weird` | REST JSON |  |
+| pass | `GET /wp-json/wp/v2/users?has_published_posts=attachment` | REST JSON |  |
+| pass | `GET /wp-json/wp/v2/users?capabilities=publish_posts` | REST JSON |  |
+| pass | `GET /wp-json/wp/v2/users?search_columns=name` | REST JSON |  |
+| pass | `GET /wp-json/wp/v2/users?search_columns%5B%5D=display_name&search=adm` | REST JSON |  |
+| pass | `GET /wp-json/wp/v2/users?orderby=email` | REST JSON |  |
+| pass | `GET /wp-json/wp/v2/users?orderby=registered_date` | REST JSON |  |
+| pass | `GET /wp-json/wp/v2/users?orderby=url` | REST JSON |  |
+| pass | `GET /wp-json/wp/v2/users?orderby=include` | REST JSON |  |
 | pass | `GET /wp-json/wp/v2/users?who=authors` | REST JSON |  |
 | pass | `GET /wp-json/wp/v2/categories?post=1` | REST JSON |  |
 | pass | `GET /wp-json/wp/v2/categories?context=embed` | REST JSON |  |
@@ -288,6 +308,16 @@ These rows are a sample. They do not certify complete route or schema coverage, 
 | pass | `POST /wp-json/wp/v2/posts {"slug":4}` | REST JSON |  |
 | pass | `POST /wp-json/wp/v2/posts {"sticky":"yes"}` | REST JSON |  |
 | pass | `POST /wp-json/wp/v2/posts {"comment_status":"bad","ping_status":"bad"}` | REST JSON |  |
+| pass | `POST /wp-json/wp/v2/users {}` | REST JSON |  |
+| pass | `POST /wp-json/wp/v2/users {"email":"invalid"}` | REST JSON |  |
+| pass | `POST /wp-json/wp/v2/users/1 {}` | REST JSON |  |
+| pass | `POST /wp-json/wp/v2/users/99999999 {}` | REST JSON |  |
+| pass | `POST /wp-json/wp/v2/users/me {}` | REST JSON |  |
+| pass | `POST /wp-json/wp/v2/users/1 {"email":"not-valid"}` | REST JSON |  |
+| pass | `POST /wp-json/wp/v2/users/1 {"description":123,"name":1}` | REST JSON |  |
+| pass | `POST /wp-json/wp/v2/users/1 {"locale":"unknown"}` | REST JSON |  |
+| pass | `POST /wp-json/wp/v2/users/1 {"roles":"invalid"}` | REST JSON |  |
+| pass | `POST /wp-json/wp/v2/users/99999 {"email":"invalid"}` | REST JSON |  |
 | pass | `POST /wp-json/wp/v2/settings {}` | REST JSON |  |
 | pass | `POST /wp-json/wp/v2/settings {"email":"invalid","default_comment_status":"disabled"}` | REST JSON |  |
 | pass | `POST /wp-json/wp/v2/settings {"use_smilies":42}` | REST JSON |  |
@@ -302,6 +332,10 @@ These rows are a sample. They do not certify complete route or schema coverage, 
 | pass | `POST /wp-json/wp/v2/categories/1 {}` | REST JSON |  |
 | pass | `POST /wp-json/wp/v2/categories/99999999 {}` | REST JSON |  |
 | pass | `PATCH /wp-json/wp/v2/settings {"posts_per_page":"none"}` | REST JSON |  |
+| pass | `DELETE /wp-json/wp/v2/users/me` | REST JSON |  |
+| pass | `DELETE /wp-json/wp/v2/users/99999` | REST JSON |  |
+| pass | `DELETE /wp-json/wp/v2/users/99999?reassign=1&force=true` | REST JSON |  |
+| pass | `DELETE /wp-json/wp/v2/users/99999?reassign=bad` | REST JSON |  |
 | pass | `DELETE /wp-json/wp/v2/categories/1?force=bad` | REST JSON |  |
 | pass | `DELETE /wp-json/wp/v2/tags/9999999` | REST JSON |  |
 | pass | `DELETE /wp-json/wp/v2/categories/9999999` | REST JSON |  |

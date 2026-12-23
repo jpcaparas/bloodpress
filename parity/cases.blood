@@ -34,7 +34,8 @@ pub fn cases_for(base: str) -> Vec<Case> needs { http.Client } {
         "/?author=1","/?author=99999999","/?author_name=admin","/tag/missing-92768/","/?tag=missing-92768",
         "/?name=hello-world","/?pagename=sample-page","/wrong/sample-page/","/hello-world/","/sample-page",
         "/search/hello/","/search/hello/page/2/","/index.php/","/wp-admin/themes.php","/wp-admin/plugins.php",
-        "/wp-admin/edit-comments.php","/wp-admin/install.php","/wp-admin/options-general.php",
+        "/wp-admin/edit-comments.php","/wp-admin/install.php","/wp-admin/options-general.php","/wp-admin/users.php","/wp-admin/profile.php",
+        "/wp-admin/user-edit.php?user_id=1","/wp-admin/user-new.php",
         "/wp-admin/options-reading.php","/wp-admin/options-writing.php","/wp-admin/options-privacy.php",
         "/wp-admin/options-discussion.php","/wp-admin/edit-tags.php?taxonomy=category"] {
         cases.push(Case {path:path.clone(),check:.Transport})
@@ -85,7 +86,11 @@ pub fn cases_for(base: str) -> Vec<Case> needs { http.Client } {
         "comments?context=embed", "comments?context=edit", "comments/1?context=edit",
         "comments?status%5B%5D=hold", "comments?post=x", "comments?post=99999999", "comments?author_email=invalid",
         "comments?orderby=bad", "comments?type=note", "comments?status=all&context=edit", "users/0", "users?roles=editor", "users?context=edit",
-        "users?context=embed", "users?who=authors", "categories?post=1", "categories?context=embed",
+        "users?context=embed","users/1?context=edit","users/me?context=edit","users/99999999?context=edit",
+        "users?orderby=wrong","users?who=notauthor","users?has_published_posts=true","users?has_published_posts=page",
+        "users?has_published_posts=weird","users?has_published_posts=attachment","users?capabilities=publish_posts",
+        "users?search_columns=name","users?search_columns%5B%5D=display_name&search=adm","users?orderby=email",
+        "users?orderby=registered_date","users?orderby=url","users?orderby=include","users?who=authors", "categories?post=1", "categories?context=embed",
         "categories?hide_empty=bad","categories?parent=none","categories?orderby=invalid",
         "categories?context=edit","categories/99999?context=edit","categories?post=xyz","categories?post=0","categories?post=-1","categories?post=99999999",
         "categories?post=3","tags?post=1","tags?post=2","wp_pattern_category?post=1","categories?post=1&context=edit",
@@ -112,6 +117,9 @@ pub fn cases_for(base: str) -> Vec<Case> needs { http.Client } {
         cases.push(Case { path: "/wp-json/wp/v2/posts", method: .Post, body: body.clone() })
     }
     for (route,body) in [
+        ("users","{}"),("users",r#"{"email":"invalid"}"#),("users/1","{}"),("users/99999999","{}"),("users/me","{}"),
+        ("users/1",r#"{"email":"not-valid"}"#),("users/1",r#"{"description":123,"name":1}"#),("users/1",r#"{"locale":"unknown"}"#),
+        ("users/1",r#"{"roles":"invalid"}"#),("users/99999",r#"{"email":"invalid"}"#),
         ("settings","{}"),("settings",r#"{"email":"invalid","default_comment_status":"disabled"}"#),
         ("settings",r#"{"use_smilies":42}"#),("settings",r#"{"default_post_format":0}"#),
         ("settings",r#"{"title":false,"description":[],"language":22}"#),
@@ -122,7 +130,8 @@ pub fn cases_for(base: str) -> Vec<Case> needs { http.Client } {
         cases.push(Case {path:"/wp-json/wp/v2/$route",method:.Post,body:body.clone()})
     }
     cases.push(Case {path:"/wp-json/wp/v2/settings",method:.Patch,body:r#"{"posts_per_page":"none"}"#})
-    for route in ["categories/1?force=bad","tags/9999999","categories/9999999"] {
+    for route in ["users/me","users/99999","users/99999?reassign=1&force=true","users/99999?reassign=bad",
+        "categories/1?force=bad","tags/9999999","categories/9999999"] {
         cases.push(Case {path:"/wp-json/wp/v2/$route",method:.Delete})
     }
     cases.push(Case { path: "/wp-json/wp/v2/posts?_wpnonce=unavailable" })
