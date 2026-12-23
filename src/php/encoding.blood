@@ -1,0 +1,324 @@
+namespace bloodpress
+
+/// Convert PHP byte strings at the boundary. A failed conversion stays
+/// distinct from a valid empty result and a request to drop invalid bytes.
+priv fn charset(input: str) -> str {
+    let base=input.split("//")[0].trim().replace("-","").replace("_","")
+    match std.text.upper(base) {
+        "UTF8" => "UTF-8"
+        "USASCII" | "ASCII" | "ANSIX3.41968" => "ASCII"
+        "ISO88591" | "LATIN1" | "L1" => "ISO-8859-1"
+        "WINDOWS1252" | "CP1252" => "Windows-1252"
+        "UTF16" => "UTF-16"
+        "UTF16BE" | "UCS2" | "UCS2BE" => "UTF-16BE"
+        "UTF16LE" | "UCS2LE" => "UTF-16LE"
+        "UTF32" => "UTF-32"
+        "UTF32BE" | "UCS4" | "UCS4BE" => "UTF-32BE"
+        "UTF32LE" | "UCS4LE" => "UTF-32LE"
+        _ => ""
+    }
+}
+
+pub fn repair_utf8(raw: [u8], replacement: str) -> str {
+    let out=""
+    let i=0u64
+    while i<raw.len() {
+        let start=i
+        while i<raw.len() && raw[i]<128 { i+=1 }
+        if i>start { out.push(std.text.from_utf8_slice(raw[start..i]) ?? "") }
+        if i==raw.len() { break }
+        let size=std.text.scalar_len(raw[i])
+        if size>1 && size<=raw.len()-i {
+            if (try std.text.from_utf8_slice(raw[i..i+size])) is .Ok(piece) { out.push(piece); i+=size; continue }
+        }
+        out.push(replacement)
+        i+=1
+    }
+    out
+}
+
+priv fn wide_unit(raw: [u8], start: u64, size: u64, le: bool) -> u32 {
+    let v=0u32
+    for offset in 0..size {
+        let at=if le { start+size-1-offset } else { start+offset }
+        v=(v<<8)|raw[at].to_u32()
+    }
+    v
+}
+
+priv fn decode_php_text(value: Val, encoding: str, strict: bool, replacement: str) -> Option<str> {
+    if encoding.is_empty() { return .None }
+    if encoding=="UTF-8" && !(value.kind is .Bytes) { return .Some(value.php_string()) }
+    let bytes=value.binary()
+    let raw=bytes.view_of()
+    if encoding=="UTF-8" { return if strict { .None } else { .Some(repair_utf8(raw,replacement)) } }
+    if encoding=="Windows-1252" { return .Some(std.text.from_windows_1252(raw)) }
+    let out=""
+    if encoding=="ASCII" || encoding=="ISO-8859-1" {
+        for byte in raw {
+            if encoding=="ASCII" && byte>127 {
+                if strict { return .None }
+                out.push(replacement)
+            } else { out.push(std.text.from_scalar(byte.to_u32())) }
+        }
+        return .Some(out)
+    }
+    let size=if encoding.starts_with("UTF-32") { 4u64 } else { 2u64 }
+    let le=encoding.ends_with("LE")
+    let i=0u64
+    if encoding.len()==6 && raw.len()>=size {
+        let first=wide_unit(raw,0,size,false)
+        if first==65279 { i=size }
+        else if wide_unit(raw,0,size,true)==65279 { le=true; i=size }
+    }
+    while raw.len()-i>=size {
+        let unit=wide_unit(raw,i,size,le)
+        i+=size
+        if size==2 && unit>=55296 && unit<56320 && raw.len()-i>=2 {
+            let tail=wide_unit(raw,i,2,le)
+            if tail>=56320 && tail<57344 {
+                unit=65536+((unit-55296)<<10)+(tail-56320)
+                i+=size
+            }
+        }
+        if unit>1114111 || unit>=55296 && unit<=57343 {
+            if strict { return .None }
+            out.push(replacement)
+        } else { out.push(std.text.from_scalar(unit)) }
+    }
+    if i!=raw.len() { if strict { return .None }; out.push(replacement) }
+    .Some(out)
+}
+
+priv fn push_wide(mut out: std.bytes.Bytes, unit: u32, size: u64, le: bool) {
+    for j in 0..size {
+        let i=if le { j } else { size-j-1 }
+        out.push_byte(((unit>>(i*8).to_u32())&255).to_u8())
+    }
+}
+
+priv fn single_byte(c: u32, encoding: str) -> Option<u8> {
+    if c<128 { return .Some(c.to_u8()) }
+    if encoding=="ASCII" { return .None }
+    if encoding=="ISO-8859-1" { return if c<256 { .Some(c.to_u8()) } else { .None } }
+    if c>=160 && c<=255 { return .Some(c.to_u8()) }
+    for i in 128u64..160u64 {
+        if std.text.windows_1252_char(i.to_u8())==c { return .Some(i.to_u8()) }
+    }
+    .None
+}
+
+priv fn encode_php_text(input: str, encoding: str, strict: bool, replacement: str, bom: bool) -> Val {
+    if encoding.is_empty() { return boolean(false) }
+    if encoding=="UTF-8" { return text(input) }
+    let out=std.bytes.Bytes.new()
+    if encoding.starts_with("UTF-") {
+        let size=if encoding.starts_with("UTF-32") { 4u64 } else { 2u64 }
+        let le=encoding.ends_with("LE") || encoding.len()==6 && bom
+        if encoding.len()==6 && bom && !input.is_empty() { push_wide(mut out,65279,size,le) }
+        for c in input.chars() {
+            if size==2 && c>65535 {
+                let n=c-65536
+                push_wide(mut out,55296+(n>>10),size,le)
+                push_wide(mut out,56320+(n&1023),size,le)
+            } else { push_wide(mut out,c,size,le) }
+        }
+    } else {
+        for ch in input.chars() {
+            if single_byte(ch,encoding) is .Some(byte) { out.push_byte(byte) }
+            else if strict { return boolean(false) }
+            else if !replacement.is_empty() {
+                for c in replacement.chars() { out.push_byte(single_byte(c,encoding) ?? 63) }
+            }
+        }
+    }
+    php_bytes(out.view_of())
+}
+
+priv fn encoding_names(value: Val, fallback: str) -> Val {
+    if !value.truth() { return arr([text(fallback)]) }
+    let list=if value.kind is .Array { value.clone() } else { strings(value.php_string().split(",")) }
+    let out=array()
+    for item in list.items {
+        if item.data.eq_ignore_ascii_case("auto") {
+            out.push(text("ASCII"))
+            out.push(text("UTF-8"))
+        } else {
+            let name=charset(item.php_string())
+            if !name.is_empty() { out.push(text(name)) }
+        }
+    }
+    out
+}
+
+priv fn detect_charset(value: Val, options: Val, strict: bool) -> str {
+    for candidate in options.items {
+        if decode_php_text(value,candidate.data,true,"").is_some() { return candidate.data.clone() }
+    }
+    if strict { "" } else { options.at(0).data }
+}
+
+priv fn mb_convert(value: Val, options: Val, target: str, replacement: str, level: u64) -> Val {
+    if level>=64 || options.items.is_empty() || target.is_empty() { return boolean(false) }
+    if value.kind is .Array {
+        let out=array()
+        for i in 0..value.items.len() { out.put(value.keys[i],mb_convert(value.items[i],options,target,replacement,level+1)) }
+        return out
+    }
+    if !(value.kind is .Text | .Bytes) { return value.clone() }
+    let source=if options.items.len()==1 { options.at(0).data } else { detect_charset(value,options,false) }
+    let utf=decode_php_text(value,source,false,replacement) ?? return boolean(false)
+    encode_php_text(utf,target,false,replacement,false)
+}
+
+priv fn multibyte_slice(input: str, offset: i64, length: Val) -> str {
+    let (start,end)=php_range(std.text.char_count(input),offset,length)
+    if start==end { return "" }
+    if input.is_ascii() { return input[start..end].clone() }
+    let first=0u64
+    let count=0u64
+    for (position,_) in std.text.char_indices(input) {
+        if count==start { first=position }
+        if count==end { return input[first..position].clone() }
+        count+=1
+    }
+    input[first..input.len()].clone()
+}
+
+priv fn change_case(s: str, mode: i64) -> str {
+    if mode==0 || mode==4 { return std.text.upper(s) }
+    if mode==1 || mode==5 || mode==7 { return std.text.lower(s) }
+    if mode==3 { return std.text.lower(std.text.upper(s)) }
+    let first=true
+    let result=""
+    for c in std.text.lower(s).chars() {
+        let letter=std.text.from_scalar(c)
+        let upper=std.text.upper(letter)
+        if upper!=letter {
+            result.push(if first { upper.clone() } else { letter.clone() })
+            first=false
+        } else {
+            if c!='\'' && c!=8217 && (c<'0' || c>'9') { first=true }
+            result.push(letter)
+        }
+    }
+    result
+}
+
+pub fn Machine.encoding_api(mut vm: Machine, name: str, args: Val) -> Option<Val> {
+    if !name.starts_with("mb_") && !name.starts_with("iconv") { return .None }
+    let a=args.at(0)
+    let b=args.at(1)
+    let c=args.at(2)
+    let current=if vm.data.has("mb_encoding") { vm.data.str_at("mb_encoding") } else { "UTF-8" }
+    let order=if vm.data.has("mb_order") { vm.data.get("mb_order") } else { strings(["ASCII","UTF-8"]) }
+    let sub=if vm.data.has("mb_substitute") { vm.data.get("mb_substitute") } else { uint(63) }
+    let replacement=if sub.data=="none" { "" } else { std.text.from_scalar(number(sub.data).to_u32()) }
+    let result=match name {
+        "iconv" => {
+            let target=std.text.upper(b.php_string())
+            let strict=!target.contains("//IGNORE") && !target.contains("//TRANSLIT")
+            let utf=decode_php_text(c,charset(a.php_string()),strict,"") ?? return .Some(boolean(false))
+            encode_php_text(utf,charset(target),strict,if target.contains("//TRANSLIT") { "?" } else { "" },true)
+        }
+        "mb_internal_encoding" => {
+            if a.kind is .Null { return .Some(text(current)) }
+            let v=charset(a.php_string())
+            if v.is_empty() { return .Some(boolean(false)) }
+            vm.data.put("mb_encoding",text(v))
+            boolean(true)
+        }
+        "mb_substitute_character" => {
+            if a.kind is .Null { return .Some(sub) }
+            if a.data=="none" { vm.data.put("mb_substitute",a) }
+            else if a.numeric() && a.int()>=0 && a.int()<=1114111 && (a.int()<55296 || a.int()>57343) {
+                vm.data.put("mb_substitute",integer(a.int()))
+            } else { return .Some(boolean(false)) }
+            boolean(true)
+        }
+        "mb_detect_order" => {
+            if a.kind is .Null { return .Some(order) }
+            let values=encoding_names(a,current)
+            if values.items.is_empty() { return .Some(boolean(false)) }
+            vm.data.put("mb_order",values)
+            boolean(true)
+        }
+        "mb_list_encodings" => strings(["ASCII","UTF-8","ISO-8859-1","Windows-1252","UTF-16","UTF-16BE","UTF-16LE","UTF-32","UTF-32BE","UTF-32LE"])
+        "mb_detect_encoding" => {
+            let detected=detect_charset(a,if b.kind is .Null { order } else { encoding_names(b,current) },c.truth())
+            if detected.is_empty() { boolean(false) } else { text(detected) }
+        }
+        "mb_convert_encoding" => mb_convert(a,encoding_names(c,current),charset(b.php_string()),replacement,0)
+        "mb_scrub" | "mb_check_encoding" | "mb_strlen" | "iconv_strlen" | "mb_substr" | "iconv_substr" |
+        "mb_strtoupper" | "mb_strtolower" | "mb_convert_case" | "mb_ord" | "mb_chr" | "mb_str_split" => {
+            let enc=match name {
+                "mb_substr" | "iconv_substr" => args.at(3)
+                "mb_convert_case" | "mb_str_split" => c.clone()
+                _ => b.clone()
+            }
+            let encoding=if enc.kind is .Null { current } else { charset(enc.php_string()) }
+            if name=="mb_chr" {
+                let code=a.int()
+                if code<0 || code>1114111 || code>=55296 && code<=57343 { return .Some(boolean(false)) }
+                return .Some(encode_php_text(std.text.from_scalar(code.to_u32()),encoding,true,"",false))
+            }
+            let strict=name=="mb_check_encoding" || name.starts_with("iconv")
+            let s=decode_php_text(a,encoding,strict,replacement) ?? return .Some(boolean(false))
+            match name {
+                "mb_check_encoding" => boolean(true)
+                "mb_strlen" | "iconv_strlen" => uint(std.text.char_count(s))
+                "mb_substr" | "iconv_substr" => encode_php_text(multibyte_slice(s,b.int(),c),encoding,strict,replacement,false)
+                "mb_scrub" => encode_php_text(s,encoding,false,replacement,false)
+                "mb_ord" => {
+                    for ch in s.chars() { return .Some(uint(ch.to_u64())) }
+                    boolean(false)
+                }
+                "mb_str_split" => {
+                    let size=if b.kind is .Null { 1u64 } else { number(b.data) }
+                    if size==0 { return .Some(boolean(false)) }
+                    let items=array()
+                    let start=0u64
+                    let count=0u64
+                    for (i,_) in std.text.char_indices(s) {
+                        if count==size {
+                            items.push(encode_php_text(s[start..i].clone(),encoding,true,"",false))
+                            if items.items.len()>=100000 { return .Some(boolean(false)) }
+                            start=i
+                            count=0
+                        }
+                        count+=1
+                    }
+                    if start<s.len() { items.push(encode_php_text(s[start..s.len()].clone(),encoding,true,"",false)) }
+                    items
+                }
+                _ => {
+                    let mode=if name=="mb_strtoupper" { 0i64 } else if name=="mb_strtolower" { 1i64 } else { b.int() }
+                    encode_php_text(change_case(s,mode),encoding,false,replacement,false)
+                }
+            }
+        }
+        _ => return .None
+    }
+    .Some(result)
+}
+
+test "PHP character operations, byte conversion, detection and scrubbing" {
+    provide { std.sys.Host, NoSite } {
+        let vm=Machine.new()
+        let output=vm.run_source(r#"<?php
+            $s="café 🌅 星";
+            $u=iconv('UTF-8','UTF-16LE',$s);
+            $bad=hex2bin("78ff797a");
+            $before=mb_substitute_character();
+            mb_substitute_character(0xFFFD);
+            $copy=mb_scrub($bad);
+            mb_substitute_character($before);
+            return [mb_strlen($s),mb_substr($s,-3,2),mb_strtoupper('déjà'),mb_strtolower('ÉTÉ'),mb_convert_case('my BOOK',MB_CASE_TITLE),
+                 iconv_strlen($u,'UTF-16LE'),bin2hex($u),iconv('UTF-16LE','UTF-8',$u),iconv_substr($s,-4,-1,'UTF-8'),
+                 mb_ord('🌅'),mb_chr(127749),mb_str_split($s,3),mb_detect_encoding('α',['ASCII','UTF-8'],true),
+                 mb_convert_encoding([hex2bin('43e9'),hex2bin('e9')],'UTF-8','ISO-8859-1'),bin2hex(iconv('UTF-8','CP1252','“£”')),
+                 iconv('UTF-8','UTF-8//IGNORE',$bad),mb_check_encoding($bad,'UTF-8'),$copy];
+        "#,"encoding.php")?
+        assert output.json()==r#"[8,"🌅 ","DÉJÀ","été","My Book",8,"630061006600e90020003cd805df20001f66","café 🌅 星"," 🌅 ",127749,"🌅",["caf","é 🌅"," 星"],"UTF-8",["Cé","é"],"93a394","xyz",false,"x�yz"]"#
+    }
+}

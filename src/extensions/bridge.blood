@@ -63,6 +63,22 @@ pub fn Machine.cms_api(mut vm: Machine, name: str, args: Val) -> Val needs { Db,
         "get_theme_root_uri" => vm.apply("theme_root_uri",arr([text("${vm.site.base}/wp-content/themes"),text("${vm.content}/themes"),a]),true)?
         "get_stylesheet" => text(vm.theme)
         "get_template" => text(vm.template)
+        "wp_is_block_theme" | "wp_theme_has_theme_json" | "get_block_theme_folders" => {
+            let target=if name=="get_block_theme_folders" && a.truth() { a.php_string() } else { vm.theme.clone() }
+            let result=false
+            for theme in [target,vm.template.clone()] {
+                if !extension_path(theme) { continue }
+                let path="${vm.content}/themes/$theme"
+                let legacy=(vm.file_api("is_dir",arr([text("$path/block-templates")])) ?? boolean(false)).truth()
+                let folder=if legacy { "block-templates" } else { "templates" }
+                if name=="get_block_theme_folders" {
+                    return obj([("wp_template",text(folder)),("wp_template_part",text(if legacy { "block-template-parts" } else { "parts" }))]).php_array()
+                }
+                let file=if name=="wp_is_block_theme" { "$path/$folder/index.html" } else { "$path/theme.json" }
+                if (vm.file_api("is_file",arr([text(file)])) ?? boolean(false)).truth() { result=true; break }
+            }
+            boolean(result)
+        }
         "get_stylesheet_directory" => text("${vm.content}/themes/${vm.theme}")
         "get_template_directory" => text("${vm.content}/themes/${vm.template}")
         "get_stylesheet_uri" => text(vm.bloginfo("stylesheet_url"))

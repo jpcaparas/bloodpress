@@ -17,6 +17,12 @@ pub fn native_class(name: str) -> bool {
 /// Keep in sync with the native PHP and site dispatchers.
 pub fn intrinsic(name: str) -> bool {
     match name {
+        "wp_is_block_theme" | "wp_theme_has_theme_json" | "get_block_theme_folders" => true
+        "iconv" | "iconv_substr" | "iconv_strlen" | "mb_strlen" => true
+        "mb_substr" | "mb_strtoupper" | "mb_strtolower" | "mb_convert_case" => true
+        "mb_convert_encoding" | "mb_internal_encoding" | "mb_substitute_character" | "mb_check_encoding" => true
+        "mb_list_encodings" | "mb_detect_encoding" | "mb_detect_order" | "mb_scrub" => true
+        "mb_chr" | "mb_ord" | "mb_str_split" => true
         "json_validate" | "json_last_error" | "json_last_error_msg" => true
         "wp_get_script_tag" | "wp_print_script_tag" | "wp_get_inline_script_tag" | "wp_print_inline_script_tag" => true
         "wp_sanitize_script_attributes" | "wp_hash" => true
