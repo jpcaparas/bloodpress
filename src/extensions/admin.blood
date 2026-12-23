@@ -138,7 +138,7 @@ test "Desk hooks run in the selected screen and leave redirects clean" {
         assert moved.status==303 && !vm.actions.contains("action:admin_notices")
         let page=vm.decorate_desk(html(200,"<head></head><body><main class=\"workspace\">Page</main></body>"))?
         if page.body is .Text(body) {
-            assert body=="<head><style>.aside{display:none}</style></head><body><main class=\"workspace\"><aside>edit-page</aside>Page</main><script>ready()</script></body>"
+            assert body=="<head><script id=\"jquery-js\" src=\"/bp-assets/extension-dom.js\"></script>\n<style>.aside{display:none}</style></head><body><main class=\"workspace\"><aside>edit-page</aside>Page</main><script>ready()</script></body>"
         } else { assert false }
     }
 }

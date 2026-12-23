@@ -104,6 +104,11 @@ priv fn Machine.write_php_post(mut vm: Machine, args: Val, require_id: bool) -> 
     if id>0 { let _=vm.apply("pre_post_update",arr([uint(id),data]),false)? }
     if vm.flow is .Exit { return uint(0) }
     let saved=save_post(move p,vm.site,extras,vm.req.user_id) ?? return vm.post_write_error(errors,if id==0 { "db_insert_error" } else { "db_update_error" },"Unable to store the post.")
+    let taxonomies=original.get("tax_input")
+    if original.has("tags_input") { taxonomies.put("post_tag",original.get("tags_input")) }
+    for tax in taxonomies.keys {
+        let _=vm.object_terms_api("wp_set_post_terms",arr([uint(saved.id),taxonomies.get(tax),text(tax)]))?
+    }
     let meta=original.get("meta_input")
     for key in meta.keys { let _=vm.metadata_api("update_post_meta",arr([uint(saved.id),text(key),meta.get(key)]))? }
     vm.post_saved(saved,before,args.items.len()<3 || args.at(2).truth())?

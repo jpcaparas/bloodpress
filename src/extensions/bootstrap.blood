@@ -32,6 +32,16 @@ pub fn Machine.for_site(site: Site, req: Request, cfg: Config) -> Machine {
     if req.admin() && (req.path=="/wp-admin" || req.path=="/wp-admin/") { page="index.php" }
     vm.store_global("pagenow",text(page))
     vm.store_global("blog_id",uint(1))
+    let tables=obj([("prefix",text(cfg.prefix)),("base_prefix",text(cfg.prefix)),("blogid",uint(1)),("siteid",uint(1)),
+        ("insert_id",uint(0)),("last_error",text("")),("last_query",text("")),("last_result",array()),("num_rows",uint(0)),
+        ("num_queries",uint(0)),("rows_affected",uint(0)),("charset",text("utf8mb4")),("collate",text(""))])
+    for suffix in ["posts","postmeta","comments","commentmeta","terms","termmeta","term_relationships","term_taxonomy","links","options","users","usermeta"] {
+        tables.put(suffix,text("${cfg.prefix}$suffix"))
+    }
+    let database=vm.instance("wpdb",tables)
+    vm.store_global("wpdb",database)
+    vm.store_global("table_prefix",text(cfg.prefix))
+    if req.admin() { vm.register_item("enqueue_scripts","jquery",boolean(true)) }
     vm.register_item("scripts","wp-i18n",arr([text("/bp-assets/i18n.js"),array(),null()]))
     vm.register_item("scripts","jquery",arr([text("/bp-assets/extension-dom.js"),array(),null()]))
     vm.add_hook("the_content",text("shortcode_unautop"),10,1)

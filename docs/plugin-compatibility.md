@@ -12,7 +12,7 @@ own check against the running site.
 | Advanced Custom Fields | 6.8.13.1 | Fails | — | Site health needs the scheduler |
 | Akismet | 5.7.2 | Fails | — | Widget registration is missing |
 | Contact Form 7 | 6.2.6 | Fails | — | Form lookup needs WP_Query |
-| Duplicate Post | 4.7 | Pass | Pass | Admin initialization needs editable roles |
+| Duplicate Post | 4.7 | Pass | Pass | Signed Clone created a new draft with matching title, content, excerpt, two categories, tag, and custom metadata. Source unchanged. Missing nonce returned 403 without a copy. Rewrite and republish untested. |
 | Hello Dolly | 1.7.2 | Pass | Pass | Six signed-in views of the overview and post list each showed a single styled, visible notice. Text varied. No notice on the public home page. |
 | Query Monitor | 4.2.0 | Fails | — | Web startup stops at PHP error constants. Checked that a failed activation leaves the site accessible. |
 | Redirection | 5.10.1 | Pass | Pass | Admin menu and database adapter calls fail |
@@ -23,8 +23,8 @@ own check against the running site.
 All 2,683 PHP files across these versions passed the syntax check. A static
 inventory counted direct calls to built-in functions available in a local
 PHP 8.3 installation. It found 369 distinct names across 15,545 calls.
-At the first checkpoint, 187 names had native dispatch in Bloodpress,
-covering 14,355 call sites. This count does not test arguments, return
+At the post-copy checkpoint, 231 names had native dispatch in Bloodpress,
+covering 14,920 call sites. This count does not test arguments, return
 values or side effects. It excludes methods and indirect calls.
 
 ## Repeating the startup check

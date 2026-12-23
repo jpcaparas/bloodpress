@@ -1,0 +1,159 @@
+namespace bloodpress
+
+/// The relationship table points at taxonomy records, which can have a
+/// different primary key from the vocabulary entry.
+priv fn object_term_rows(objects: Val, taxonomies: Val, settings: Val) -> Vec<Vec<str>> needs { Db } fails { DbError } {
+    let t=Db.prefix()
+    let ids: Vec<str>=[]
+    for value in objects.items { let id=number(value.data); if id!=0 { ids.push("$id") } }
+    if ids.is_empty() || taxonomies.items.is_empty() { return [] }
+    let params: Vec<str>=[]
+    let placeholders: Vec<str>=[]
+    for tax in taxonomies.items { params.push(tax.data.clone()); placeholders.push("?") }
+    let order=match settings.str_at("orderby") {
+        "term_order" => "r.term_order"
+        "id" | "term_id" => "t.term_id"
+        "slug" => "t.slug"
+        "count" => "tt.count"
+        "taxonomy" => "tt.taxonomy"
+        "term_taxonomy_id" => "tt.term_taxonomy_id"
+        _ => "t.name"
+    }
+    let dir=if settings.str_at("order").eq_ignore_ascii_case("DESC") { "DESC" } else { "ASC" }
+    let sql="SELECT t.term_id,t.name,t.slug,tt.taxonomy,tt.description,tt.parent,tt.count,tt.term_taxonomy_id,r.object_id,t.term_group FROM ${t}term_relationships r JOIN ${t}term_taxonomy tt ON tt.term_taxonomy_id=r.term_taxonomy_id JOIN ${t}terms t ON t.term_id=tt.term_id WHERE r.object_id IN (${std.text.join(ids,",")}) AND tt.taxonomy IN (${std.text.join(placeholders,",")}) ORDER BY $order $dir,tt.term_taxonomy_id ASC"
+    query(sql,params)?
+}
+
+priv fn Machine.read_object_terms(mut vm: Machine, ids: Val, tax: Val, options: Val) -> Val needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+    let objects=ids.php_array()
+    let names=tax.php_array()
+    let settings=parse_args(options,array())
+    for key in names.items {
+        if !vm.get_global("wp_taxonomies").has(key.data) { return vm.registration_error("invalid_taxonomy","Unknown taxonomy.") }
+    }
+    let rows=object_term_rows(objects,names,settings) ?? fail vm.error("Could not read object terms")
+    let fields=settings.str_at("fields")
+    let out=array()
+    let seen: Vec<str>=[]
+    for row in rows {
+        if fields!="all_with_object_id" && seen.contains(row[7]) { continue }
+        seen.push(row[7].clone())
+        let item=Term.from_row(row) ?? fail vm.error("Malformed term record")
+        match fields {
+            "ids" => out.push(uint(item.id))
+            "tt_ids" => out.push(uint(number(row[7])))
+            "names" => out.push(text(item.name))
+            "slugs" => out.push(text(item.slug))
+            "id=>name" => out.put(row[0],text(item.name))
+            "id=>slug" => out.put(row[0],text(item.slug))
+            "id=>parent" => out.put(row[0],uint(item.parent))
+            _ => {
+                let props=item.php_fields()
+                props.put("term_taxonomy_id",uint(number(row[7])))
+                props.put("term_group",uint(number(row[9])))
+                if fields=="all_with_object_id" { props.put("object_id",uint(number(row[8]))) }
+                out.push(vm.instance("WP_Term",props))
+            }
+        }
+    }
+    if fields=="count" { return text("${out.items.len()}") }
+    let filtered=vm.apply("get_object_terms",arr([out,objects.clone(),names.clone(),settings.clone()]),true)?
+    vm.apply("wp_get_object_terms",arr([filtered,objects,names,settings]),true)?
+}
+
+priv fn store_object_terms(id: u64, input: Val, tax: str, append: bool, remove: bool) -> (Val,Val) needs { Db } fails { DbError } {
+    begin_write()?
+    errdefer rollback_write()
+    let before=object_term_rows(arr([uint(id)]),arr([text(tax)]),array())?
+    let old=array()
+    let tt_ids=array()
+    let terms=array()
+    for item in input.items {
+        let name=item.php_string().trim()
+        if name.is_empty() { continue }
+        let key=if item.kind is .Int { number(item.data) } else { 0u64 }
+        let slug=slugify(name)
+        let term=lookup_term(tax,key,slug)?
+        let term_id=if term is .Some(found) { found.id } else {
+            if item.kind is .Int || remove || slug.is_empty() { continue }
+            store_term(Term {id:0,name:name.clone(),slug,taxonomy:tax.clone(),parent:0,count:0,description:""})?
+        }
+        if terms.has_id(term_id) { continue }
+        let tt=term_taxonomy_id(tax,term_id)?
+        if tt==0 { continue }
+        terms.push(uint(term_id))
+        tt_ids.push(text("$tt"))
+    }
+    let desired=if remove { array() } else { terms.clone() }
+    for row in before {
+        old.push(uint(number(row[7])))
+        let key=number(row[0])
+        if (remove || append) && !terms.has_id(key) { desired.push(uint(key)) }
+    }
+    assign_terms(id,tax,desired)?
+    commit_write()?
+    (tt_ids,old)
+}
+
+pub fn Machine.object_terms_api(mut vm: Machine, name: str, args: Val) -> Option<Val> needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+    match name {
+        "wp_get_object_terms" | "wp_get_post_terms" | "wp_set_object_terms" | "wp_set_post_terms" |
+        "wp_get_post_tags" | "wp_set_post_tags" | "wp_get_post_categories" | "wp_set_post_categories" |
+        "wp_add_object_terms" | "wp_remove_object_terms" => {}
+        _ => return .None
+    }
+    vm.ensure_catalog()
+    let tags=name.ends_with("_tags")
+    let categories=name.ends_with("_categories")
+    let read=name.starts_with("wp_get")
+    let taxonomy=if tags { text("post_tag") } else if categories { text("category") }
+        else if read { args.at(1) } else { args.at(2) }
+    if taxonomy.kind is .Null && name.contains("_post_") { taxonomy=text("post_tag") }
+    let target=if name.contains("_post_") { uint(vm.post_id(args.at(0))) } else { args.at(0) }
+    if read {
+        let options=args.at(if tags || categories { 1 } else { 2 })
+        if categories && !options.has("fields") { options.put("fields",text("ids")) }
+        return .Some(vm.read_object_terms(target,taxonomy,options)?)
+    }
+    let tax=taxonomy.data
+    if !vm.get_global("wp_taxonomies").has(tax) { return .Some(vm.registration_error("invalid_taxonomy","Unknown taxonomy.")) }
+    let id=number(target.data)
+    if id==0 || !Db.writable() { return .Some(boolean(false)) }
+    let append=name=="wp_add_object_terms" || args.at(if tags || categories { 2 } else { 3 }).truth()
+    let remove=name=="wp_remove_object_terms"
+    let raw=args.at(1)
+    let terms=if name.contains("_post_") && raw.kind is .Text { strings(raw.data.split(",")) } else { raw.php_array() }
+    if categories && !raw.truth() { terms=arr([uint(number(vm.site.option("default_category")))]) }
+    let (ids,old)=store_object_terms(id,terms,tax,append,remove) ?? return .Some(vm.registration_error("db_error","Unable to assign terms."))
+    if remove {
+        let _=vm.apply("deleted_term_relationships",arr([uint(id),ids.clone(),text(tax)]),false)?
+        return .Some(boolean(!ids.items.is_empty()))
+    }
+    let _=vm.apply("set_object_terms",arr([uint(id),terms,ids.clone(),text(tax),boolean(append),old]),false)?
+    .Some(ids)
+}
+
+test "PHP object terms accept names and ids with mismatched taxonomy row ids" {
+    provide { std.sys.Host } {
+        let tmp=std.r#test.TempDir.with_prefix("bp-term")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let cfg=Config {sqlite:"${tmp.path()}/site.sqlite",prefix:"journal_",writable:true,demo_password:"example for tests",url:"http://journal.test"}
+        prepare_demo(cfg)?
+        provide { SQLite(cfg) } {
+            let _=Db.query("INSERT INTO journal_terms(term_id,name,slug,term_group) VALUES(15,'Rain','rain',0)",[])?
+            let _=Db.query("INSERT INTO journal_term_taxonomy(term_taxonomy_id,term_id,taxonomy,description,parent,count) VALUES(28,15,'post_tag','',0,0)",[])?
+            let vm=Machine.for_site(Site.load(cfg)?,Request {user_id:1},cfg)
+            let result=vm.run_source(r#"<?php
+                global $wpdb;
+                $tt=wp_set_object_terms(1,['rain'],'post_tag');
+                $tag=wp_get_post_tags(1)[0];
+                wp_add_object_terms(1,'Ink','post_tag');
+                $both=wp_get_post_terms(1,'post_tag',['fields'=>'names']);
+                wp_remove_object_terms(1,[15],'post_tag');
+                return [$wpdb->terms,$tt,$tag->term_id,$tag->term_taxonomy_id,$both,
+                    wp_get_object_terms(1,'post_tag',['fields'=>'slugs']),wp_get_post_categories(1)];
+            "#,"terms.php")?
+            assert result.json()==r#"["journal_terms",["28"],15,28,["Ink","Rain"],["ink"],[1]]"#
+        }
+    }
+}

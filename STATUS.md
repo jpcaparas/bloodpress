@@ -129,9 +129,14 @@ Extensions can register shortcodes with attribute filters, post types,
 taxonomies and statuses. Storage and query support for these types is partial.
 The desk fires screen, enqueue, head, notice and footer actions. Unmodified
 Hello Dolly 1.7.2 displayed a changing notice with its own styling.
+Post and page lists apply row action filters. Duplicate Post 4.7 used
+its signed Clone link to copy a published entry to a new draft on SQLite,
+including terms and metadata. Omitting the nonce rejected the request.
+PHP inserts and updates share the post store and dispatch save hooks.
 The runtime also handles anonymous classes, trait methods, object cloning,
 simple generators, PCRE matching, input filters, array callbacks, byte
-strings and file reads under the content directory. `WP_CLI` is undefined.
+strings, URL and form parsing, file streams and local writes under the
+content directory on writable sites. `WP_CLI` is undefined.
 The [plugin checks](docs/plugin-compatibility.md) separate syntax coverage,
 activation, subsequent startup and tests of plugin features.
 Use `bin/bloodpress php-lint FILE` to parse, `bin/bloodpress php-run FILE`
