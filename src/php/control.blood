@@ -1,0 +1,229 @@
+namespace bloodpress
+
+pub fn Machine.static_cell(mut vm: Machine, key: str) -> u64 {
+    if vm.statics.lookup(key) is .Some(id) { return id }
+    let id = vm.cell(null())
+    vm.statics.insert(key.clone(),id)
+    id
+}
+
+pub fn Machine.bind_statement(mut vm: Machine, ins: Instruction) -> Val needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+    let f = vm.frame()
+    match ins.op {
+        .Global => {
+            for item in ins.kids {
+                let name = vm.program.code[item].data.clone()
+                let id = vm.slot(0,name)
+                vm.frames[f].slots.insert(name,id)
+            }
+        }
+        .StaticLocal => {
+            for item in ins.kids {
+                let expr = vm.program.code[item].clone()
+                let target = if expr.op is .Assign { expr.kids[0] } else { item }
+                let name = vm.program.code[target].data.clone()
+                let key = "${vm.frames[f].name}#$name"
+                let unset = !vm.statics.contains(key)
+                let id = vm.static_cell(key)
+                vm.frames[f].slots.insert(name,id)
+                if unset && expr.op is .Assign { let _ = vm.eval(item)? }
+            }
+        }
+        .Constant => {
+            let name = vm.qualified(ins.data)
+            let value = vm.eval(ins.kids[0])?
+            vm.constants.put(name,value)
+        }
+        .Namespace => {
+            let old = vm.scope()
+            vm.frames[f].scope = ins.data.clone()
+            if ins.kids[0] != 0 {
+                let _ = vm.eval(ins.kids[0])?
+                vm.frames[f].scope = old
+            }
+        }
+        .Import => {
+            let alias = vm.program.code[ins.kids[0]].data.clone()
+            if alias.is_empty() {
+                let pieces = ins.data.split("\\")
+                alias = pieces[pieces.len()-1].clone()
+            }
+            vm.aliases.insert("${vm.scope()}:$alias",ins.data.clone())
+        }
+        .Unset => {
+            for item in ins.kids {
+                if vm.program.code[item].op is .Variable {
+                    let name = vm.program.code[item].data.clone()
+                    let blank = vm.cell(null())
+                    vm.frames[f].slots.insert(name,blank)
+                } else {
+                    let loc = vm.location(item)?
+                    vm.set_at(loc,null(),true)
+                }
+            }
+        }
+        _ => ()
+    }
+    null()
+}
+
+pub fn Machine.interrupt(mut vm: Machine, ins: Instruction) -> Val needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+    let value = if ins.kids.is_empty() { null() } else { vm.eval(ins.kids[0])? }
+    match ins.op {
+        .Break | .Continue => {
+            vm.levels = std.num.max(number(value.data),1)
+            vm.flow = if ins.op is .Break { .Break } else { .Continue }
+        }
+        .Throw => { vm.flow = .Throw; vm.result = value }
+        .Return => { vm.flow = .Return; vm.result = value }
+        .Exit => {
+            if !(value.kind is .Int) { vm.write(value.php_string())? }
+            vm.flow = .Exit
+            vm.result = value
+        }
+        _ => ()
+    }
+    null()
+}
+
+priv fn Machine.next_iteration(mut vm: Machine) -> bool {
+    let proceed = vm.flow is .Continue || vm.flow is .Normal
+    if vm.flow is .Break | .Continue {
+        if vm.levels > 1 { vm.levels -= 1; return false }
+        vm.flow = .Normal
+        vm.levels = 0
+    }
+    proceed
+}
+
+pub fn Machine.iterate(mut vm: Machine, ins: Instruction) -> Val needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+    if ins.op is .Foreach {
+        let source = vm.eval(ins.kids[0])?
+        let items = vm.deref(source)
+        let value_node = vm.program.code[ins.kids[2]].clone()
+        let by_ref = value_node.op is .Unary && value_node.data == "&"
+        for i in 0..items.items.len() {
+            vm.spend()?
+            let key = items.keys[i]
+            if ins.kids[1] != 0 {
+                let n = std.num.parse_i64(key) ?? 0
+                vm.assign_id(ins.kids[1],if key == "$n" { integer(n) } else { text(key) })?
+            }
+            vm.assign_id(ins.kids[2],items.items[i])?
+            let _ = vm.eval(ins.kids[3])?
+            if by_ref {
+                let slot = vm.location(ins.kids[0])?
+                slot.keys.push(key.clone())
+                let target = vm.location(ins.kids[2])?
+                vm.set_at(slot,vm.read_at(target),false)
+            }
+            if !vm.next_iteration() { break }
+        }
+        return null()
+    }
+    let is_for = ins.op is .For
+    if is_for { let _ = vm.eval(ins.kids[0])? }
+    let cond = if is_for { ins.kids[1] } else { ins.kids[0] }
+    let body = if is_for { ins.kids[3] } else { ins.kids[1] }
+    let first = true
+    loop {
+        vm.spend()?
+        if !(first && ins.op is .DoWhile) && !(is_for && vm.program.code[cond].kids.is_empty()) && !vm.eval(cond)?.truth() { break }
+        first = false
+        let _ = vm.eval(body)?
+        if !vm.next_iteration() { break }
+        if is_for { let _ = vm.eval(ins.kids[2])? }
+    }
+    null()
+}
+
+priv fn Machine.switch_value(mut vm: Machine, ins: Instruction) -> Val needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+    let subject = vm.eval(ins.kids[0])?
+    let start = ins.kids.len()
+    let strict = ins.op is .Match
+    for i in 1..ins.kids.len() {
+        let arm = vm.program.code[ins.kids[i]].clone()
+        let n = arm.kids.len() - 1
+        if n == 0 || arm.kids[0] == 0 { start = i; continue }
+        let found = false
+        for j in 0..n {
+            if php_equal(subject,vm.eval(arm.kids[j])?,strict) { found = true; break }
+        }
+        if found { start = i; break }
+    }
+    if strict && start == ins.kids.len() { fail vm.error("Unhandled match expression") }
+    for i in start..ins.kids.len() {
+        let arm = vm.program.code[ins.kids[i]].clone()
+        let value = vm.eval(arm.kids[arm.kids.len()-1])?
+        if strict { return value }
+        if !(vm.flow is .Normal) { let _ = vm.next_iteration(); break }
+    }
+    null()
+}
+
+priv fn Machine.try_statement(mut vm: Machine, ins: Instruction) -> Val needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+    let _ = vm.eval(ins.kids[0])?
+    if vm.flow is .Throw {
+        for i in 1..ins.kids.len()-1 {
+            let handler = vm.program.code[ins.kids[i]].clone()
+            let matches = false
+            for name in handler.data.split("|") {
+                if vm.is_a(vm.result,name) || name == "Throwable" || name == "\\Throwable" { matches = true; break }
+            }
+            if !matches { continue }
+            let error = std.mem.replace(mut vm.result,null())
+            vm.flow = .Normal
+            let name = vm.program.code[handler.kids[0]].data.clone()
+            if !name.is_empty() {
+                let loc = vm.local(name)
+                vm.cells[loc] = error
+            }
+            let _ = vm.eval(handler.kids[1])?
+            break
+        }
+    }
+    let last = ins.kids[ins.kids.len()-1]
+    if last != 0 && !(vm.flow is .Exit) {
+        let saved = vm.flow
+        let value = std.mem.replace(mut vm.result,null())
+        vm.flow = .Normal
+        let _ = vm.eval(last)?
+        if vm.flow is .Normal { vm.flow = saved; vm.result = value }
+    }
+    null()
+}
+
+pub fn Machine.control(mut vm: Machine, ins: Instruction) -> Val needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+    match ins.op {
+        .Sequence => {
+            // Unconditional named functions are visible to earlier callers.
+            let scope = vm.scope()
+            let f = vm.frame()
+            for id in ins.kids {
+                let op = vm.program.code[id].op
+                if op is .Namespace && vm.program.code[id].kids[0] == 0 { vm.frames[f].scope = vm.program.code[id].data.clone() }
+                if op is .Func && !vm.program.code[id].data.is_empty() { let _ = vm.declare_function(id,"")? }
+            }
+            vm.frames[f].scope = scope
+            let value = null()
+            for id in ins.kids {
+                if !(vm.flow is .Normal) { break }
+                if vm.program.code[id].op is .Func && !vm.program.code[id].data.is_empty() { continue }
+                value = vm.eval(id)?
+            }
+            value
+        }
+        .Branch => {
+            let i: u64 = 0
+            while i + 1 < ins.kids.len() {
+                if vm.eval(ins.kids[i])?.truth() { return vm.eval(ins.kids[i+1])? }
+                i += 2
+            }
+            if i < ins.kids.len() { return vm.eval(ins.kids[i])? }
+            null()
+        }
+        .Switch | .Match => vm.switch_value(ins)?
+        .Try => vm.try_statement(ins)?
+        _ => null()
+    }
+}

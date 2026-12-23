@@ -1,0 +1,47 @@
+namespace bloodpress
+
+pub fn Machine.run_source(mut vm: Machine, source: str, file: str) -> Val needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+    let root = vm.program.parse(source,file)?
+    vm.included.insert(file.clone(),root)
+    vm.execute_file(root)?
+}
+
+priv fn Machine.execute_file(mut vm: Machine, id: u64) -> Val needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+    let frame = vm.frame()
+    let old = vm.scope()
+    vm.frames[frame].scope = ""
+    let _ = vm.eval(id)?
+    vm.frames[frame].scope = old
+    if vm.flow is .Return {
+        vm.flow = .Normal
+        return std.mem.replace(mut vm.result,null())
+    }
+    integer(1)
+}
+
+pub fn Machine.run_file(mut vm: Machine, path: str, once: bool) -> Val needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+    let name = std.path.normalize(path)
+    if vm.included.lookup(name) is .Some(root) {
+        if once { return boolean(true) }
+        return vm.execute_file(root)?
+    }
+    vm.run_source(read_php(name)?,name)?
+}
+
+pub fn Machine.include_path(mut vm: Machine, path: str, operation: str) -> Val needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+    let caller = vm.program.files[vm.program.code[vm.active].file].clone()
+    let dir = std.path.parent(caller) ?? "."
+    let full = std.path.normalize(path)
+    let root = std.path.normalize(vm.content)
+    if !full.starts_with("/") && !full.starts_with("$root/") {
+        full = std.path.normalize(std.path.join(dir,path))
+    }
+    if !root.is_empty() && root != "." && !full.starts_with("$root/") {
+        fail vm.error("Include outside the content directory")
+    }
+    if !(std.sys.Fs.exists(full) ?? false) {
+        if operation.starts_with("include") { return boolean(false) }
+        fail vm.error("Required file is missing: $full")
+    }
+    vm.run_file(full,operation.ends_with("_once"))?
+}

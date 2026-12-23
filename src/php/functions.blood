@@ -1,0 +1,174 @@
+namespace bloodpress
+
+pub struct Arguments {
+    items: Val = array()
+    references: Vec<u64> = []
+}
+
+pub fn Machine.declare_function(mut vm: Machine, id: u64, owner: str) -> Val needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+    let ins = vm.program.code[id].clone()
+    let closure = ins.data.is_empty()
+    let name = if closure {
+        vm.sequence += 1
+        "@closure${vm.sequence}"
+    } else if !owner.is_empty() { "$owner::${ins.data}" }
+    else { vm.qualified(ins.data) }
+    let key = std.text.lower(name)
+    let callback = PhpFunction { node:id, name:name.clone(), owner:owner.clone(), scope:vm.scope() }
+    if closure {
+        let f = vm.frame()
+        callback.owner = vm.frames[f].owner.clone()
+        if vm.frames[f].slots.lookup("this") is .Some(receiver) { callback.captured.insert("this",receiver) }
+        if ins.op is .Arrow {
+            let names = vm.frames[f].slots.keys()
+            for entry in names {
+                let copy = vm.get_var(entry)
+                callback.captured.insert(entry.clone(),vm.cell(copy))
+            }
+        }
+        let captures = vm.program.code[ins.kids[1]].kids.clone()
+        for item in captures {
+            let binding = vm.program.code[item].data.clone()
+            let var = std.text.strip_prefix(binding,"&") ?? binding.clone()
+            let slot = if binding.starts_with("&") { vm.local(var) }
+                else { let value = vm.get_var(var); vm.cell(value) }
+            callback.captured.insert(var,slot)
+        }
+    } else if vm.functions.contains(key) {
+        fail vm.error("Cannot redeclare $name")
+    }
+    vm.functions.insert(key.clone(),callback)
+    if closure { Val {kind:.Callback,data:key} } else { null() }
+}
+
+pub fn Machine.eval_args(mut vm: Machine, kids: Vec<u64>) -> Arguments needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+    let args = Arguments {}
+    for i in 1..kids.len() {
+        let id = kids[i]
+        let node = vm.program.code[id].clone()
+        if node.op is .Spread {
+            let values = vm.eval(node.kids[0])?
+            for j in 0..values.items.len() {
+                if is_integer(values.keys[j]) { args.items.push(values.items[j].clone()) }
+                else { args.items.put(values.keys[j],values.items[j].clone()) }
+                args.references.push(0)
+            }
+        } else {
+            let expr = if node.op is .Named { node.kids[0] } else { id }
+            let value = vm.eval(expr)?
+            if node.op is .Named { args.items.put(node.data,value) }
+            else { args.items.push(value) }
+            let base = vm.program.code[expr].clone()
+            if base.op is .Variable { args.references.push(vm.local(base.data)) }
+            else { args.references.push(0) }
+        }
+    }
+    args
+}
+
+pub fn Machine.call_function(mut vm: Machine, callback: PhpFunction, args: Arguments, receiver: Val) -> Val needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+    if vm.frames.len() > 128 { fail vm.error("PHP call depth exceeded") }
+    let ins = vm.program.code[callback.node].clone()
+    let frame = PhpFrame { name:callback.name.clone(), owner:callback.owner.clone(), scope:callback.scope.clone(),
+        args:args.items.items.clone(), slots:callback.captured.clone() }
+    if receiver.kind is .Handle { frame.slots.insert("this",vm.cell(receiver.clone())) }
+    vm.frames.push(frame)
+    let f = vm.frame()
+    let params = vm.program.code[ins.kids[0]].kids.clone()
+    for i in 0..params.len() {
+        let p = vm.program.code[params[i]].clone()
+        let name = std.text.strip_prefix(p.data,"+") ?? p.data.clone()
+        let ref = name.starts_with("&")
+        name = std.text.strip_prefix(name,"&") ?? name.clone()
+        let spread = name.starts_with("...")
+        name = std.text.strip_prefix(name,"...") ?? name.clone()
+        let j = args.items.index(name) ?? (args.items.index("$i") ?? args.items.items.len())
+        let alias = args.references.get_cloned(j) ?? 0
+        let slot: u64 = 0
+        if spread {
+            let tail = array()
+            if i < args.items.items.len() {
+                for at in i..args.items.items.len() { tail.push(args.items.at(at)) }
+            }
+            slot = vm.cell(tail)
+        } else if ref && alias != 0 { slot = alias }
+        else if j < args.items.items.len() { slot = vm.cell(args.items.at(j)) }
+        else if p.kids[0] != 0 {
+            let default_value = vm.eval(p.kids[0])?
+            slot = vm.cell(default_value)
+        } else { fail vm.error("Missing argument $name to ${callback.name}") }
+        vm.frames[f].slots.insert(name.clone(),slot)
+        if p.data.starts_with("+") && receiver.kind is .Handle {
+            let value = vm.cells[slot].clone()
+            vm.cells[number(receiver.data)].put(name,value)
+        }
+    }
+    let value = vm.eval(ins.kids[2])?
+    let _ = vm.frames.pop() ?? fail vm.error("Invalid PHP stack")
+    if vm.flow is .Return {
+        vm.flow = .Normal
+        return std.mem.replace(mut vm.result,null())
+    }
+    if ins.op is .Arrow { value } else { null() }
+}
+
+pub fn Machine.invoke(mut vm: Machine, callback: Val, args: Val) -> Val needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+    vm.dispatch_call(callback,Arguments {items:args.clone()})?
+}
+
+pub fn Machine.dispatch_call(mut vm: Machine, cb: Val, args: Arguments) -> Val needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+    vm.spend()?
+    let name = cb.data.clone()
+    let receiver = null()
+    let class_name = ""
+    let method = ""
+    if cb.kind is .Array {
+        let target = cb.at(0)
+        method = cb.at(1).data
+        if target.kind is .Handle {
+            class_name = vm.class_name(target)
+            receiver = target
+        } else { class_name = target.data.clone() }
+    } else if cb.kind is .Handle {
+        class_name = vm.class_name(cb)
+        receiver = cb.clone()
+        method = "__invoke"
+    } else if name.contains("::") {
+        let parts = name.split("::")
+        class_name = parts[0].clone()
+        method = parts[1].clone()
+    }
+    if !method.is_empty() {
+        name = vm.method_name(class_name,method)
+        if vm.functions.lookup(name) is .Some(f) { return vm.call_function(f,args,receiver)? }
+        let fallback = vm.method_name(class_name,if receiver.kind is .Handle { "__call" } else { "__callStatic" })
+        if vm.functions.lookup(fallback) is .Some(f) {
+            return vm.call_function(f,Arguments {items:arr([text(method),args.items.clone()])},receiver)?
+        }
+        return vm.native_method(receiver,class_name,method,args.items)?
+    }
+    let key = std.text.lower(std.text.strip_prefix(name,"\\") ?? name.clone())
+    if vm.functions.lookup(key) is .Some(f) { return vm.call_function(f,args,receiver)? }
+    vm.builtin(key,args)?
+}
+
+pub fn Machine.call_node(mut vm: Machine, ins: Instruction) -> Val needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+    let target = vm.program.code[ins.kids[0]].clone()
+    let callback = null()
+    if target.op is .Name {
+        let local = vm.qualified(target.data)
+        callback = text(if vm.functions.contains(std.text.lower(local)) { local } else { target.data })
+    } else if target.op is .Member | .SafeMember | .StaticMember {
+        let object = if target.op is .StaticMember { text(vm.resolve_class(target.kids[0])?) }
+            else { vm.eval(target.kids[0])? }
+        if object.kind is .Null && target.op is .SafeMember { return null() }
+        let method = vm.eval(target.kids[1])?
+        callback = arr([object,method])
+    } else { callback = vm.eval(ins.kids[0])? }
+    if ins.kids.len() == 2 {
+        let id = ins.kids[1]
+        if vm.program.code[id].op is .Spread && vm.program.code[id].kids[0] == 0 { return callback }
+    }
+    let args = vm.eval_args(ins.kids)?
+    vm.dispatch_call(callback,args)?
+}

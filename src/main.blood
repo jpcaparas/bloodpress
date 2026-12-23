@@ -51,6 +51,7 @@ pub fn main() -> u8 {
         try {
             let args = std.os.args()
             let command = args.get_cloned(0) ?? "serve"
+            if command == "php-run" { return run_php(args) }
             if command == "php-lint" { return lint_php(args) }
             let cfg = config()?
             if command == "demo-password" {

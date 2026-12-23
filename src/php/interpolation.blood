@@ -1,0 +1,74 @@
+namespace bloodpress
+
+priv fn variable_name(s: str, mut at: u64) -> str {
+    let start = at
+    while at < s.len() && php_name_byte(s.byte(at)) { at += 1 }
+    s[start..at].clone()
+}
+
+priv fn interpolate_key(vm: Machine, raw: str) -> str {
+    if raw.starts_with(r#"$"#) { return vm.get_var(raw[1..raw.len()].clone()).php_string() }
+    std.text.trim_matches(std.text.trim_matches(raw,"'"),"\"")
+}
+
+pub fn Machine.interpolate(vm: Machine, s: str) -> str {
+    let out = ""
+    let i: u64 = 0
+    while i < s.len() {
+        if s.byte(i) == 92 && i + 1 < s.len() {
+            let next = s.byte(i + 1)
+            let escaped = match next {
+                110 => "\n"
+                114 => "\r"
+                116 => "\t"
+                118 => "\u{b}"
+                101 => "\u{1b}"
+                102 => "\u{c}"
+                92 => "\\"
+                36 => r#"$"#
+                34 => "\""
+                _ => ""
+            }
+            if !escaped.is_empty() {
+                out.push(escaped)
+                i += 2
+                continue
+            }
+        }
+        let curly = s.byte(i) == 123 && i + 1 < s.len() && s.byte(i+1) == 36
+        let start = if curly { i + 1 } else { i }
+        if s.byte(start) == 36 && start + 1 < s.len() && php_name_start(s.byte(start+1)) {
+            i = start + 1
+            let key = variable_name(s,mut i)
+            let value = vm.get_var(key)
+            while i < s.len() {
+                if s.byte(i) == 91 {
+                    let end = s.find_from("]",i + 1) ?? break
+                    let index = interpolate_key(vm,s[i+1..end].trim())
+                    value = value.php_get(index)
+                    i = end + 1
+                } else if s[i..s.len()].starts_with("->") && i + 2 < s.len() && php_name_start(s.byte(i+2)) {
+                    i += 2
+                    let name = variable_name(s,mut i)
+                    value = vm.deref(value).get(name)
+                } else { break }
+                if !curly { break }
+            }
+            if curly && i < s.len() && s.byte(i) == 125 { i += 1 }
+            out.push(value.php_string())
+            continue
+        }
+        let start_text = i
+        i += 1
+        while i < s.len() && s.byte(i) != 92 && s.byte(i) != 36 && s.byte(i) != 123 { i += 1 }
+        out.push(s[start_text..i])
+    }
+    out
+}
+
+test "interpolation understands nested array keys and escaped dollars" {
+    let vm = Machine.new()
+    vm.store_global("title",text("Sky"))
+    vm.store_global("profile",obj([("name",text("Tess"))]))
+    assert vm.interpolate(r#"$title: {$profile['name']} \$title\n"#) == "Sky: Tess \u{24}title\n"
+}

@@ -1,0 +1,243 @@
+namespace bloodpress
+
+pub fn Machine.eval(mut vm: Machine, id: u64) -> Val needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+    if id == 0 || !(vm.flow is .Normal) { return null() }
+    vm.spend()?
+    if vm.depth >= 192 { fail vm.error("Call or expression nesting limit exceeded") }
+    let previous = vm.active
+    vm.active = id
+    vm.depth += 1
+    let ins = vm.program.code[id].clone()
+    let output = match ins.op {
+        .Literal => text(ins.data)
+        .Number => php_numeric(ins.data)
+        .Variable => vm.get_var(ins.data)
+        .Name => vm.name_value(ins)?
+        .Interpolate => text(vm.interpolate(ins.data))
+        .Html => { vm.write(ins.data)?; null() }
+        .Echo => {
+            for arg in ins.kids {
+                let value = vm.eval(arg)?
+                vm.write(value.php_string())?
+            }
+            integer(1)
+        }
+        .Array => vm.array_value(ins)?
+        .Unary | .Postfix => vm.unary(ins)?
+        .Assign => vm.assign(ins)?
+        .Binary => vm.binary(ins)?
+        .Ternary => {
+            let condition = vm.eval(ins.kids[0])?
+            if !condition.truth() { vm.eval(ins.kids[2])? }
+            else if ins.kids[1] == 0 { condition }
+            else { vm.eval(ins.kids[1])? }
+        }
+        .Subscript => {
+            let key = vm.eval(ins.kids[1])?.php_string()
+            if vm.program.code[ins.kids[0]].op is .Variable && vm.program.code[ins.kids[0]].data == "GLOBALS" {
+                let slot = vm.slot(0,key)
+                vm.cells[slot].clone()
+            } else {
+                let arr = vm.eval(ins.kids[0])?
+                arr.php_get(key)
+            }
+        }
+        .Member | .SafeMember | .StaticMember => vm.member_value(ins)?
+        .Call => vm.call_node(ins)?
+        .New => vm.construct(ins)?
+        .Include => {
+            let path = vm.eval(ins.kids[0])?.php_string()
+            vm.include_path(path,ins.data)?
+        }
+        .Isset => {
+            let ok = true
+            for arg in ins.kids {
+                if vm.eval(arg)?.kind is .Null { ok = false; break }
+            }
+            boolean(ok)
+        }
+        .Empty => boolean(ins.kids.is_empty() || !vm.eval(ins.kids[0])?.truth())
+        .Func | .Arrow => vm.declare_function(id,"")?
+        .ClassDef => { vm.declare_class(ins)?; null() }
+        .Global | .StaticLocal | .Constant | .Namespace | .Import | .Unset => vm.bind_statement(ins)?
+        .Sequence | .Branch | .Switch | .Match | .Try => vm.control(ins)?
+        .While | .DoWhile | .Foreach | .For => vm.iterate(ins)?
+        .Return | .Break | .Continue | .Throw | .Exit => vm.interrupt(ins)?
+        .Noop => null()
+        _ => fail vm.error("Invalid instruction ${ins.op}")
+    }
+    vm.active = previous
+    vm.depth -= 1
+    output
+}
+
+priv fn Machine.name_value(vm: Machine, ins: Instruction) -> Val fails { PhpError } {
+    match std.text.lower(ins.data) {
+        "true" => boolean(true)
+        "false" => boolean(false)
+        "null" => null()
+        "__file__" => text(vm.program.files[ins.file])
+        "__dir__" => text(std.path.parent(vm.program.files[ins.file]) ?? ".")
+        "__line__" => uint(ins.line)
+        "__namespace__" => text(vm.scope())
+        "__function__" | "__method__" => text(vm.frames[vm.frame()].name)
+        "__class__" | "__trait__" => text(vm.frames[vm.frame()].owner)
+        _ => {
+            let name = vm.qualified(ins.data)
+            if vm.constants.has(name) { return vm.constants.get(name) }
+            let global = std.text.strip_prefix(ins.data,"\\") ?? ins.data.clone()
+            if vm.constants.has(global) { return vm.constants.get(global) }
+            fail vm.error("Undefined constant ${ins.data}")
+        }
+    }
+}
+
+priv fn Machine.array_value(mut vm: Machine, ins: Instruction) -> Val needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+    let result = array()
+    for pair in ins.kids {
+        if pair == 0 { continue }
+        let entry = vm.program.code[pair].clone()
+        if entry.op is .Spread {
+            let source = vm.eval(entry.kids[0])?
+            for i in 0..source.items.len() {
+                let key = if is_integer(source.keys[i]) { result.next_index() } else { source.keys[i].clone() }
+                result.put(key,source.items[i].clone())
+            }
+        } else {
+            let key = if entry.kids[0] == 0 { result.next_index() }
+                else { vm.eval(entry.kids[0])?.php_key() }
+            result.put(key,vm.eval(entry.kids[1])?)
+        }
+    }
+    result
+}
+
+pub fn Val.php_key(v: Val) -> str {
+    if v.kind is .Bool | .Real { return "${v.int()}" }
+    v.data.clone()
+}
+
+pub fn Machine.location(mut vm: Machine, id: u64) -> Location needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+    let ins = vm.program.code[id].clone()
+    match ins.op {
+        .Variable => Location { cell:vm.local(ins.data) }
+        .Subscript => {
+            let root = vm.program.code[ins.kids[0]].clone()
+            if root.op is .Variable && root.data == "GLOBALS" {
+                let key = vm.eval(ins.kids[1])?.php_key()
+                return Location { cell:vm.slot(0,key) }
+            }
+            let loc = vm.location(ins.kids[0])?
+            let key = if ins.kids[1] == 0 { vm.read_at(loc).next_index() } else { vm.eval(ins.kids[1])?.php_key() }
+            loc.keys.push(key)
+            loc
+        }
+        .Member => {
+            let object = vm.eval(ins.kids[0])?
+            let key = vm.eval(ins.kids[1])?.php_string()
+            if object.kind is .Handle {
+                return Location { cell:number(object.data), keys:[key] }
+            }
+            let loc = vm.location(ins.kids[0])?
+            loc.keys.push(key)
+            loc
+        }
+        .StaticMember => {
+            let class = vm.resolve_class(ins.kids[0])?
+            let key = vm.program.code[ins.kids[1]].data.clone()
+            Location { cell:vm.static_cell("$class::$key") }
+        }
+        .Unary if ins.data == "&" => vm.location(ins.kids[0])?
+        .Unary if ins.data == r#"$"# => {
+            let name = vm.eval(ins.kids[0])?.php_string()
+            Location { cell:vm.local(name) }
+        }
+        _ => fail vm.error("Expression is not assignable")
+    }
+}
+
+pub fn Machine.assign_id(mut vm: Machine, id: u64, value: Val) needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+    if id == 0 { return }
+    if vm.program.code[id].op is .Array {
+        let entries = vm.program.code[id].kids.clone()
+        for i in 0..entries.len() {
+            if entries[i] == 0 { continue }
+            let pair = vm.program.code[entries[i]].clone()
+            let key = if pair.kids[0] == 0 { "$i" } else { vm.eval(pair.kids[0])?.php_key() }
+            vm.assign_id(pair.kids[1],value.get(key))?
+        }
+        return
+    }
+    let loc = vm.location(id)?
+    vm.set_at(loc,value.clone(),false)
+}
+
+priv fn Machine.assign(mut vm: Machine, ins: Instruction) -> Val needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+    let left = ins.kids[0]
+    let right = ins.kids[1]
+    let rhs = vm.program.code[right].clone()
+    if ins.data == "=" && rhs.op is .Unary && rhs.data == "&" && vm.program.code[left].op is .Variable {
+        let loc = vm.location(right)?
+        if loc.keys.is_empty() {
+            let frame = vm.frame()
+            let name = vm.program.code[left].data.clone()
+            vm.frames[frame].slots.insert(name,loc.cell)
+            return vm.read_at(loc)
+        }
+    }
+    if ins.data == "=" {
+        let value = vm.eval(right)?
+        vm.assign_id(left,value)?
+        return value
+    }
+    let loc = vm.location(left)?
+    let old = vm.read_at(loc)
+    if ins.data == "??=" && !(old.kind is .Null) { return old }
+    let op = ins.data[0..ins.data.len()-1].clone()
+    let value = php_binary(op,old,vm.eval(right)?) ?? fail vm.error("Invalid operands for ${ins.data}")
+    vm.set_at(loc,value.clone(),false)
+    value
+}
+
+priv fn Machine.binary(mut vm: Machine, ins: Instruction) -> Val needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+    let a = vm.eval(ins.kids[0])?
+    match ins.data {
+        "??" if !(a.kind is .Null) => return a
+        "&&" | "and" if !a.truth() => return boolean(false)
+        "||" | "or" if a.truth() => return boolean(true)
+        "instanceof" => {
+            let class = vm.resolve_class(ins.kids[1])?
+            return boolean(vm.is_a(a,class))
+        }
+        _ => ()
+    }
+    let b = vm.eval(ins.kids[1])?
+    php_binary(ins.data,a,b) ?? fail vm.error("Invalid operands for ${ins.data}")
+}
+
+priv fn Machine.unary(mut vm: Machine, ins: Instruction) -> Val needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+    if ins.data == "++" || ins.data == "--" {
+        let loc = vm.location(ins.kids[0])?
+        let value = vm.read_at(loc)
+        let op = if ins.data == "++" { "+" } else { "-" }
+        let next = php_binary(op,value,integer(1)) ?? fail vm.error("Invalid increment")
+        vm.set_at(loc,next.clone(),false)
+        return if ins.op is .Postfix { value } else { next }
+    }
+    let value = vm.eval(ins.kids[0])?
+    match ins.data {
+        "-" => php_binary("-",integer(0),value) ?? fail vm.error("Invalid negation")
+        "+" => php_binary("+",integer(0),value) ?? fail vm.error("Invalid unary plus")
+        "!" => boolean(!value.truth())
+        "~" => integer(~value.int())
+        "(float)" | "(double)" | "(real)" => real(value.float())
+        "(int)" | "(integer)" => integer(value.int())
+        "(bool)" | "(boolean)" => boolean(value.truth())
+        "(string)" | "(binary)" => text(value.php_string())
+        "(array)" => vm.deref(value).php_array()
+        "(object)" => if value.kind is .Handle { value } else { vm.instance("stdClass",value.php_array()) }
+        "(unset)" => null()
+        r#"$"# => vm.get_var(value.data)
+        _ => value
+    }
+}

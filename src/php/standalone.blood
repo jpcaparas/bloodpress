@@ -1,0 +1,64 @@
+namespace bloodpress
+
+/// Standalone PHP invocations have no CMS database connection.
+pub layer NoSite: Db {
+    fn query(_sql: str, _params: Vec<str>) -> Table fails { DbError } { fail .Configuration }
+    fn prefix() -> str { "wp_" }
+    fn sqlite() -> bool { false }
+    fn writable() -> bool { false }
+}
+
+pub fn run_php(args: Vec<str>) -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Clock, std.sys.Random } {
+    let path = args.get_cloned(1) ?? return 2
+    let vm = Machine.new()
+    vm.content = std.path.parent(path) ?? "."
+    let argv = array()
+    for i in 1..args.len() { argv.push(text(args[i])) }
+    vm.store_global("argc",uint(argv.items.len()))
+    vm.store_global("argv",argv)
+    provide { NoSite } {
+        let result = try vm.run_file(path,true)
+        if result is .Err(e) { std.sys.Stdio.eprintln(e.message()); return 1 }
+        if vm.flow is .Throw { std.sys.Stdio.eprintln("Uncaught PHP exception"); return 1 }
+        std.sys.Stdio.write_out(vm.output) ?? return 1
+        if vm.flow is .Exit && vm.result.kind is .Int { return (number(vm.result.data) & 255).to_u8() }
+        0
+    }
+}
+
+test "run PHP expressions, methods, captured state and mixed templates in Blood" {
+    provide { std.sys.Host, NoSite } {
+        let vm = Machine.new()
+        let result = vm.run_source(r#"<?php
+        namespace Company;
+        class Item {
+            private $name;
+            function __construct(string $name) { $this->name = $name; }
+            public function label(): string { return strtoupper($this->name); }
+        }
+        function change(&$n, $amount=2) { $n += $amount; }
+        $n = 5;
+        change($n);
+        $tag = 'label';
+        $emit = function($value) use ($tag, &$n) {
+            $n++;
+            return $tag . ':' . $value;
+        };
+        $items = array_map(fn($word) => new Item($word), ['one', 'two']);
+        foreach ($items as $i => $item): ?><b><?= $emit($item->label()) ?></b><?php endforeach;
+        return [$n, 2 + 3 * 4];
+        "#,"unit.php")?
+        assert vm.output == "<b>label:ONE</b><b>label:TWO</b>"
+        assert result.json() == "[9,14]"
+    }
+}
+
+test "PHP loop budgets terminate work and errors include their source" {
+    provide { std.sys.Host, NoSite } {
+        let vm = Machine.new()
+        vm.remaining = 60
+        let run = try vm.run_source("<?php\nwhile (true) {}","loop.php")
+        let .Err(e) = run else { fail NotFound {} }
+        assert e.file == "loop.php" && e.line == 2 && e.detail.contains("limit")
+    }
+}

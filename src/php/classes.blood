@@ -1,0 +1,140 @@
+namespace bloodpress
+
+pub fn Machine.resolve_class(mut vm: Machine, id: u64) -> str needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+    let node = vm.program.code[id].clone()
+    if !(node.op is .Name) { return vm.eval(id)?.php_string() }
+    match std.text.lower(node.data) {
+        "static" | "self" => vm.frames[vm.frame()].owner.clone()
+        "parent" => {
+            let name = std.text.lower(vm.frames[vm.frame()].owner)
+            let class = vm.classes.lookup(name) ?? fail vm.error("No active parent class")
+            class.parent.clone()
+        }
+        _ => vm.qualified(node.data)
+    }
+}
+
+pub fn Machine.is_a(vm: Machine, object: Val, name: str) -> bool {
+    let class_name = vm.class_name(object)
+    let target = std.text.strip_prefix(name,"\\") ?? name.clone()
+    for _ in 0..64 {
+        if class_name.is_empty() { return false }
+        if class_name.eq_ignore_ascii_case(target) { return true }
+        let record = vm.classes.lookup(std.text.lower(class_name)) ?? return false
+        class_name = record.parent.clone()
+    }
+    false
+}
+
+pub fn Machine.method_name(vm: Machine, class: str, method: str) -> str {
+    let base = std.text.lower(class)
+    let key = std.text.lower(method)
+    for _ in 0..64 {
+        if vm.functions.contains("$base::$key") { return "$base::$key" }
+        let record = vm.classes.lookup(base) ?? break
+        if record.parent.is_empty() { break }
+        base = std.text.lower(record.parent)
+    }
+    std.text.lower("$class::$method")
+}
+
+pub fn Machine.declare_class(mut vm: Machine, ins: Instruction) needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+    let name = vm.qualified(ins.data)
+    let lower = std.text.lower(name)
+    if vm.classes.contains(lower) { fail vm.error("Class $name is already declared") }
+    let class = PhpClass { name:name.clone() }
+    if ins.kids[0] != 0 {
+        class.parent = vm.resolve_class(ins.kids[0])?
+        if vm.classes.lookup(std.text.lower(class.parent)) is .Some(base) {
+            class.props = base.props.clone()
+            class.constants = base.constants.clone()
+        }
+    }
+    let frame = vm.frame()
+    let saved = vm.frames[frame].owner.clone()
+    vm.frames[frame].owner = name.clone()
+    vm.classes.insert(lower.clone(),class.clone())
+    for i in 1..ins.kids.len() {
+        let node = vm.program.code[ins.kids[i]].clone()
+        if node.op is .Func {
+            let _ = vm.declare_function(ins.kids[i],name)?
+        } else if node.op is .Sequence {
+            for id in node.kids {
+                let member = vm.program.code[id].clone()
+                let initial = vm.eval(member.kids[0])?
+                if member.op is .Constant {
+                    class.constants.put(member.data,initial)
+                    vm.classes.insert(lower.clone(),class.clone())
+                } else if node.data.contains("static ") {
+                    let cell = vm.static_cell("$name::${member.data}")
+                    vm.cells[cell] = initial
+                } else {
+                    class.props.put(member.data,initial)
+                }
+            }
+        } else if node.op is .Import {
+            let trait_key = std.text.lower(vm.qualified(node.data))
+            let methods = vm.functions.keys()
+            for key in methods {
+                if !key.starts_with("$trait_key::") { continue }
+                let f = vm.functions.lookup(key) ?? continue
+                f.owner = name.clone()
+                f.name = "$lower${key[trait_key.len()..key.len()]}"
+                vm.functions.insert(f.name.clone(),f)
+            }
+        }
+    }
+    vm.frames[frame].owner = saved
+    vm.classes.insert(lower,class)
+}
+
+pub fn Machine.construct(mut vm: Machine, ins: Instruction) -> Val needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+    let name = vm.resolve_class(ins.kids[0])?
+    let lower = std.text.lower(name)
+    let args = vm.eval_args(ins.kids)?
+    let props = object()
+    if vm.classes.lookup(lower) is .Some(class) {
+        props = class.props.clone()
+    } else if lower == "exception" || lower == "runtimeexception" || lower == "error" {
+        props.put("message",args.items.at(0))
+        props.put("code",args.items.at(1))
+    } else if lower != "stdclass" {
+        if vm.construct_native(name,args.items) is .Some(instance) { return instance }
+        fail vm.error("Unknown class $name")
+    }
+    let instance = vm.instance(name,props)
+    let ctor = vm.method_name(name,"__construct")
+    if vm.functions.lookup(ctor) is .Some(callback) {
+        let _ = vm.call_function(callback,args,instance)?
+    }
+    instance
+}
+
+pub fn Machine.member_value(mut vm: Machine, ins: Instruction) -> Val needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+    if ins.op is .StaticMember {
+        let class = vm.resolve_class(ins.kids[0])?
+        let prop = vm.program.code[ins.kids[1]].clone()
+        if prop.op is .Variable {
+            let id = vm.static_cell("$class::${prop.data}")
+            return vm.cells[id].clone()
+        }
+        let name = vm.eval(ins.kids[1])?.php_string()
+        if name.eq_ignore_ascii_case("class") { return text(class) }
+        let record = vm.classes.lookup(std.text.lower(class)) ?? fail vm.error("Unknown class $class")
+        return record.constants.get(name)
+    }
+    let obj = vm.eval(ins.kids[0])?
+    if obj.kind is .Null && ins.op is .SafeMember { return null() }
+    let name = vm.eval(ins.kids[1])?.php_string()
+    if obj.kind is .Handle {
+        let cell = number(obj.data)
+        if !vm.cells[cell].has(name) {
+            let get = vm.method_name(vm.cells[cell].data,"__get")
+            if vm.functions.lookup(get) is .Some(callback) {
+                return vm.call_function(callback,Arguments {items:arr([text(name)])},obj)?
+            }
+        }
+        return vm.cells[cell].get(name)
+    }
+    obj.get(name)
+}

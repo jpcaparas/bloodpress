@@ -1,0 +1,132 @@
+namespace bloodpress
+
+pub fn Machine.construct_native(mut vm: Machine, name: str, args: Val) -> Option<Val> {
+    let props = object()
+    match std.text.lower(name) {
+        "wp_error" => {
+            props.put("code",args.at(0))
+            props.put("message",args.at(1))
+            props.put("data",args.at(2))
+        }
+        "wp_rest_response" => {
+            props.put("data",args.at(0))
+            props.put("status",if args.items.len() > 1 { args.at(1) } else { uint(200) })
+            props.put("headers",args.at(2))
+        }
+        "wp_post" | "wp_term" | "wp_user" | "wp_comment" => props = vm.deref(args.at(0))
+        _ => return .None
+    }
+    .Some(vm.instance(name,props))
+}
+
+pub fn Machine.native_method(mut vm: Machine, receiver: Val, class: str, method: str, args: Val) -> Val needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+    let object = vm.deref(receiver)
+    let key = std.text.lower(method)
+    match key {
+        "getmessage" | "get_error_message" => object.get("message")
+        "getcode" | "get_error_code" => object.get("code")
+        "get_error_data" | "get_data" => object.get("data")
+        "get_headers" => object.get("headers")
+        "get_status" => object.get("status")
+        "get_param" => object.get("params").get(args.at(0).data)
+        "get_params" => object.get("params")
+        "set_data" | "set_status" if receiver.kind is .Handle => {
+            let field = std.text.strip_prefix(key,"set_") ?? key.clone()
+            vm.cells[number(receiver.data)].put(field,args.at(0))
+            null()
+        }
+        _ => fail vm.error("Unknown method $class::$method")
+    }
+}
+
+pub fn Machine.builtin(mut vm: Machine, name: str, args: Arguments) -> Val needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+    let a = args.items.at(0)
+    let b = args.items.at(1)
+    match name {
+        "defined" => boolean(vm.constants.has(a.data))
+        "constant" => vm.constants.get(a.data)
+        "define" => {
+            if vm.constants.has(a.data) { return boolean(false) }
+            vm.constants.put(a.data,b)
+            boolean(true)
+        }
+        "count" | "sizeof" => uint(a.items.len())
+        "strlen" => uint(a.php_string().len())
+        "strtolower" => text(std.text.lower(a.php_string()))
+        "strtoupper" => text(std.text.upper(a.php_string()))
+        "strpos" => uint(a.php_string().find(b.php_string()) ?? return boolean(false))
+        "trim" => text(a.php_string().trim())
+        "implode" | "join" => {
+            let list = if a.kind is .Array { a.clone() } else { b.clone() }
+            let separator = if a.kind is .Array { "" } else { a.php_string() }
+            let strings: Vec<str> = []
+            for item in list.items { strings.push(item.php_string()) }
+            text(std.text.join(strings,separator))
+        }
+        "explode" => strings(b.php_string().split(a.php_string()))
+        "array_values" => arr(a.items.clone())
+        "array_keys" => strings(a.keys)
+        "array_diff" | "array_intersect" | "in_array" => {
+            let input = if name == "in_array" { arr([a.clone()]) } else { a.clone() }
+            let out = array()
+            for i in 0..input.items.len() {
+                let found = false
+                for item in b.items {
+                    if php_equal(input.items[i],item,args.items.at(2).truth()) { found = true; break }
+                }
+                if name == "in_array" { return boolean(found) }
+                if found == (name == "array_intersect") { out.put(input.keys[i],input.items[i].clone()) }
+            }
+            out
+        }
+        "array_map" | "array_filter" => {
+            let source = if name == "array_map" { b.clone() } else { a.clone() }
+            let f = if name == "array_map" { a.clone() } else { b.clone() }
+            let out = array()
+            for i in 0..source.items.len() {
+                let item = source.items[i].clone()
+                let val = if f.kind is .Null { item.clone() } else { vm.invoke(f,arr([item.clone()]))? }
+                if name == "array_map" { out.put(source.keys[i],val) }
+                else if val.truth() { out.put(source.keys[i],item) }
+            }
+            out
+        }
+        "is_array" => boolean(a.kind is .Array)
+        "is_object" => boolean(a.kind is .Object | .Handle | .Callback)
+        "is_string" => boolean(a.kind is .Text)
+        "is_bool" => boolean(a.kind is .Bool)
+        "is_int" | "is_integer" => boolean(a.kind is .Int)
+        "is_null" => boolean(a.kind is .Null)
+        "is_numeric" => boolean(a.numeric())
+        "intval" => integer(a.int())
+        "strval" => text(a.php_string())
+        "boolval" => boolean(a.truth())
+        "serialize" => text(vm.deref(a).serialized())
+        "unserialize" => unserialize(a.data) ?? boolean(false)
+        "json_decode" => parse_json(a.data) ?? null()
+        "json_encode" => text(vm.deref(a).json())
+        "dirname" => text(std.path.parent(a.data) ?? ".")
+        "basename" => text(std.path.file_name(a.data) ?? a.data.clone())
+        "func_get_args" => arr(vm.frames[vm.frame()].args.clone())
+        "func_num_args" => uint(vm.frames[vm.frame()].args.len())
+        "call_user_func_array" => vm.invoke(a,b)?
+        "call_user_func" => {
+            let tail = array()
+            for i in 1..args.items.items.len() { tail.push(args.items.at(i)) }
+            vm.invoke(a,tail)?
+        }
+        "ob_start" => {
+            let old = std.mem.replace(mut vm.output,"")
+            vm.buffers.push(old)
+            boolean(true)
+        }
+        "ob_get_contents" => if vm.buffers.is_empty() { boolean(false) } else { text(vm.output) }
+        "ob_get_clean" | "ob_end_clean" | "ob_end_flush" => {
+            let old = vm.buffers.pop() ?? return boolean(false)
+            let captured = std.mem.replace(mut vm.output,old)
+            if name == "ob_end_flush" { vm.write(captured)? }
+            if name == "ob_get_clean" { text(captured) } else { boolean(true) }
+        }
+        _ => fail vm.error("Unknown PHP function $name")
+    }
+}
