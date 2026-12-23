@@ -6,6 +6,13 @@ pub fn sql_escape(value: str) -> str {
     value.replace("\\","\\\\").replace("'","''").replace("\u{0}","\\0")
 }
 
+pub fn sql_escape_fields(value: Val) -> Val {
+    if !(value.kind is .Array) { return text(sql_escape(value.php_string())) }
+    let list=array()
+    for i in 0..value.items.len() { list.put(value.keys[i],sql_escape_fields(value.items[i])) }
+    list
+}
+
 pub fn sql_prepare(pattern: str, arguments: Val) -> Option<str> {
     let args=if arguments.items.len()==1 && arguments.at(0).kind is .Array { arguments.at(0) } else { arguments.clone() }
     let format=pattern.replace("'%s'","%s").replace("\"%s\"","%s")

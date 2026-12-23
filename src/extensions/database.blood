@@ -108,7 +108,8 @@ pub fn Machine.database_method(mut vm: Machine, receiver: Val, key: str, args: V
     match key {
         "prepare" => text(sql_prepare(input.php_string(),args.tail(1)) ?? "")
         "esc_like" => text(input.php_string().replace("\\","\\\\").replace("%","\\%").replace("_","\\_"))
-        "_real_escape" | "escape" => text(sql_escape(input.php_string()))
+        "_escape" | "escape" => sql_escape_fields(input)
+        "_real_escape" => text(sql_escape(input.php_string()))
         "__get" => vm.cells[slot].get(input.data)
         "get_blog_prefix" => text(Db.prefix())
         "get_charset_collate" => if Db.sqlite() { text("") } else { text("DEFAULT CHARACTER SET utf8mb4") }

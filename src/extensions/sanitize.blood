@@ -145,13 +145,7 @@ pub fn Machine.sanitize_api(mut vm: Machine, name: str, args: Val) -> Option<Val
         "wp_specialchars_decode" => return .Some(html_string("htmlspecialchars_decode",arr([args.at(0),if args.items.len()>1 { args.at(1) } else { uint(0) }])))
         "wp_kses_no_null" => return .Some(text(args.at(0).php_string().replace("\u{0}","")))
         "wp_kses_normalize_entities" => return .Some(text(kses_text(args.at(0).php_string())))
-        "esc_sql" => {
-            let value=args.at(0)
-            if !(value.kind is .Array) { return .Some(text(sql_escape(value.php_string()))) }
-            let list=array()
-            for key in value.keys { list.put(key,text(sql_escape(value.get(key).php_string()))) }
-            return .Some(list)
-        }
+        "esc_sql" => return .Some(sql_escape_fields(args.at(0)))
         _ => {}
     }
     if name!="wp_kses" && name!="wp_kses_allowed_html" && name!="wp_kses_data" && name!="wp_allowed_protocols" { return .None }
