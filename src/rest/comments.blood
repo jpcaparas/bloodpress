@@ -13,9 +13,11 @@ pub struct Comment {
     content: str
     kind: str
     status: str
+    ip: str = ""
+    agent: str = ""
 }
 
-priv const COMMENT_FIELDS: str = "c.comment_ID,c.comment_post_ID,c.comment_parent,c.user_id,c.comment_author,c.comment_author_url,c.comment_author_email,c.comment_date,c.comment_date_gmt,c.comment_content,c.comment_type,c.comment_approved,p.post_type,p.post_date,p.post_name"
+priv const COMMENT_FIELDS: str = "c.comment_ID,c.comment_post_ID,c.comment_parent,c.user_id,c.comment_author,c.comment_author_url,c.comment_author_email,c.comment_date,c.comment_date_gmt,c.comment_content,c.comment_type,c.comment_approved,p.post_type,p.post_date,p.post_name,c.comment_author_IP,c.comment_agent"
 
 pub fn Comment.from_row(row: Vec<str>) -> Comment fails { DbError } {
     if row.len() < 15 { fail .Protocol }
@@ -26,7 +28,7 @@ pub fn Comment.from_row(row: Vec<str>) -> Comment fails { DbError } {
         _ => row[11].clone()
     }
     Comment { id: number(row[0]), post, parent: number(row[2]), author: number(row[3]), name: row[4].clone(),
-        url: row[5].clone(), email: row[6].clone(), date: row[7].clone(), gmt: row[8].clone(),
+        ip: row.get_cloned(15) ?? "", agent: row.get_cloned(16) ?? "", url: row[5].clone(), email: row[6].clone(), date: row[7].clone(), gmt: row[8].clone(),
         content: row[9].clone(), kind: if row[10].is_empty() { "comment" } else { row[10].clone() }, status }
 }
 
@@ -86,19 +88,32 @@ pub fn public_comments(req: Request, id: Option<u64>) -> Rows needs { Db } fails
 }
 
 pub fn rest_comments(req: Request, site: Site, id: Option<u64>) -> Rest needs { Db } fails { DbError } {
+    if !req.is_read() { return mutate_comment(req,site,id,false)? }
     let issues = common_issues(req,id.is_none())
     if id.is_none() {
         issues.dates(req)
-        for key in ["post","parent","parent_exclude","author","author_exclude"] { issues.ids(req,key) }
+        for key in ["author","author_exclude"] { issues.ids(req,key) }
+        if req.has("author_email") && !clean_email(req.get("author_email")) {
+            issues.add("author_email","rest_invalid_email","Invalid email address.",null())
+        }
+        issues.one_of(req,"orderby",["date","date_gmt","id","include","post","parent","type"])
+        for key in ["parent","parent_exclude","post"] { issues.ids(req,key) }
     }
-    if issues.any() { return issues.response() }
-    if req.get("context") == "edit" { return forbidden_context("comments") }
     let forbidden: Vec<str> = []
     for key in ["author","author_exclude","author_email","karma"] {
-        if req.has(key) { forbidden.push(key.clone()) }
+        if req.has(key) || !req.values(key).is_empty() { forbidden.push(key.clone()) }
     }
-    if req.param("status","approve") != "approve" { forbidden.push("status") }
+    for status in req.values("status") {
+        if status != "approve" { forbidden.push("status"); break }
+    }
     if req.param("type","comment") != "comment" { forbidden.push("type") }
+    if issues.any() {
+        let result = issues.response()
+        if !req.can("moderate_comments") && (!forbidden.is_empty() || req.editing()) { result.allow = "" }
+        return result
+    }
+    if req.can("moderate_comments") { return editorial_comments(req,site,id)? }
+    if req.get("context") == "edit" { return forbidden_context("comments") }
     if !forbidden.is_empty() {
         return rest_error(401, "rest_forbidden_param", "Query parameter not permitted: ${std.text.join(forbidden,", ")}")
     }

@@ -1,0 +1,41 @@
+namespace bloodpress
+
+test "comment moderation, duplicate protection, public visibility and count updates" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("bp-discussion")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let cfg = Config { sqlite:std.path.join(tmp.path(),"comments.sqlite"), prefix:"reading_", writable:true,
+            url:"http://journal.test", demo_password:"example for tests" }
+        prepare_demo(cfg)?
+        provide { SQLite(cfg) } {
+            put_option("comment_previously_approved","1")?
+            let site = Site.load(cfg)?
+            let guest = Request { method:.Post, now:std.sys.Clock.wall().ns,
+                params:[("post","1"),("author_name","Rae"),("author_email","rae@example.test"),
+                    ("content","<p>Have you seen <em>this</em>?</p>")] }
+            assert mutate_comment(guest,site,.None,false)?.status == 401
+            let created = mutate_comment(guest,site,.None,true)?
+            assert created.status == 201 && created.data.str_at("status") == "hold"
+            assert mutate_comment(guest,site,.None,true)?.status == 409
+            let id = number(created.data.str_at("id"))
+            assert scalar("SELECT comment_count FROM reading_posts WHERE ID=1",[])? == "1"
+            assert rest_comments(Request {},site,.Some(id))?.status == 404
+            let editor = Request { method:.Patch, params:[("status","approved")] }
+            editor.identify(site,1)?
+            let approved = rest_comments(editor,site,.Some(id))?
+            assert approved.status == 200 && approved.data.str_at("author_email") == "rae@example.test"
+            let public = rest_comments(Request {},site,.Some(id))?
+            assert public.status == 200 && !public.data.has("author_email")
+            assert scalar("SELECT comment_count FROM reading_posts WHERE ID=1",[])? == "2"
+            editor.params = [("parent","$id")]
+            assert rest_comments(editor,site,.Some(id))?.status == 400
+            editor.method = .Delete
+            editor.params.clear()
+            assert rest_comments(editor,site,.Some(id))?.data.str_at("status") == "trash"
+            assert scalar("SELECT comment_count FROM reading_posts WHERE ID=1",[])? == "1"
+            editor.params = [("force","1")]
+            assert rest_comments(editor,site,.Some(id))?.data.flag("deleted")
+            assert get_comment(id)?.is_none()
+        }
+    }
+}

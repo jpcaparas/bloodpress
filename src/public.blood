@@ -128,6 +128,7 @@ pub fn front(req: Request, site: Site, mut vm: Machine) -> http.Response needs {
         out.push("<article id=\"post-${p.id}\"><time datetime=\"$date\">$date</time><section><$level><a href=\"$href\">$label</a></$level><div class=\"entry\">$content</div>")
         if !a.single { out.push("<a class=\"read\" href=\"$href\">Read entry <span>↗</span></a>") }
         out.push("</section></article>")
+        if a.single { out.push(discussion(site,req,p)?) }
     }
     if a.more { out.push("<a href=\"$home/page/${a.page+1}/\">Earlier entries →</a>") }
     if a.page > 1 { out.push("<a href=\"$home/?paged=${a.page-1}\">← Later entries</a>") }

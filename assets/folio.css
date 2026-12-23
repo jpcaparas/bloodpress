@@ -44,3 +44,19 @@ footer b { margin-right: auto }
   nav { margin-right: auto }
   .entry { font-size: 1.16rem }
 }
+
+.discussion, .comment-respond { max-width: 47rem; margin: 2rem 0 0 calc(25% + 1.65rem); padding-top: 2rem; border-top: 1px solid var(--rule) }
+.discussion ol { margin: 0; padding: 0; list-style: none }
+.discussion article { display: block; padding-block: 1rem; overflow-wrap: anywhere }
+.discussion time { font-size: .78rem }
+.discussion a { color: var(--accent); text-decoration: underline }
+.comment-respond h3 { margin: 0 0 1.4rem; font: normal 2rem/1.1 var(--serif); letter-spacing: -.035em }
+.comment-form { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1.25rem; align-items: start; border: none }
+.comment-form label { display: grid; gap: .35rem }
+.comment-form :first-child, .comment-form button { grid-column: 1 / -1 }
+.comment-form input, .comment-form textarea { background: #fffdf9; border: 1px solid var(--rule); font: 1rem/1.5 system-ui, sans-serif; padding: .6rem; width: 100%; min-width: 0; resize: vertical }
+.comment-form button { justify-self: start; background: var(--accent); color: white; font: 600 .92rem/1.5 system-ui, sans-serif; padding: .72rem 1.35rem }
+@media (max-width: 670px) {
+  .discussion, .comment-respond { margin-inline: 0 }
+  .comment-form { grid-template-columns: 1fr }
+}

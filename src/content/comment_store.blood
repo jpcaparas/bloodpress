@@ -1,0 +1,94 @@
+namespace bloodpress
+
+pub fn get_comment(id: u64) -> Option<Comment> needs { Db } fails { DbError } {
+    let rows = comment_rows(Selection { where_sql:"c.comment_ID=$id",order:"c.comment_ID",limit:1 })?
+    if rows.rows.is_empty() { return .None }
+    let item = Comment.from_row(rows.rows[0])?
+    item.post = get_post(item.post.id)? ?? return .None
+    .Some(item)
+}
+
+pub fn comment_status(status: str) -> str {
+    match status {
+        "1" | "approved" | "approve" => "1"
+        "0" | "hold" | "unapproved" | "unapprove" => "0"
+        "spam" | "trash" | "post-trashed" => status.clone()
+        _ => ""
+    }
+}
+
+pub fn clean_email(s: str) -> bool {
+    if s.is_empty() || s.len() > 100 || !s.is_ascii() { return false }
+    let parts = s.split("@")
+    if parts.len() != 2 || parts[0].is_empty() || !parts[1].contains(".") { return false }
+    for c in parts[0].chars() {
+        if !(c >= '0' && c <= '9' || c >= 'A' && c <= 'Z' || c >= 'a' && c <= 'z' || r#".!#$%&'*+-/=?^_{|}~"#.contains(std.text.from_scalar(c))) { return false }
+    }
+    for label in parts[1].split(".") {
+        if label.is_empty() || label.starts_with("-") || label.ends_with("-") { return false }
+        for c in label.chars() {
+            if !(c >= '0' && c <= '9' || c >= 'A' && c <= 'Z' || c >= 'a' && c <= 'z' || c == '-') { return false }
+        }
+    }
+    true
+}
+
+pub fn moderate(site: Site, item: Comment, req: Request) -> str needs { Db } fails { DbError } {
+    if req.can("moderate_comments") || req.user_id > 0 && req.user_id == item.post.author { return "1" }
+    let haystack = std.text.lower("${item.name}\n${item.email}\n${item.url}\n${item.content}")
+    for key in ["disallowed_keys","moderation_keys"] {
+        for word in site.option(key).split("\n") {
+            let needle = std.text.lower(word.trim())
+            if !needle.is_empty() && haystack.contains(needle) { return if key == "disallowed_keys" { "trash" } else { "0" } }
+        }
+    }
+    if site.option("comment_moderation") == "1" { return "0" }
+    let max_links = number(site.option("comment_max_links"))
+    if max_links > 0 && haystack.split("://").len() > max_links { return "0" }
+    if site.option("comment_previously_approved") == "1" && req.user_id == 0 {
+        if item.email.is_empty() { return "0" }
+        let found = scalar("SELECT comment_ID FROM ${Db.prefix()}comments WHERE comment_author_email=? AND comment_author=? AND comment_approved='1' LIMIT 1",[item.email.clone(),item.name.clone()])?
+        if found.is_empty() { return "0" }
+    }
+    "1"
+}
+
+priv fn recount_comments(id: u64) needs { Db } fails { DbError } {
+    let t = Db.prefix()
+    let count = number(scalar("SELECT COUNT(*) FROM ${t}comments WHERE comment_post_ID=$id AND comment_approved='1' AND comment_type NOT IN ('note','webmention')",[])?)
+    let _ = Db.query("UPDATE ${t}posts SET comment_count=$count WHERE ID=$id",[])?
+}
+
+pub fn save_comment(item: Comment) -> u64 needs { Db } fails { DbError } {
+    let table = "${Db.prefix()}comments"
+    let post_id = item.post.id
+    let id = item.id
+    begin_write()?
+    errdefer rollback_write()
+    let params: Vec<str> = [item.name.clone(),item.email.clone(),item.url.clone(),item.content.clone(),
+        item.date.clone(),item.gmt.clone(),comment_status(item.status),item.kind.clone(),item.ip.clone(),item.agent.clone()]
+    if id == 0 {
+        let duplicate = scalar("SELECT comment_ID FROM $table WHERE comment_post_ID=$post_id AND comment_parent=${item.parent} AND comment_author=? AND comment_content=? AND comment_approved NOT IN ('trash','spam') LIMIT 1",[item.name.clone(),item.content.clone()])?
+        if !duplicate.is_empty() { rollback_write(); return 0 }
+        let fields = "comment_post_ID,comment_parent,user_id,comment_author,comment_author_email,comment_author_url,comment_content,comment_date,comment_date_gmt,comment_approved,comment_type,comment_author_IP,comment_agent"
+        id = Db.query("INSERT INTO $table ($fields) VALUES ($post_id,${item.parent},${item.author},?,?,?,?,?,?,?,?,?,?)",params)?.inserted
+    } else {
+        let assignments = "comment_author=?,comment_author_email=?,comment_author_url=?,comment_content=?,comment_date=?,comment_date_gmt=?,comment_approved=?,comment_type=?,comment_author_IP=?,comment_agent=?"
+        let _ = Db.query("UPDATE $table SET $assignments,comment_parent=${item.parent},user_id=${item.author} WHERE comment_ID=$id AND comment_post_ID=$post_id",params)?
+    }
+    recount_comments(post_id)?
+    commit_write()?
+    id
+}
+
+pub fn erase_comment(item: Comment) needs { Db } fails { DbError } {
+    let t = Db.prefix()
+    let id = item.id
+    begin_write()?
+    errdefer rollback_write()
+    let _ = Db.query("UPDATE ${t}comments SET comment_parent=${item.parent} WHERE comment_parent=$id AND comment_post_ID=${item.post.id}",[])?
+    let _ = Db.query("DELETE FROM ${t}commentmeta WHERE comment_id=$id",[])?
+    let _ = Db.query("DELETE FROM ${t}comments WHERE comment_ID=$id",[])?
+    recount_comments(item.post.id)?
+    commit_write()?
+}

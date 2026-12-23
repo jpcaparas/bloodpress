@@ -25,6 +25,7 @@ priv fn dispatch(raw: http.Request, cfg: Config, reg: Registry, keys: SigningKey
     restore_session(mut req,site,keys,cookies,!req.admin(),now)?
     let vm = web_machine(site,req,cfg)?
     if vm.flow is .Exit { return vm.web_response() }
+    if req.path == "/wp-comments-post.php" { return private_page(post_comment_form(site,req,keys)?) }
     if req.path == "/wp-login.php" { return private_page(login_page(raw,req,site,keys)?) }
     if req.admin() {
         if req.user_id == 0 { return private_page(sign_in_redirect(raw,site)) }

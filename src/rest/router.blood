@@ -51,7 +51,7 @@ pub fn api_request(reg: Registry, site: Site, req: Request, route: str) -> Rest 
                 "wp_pattern_category" if req.is_read() => return rest_terms(req,site,"wp_pattern_category",id)?
                 "users" if req.is_read() => return rest_users(req,site,id)?
                 "search" if req.is_read() && id.is_none() => return rest_search(req,site)?
-                "comments" if req.is_read() => return rest_comments(req,site,id)?
+                "comments" => return rest_comments(req,site,id)?
                 "categories" if req.is_read() => return rest_terms(req,site,"category",id)?
                 "tags" if req.is_read() => return rest_terms(req,site,"post_tag",id)?
                 _ => ()
