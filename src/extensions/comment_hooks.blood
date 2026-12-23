@@ -76,6 +76,7 @@ priv fn transition_state(state: str) -> str {
 }
 
 pub fn Machine.comment_saved(mut vm: Machine, saved: Comment, before: str, fields: Val, request: Val) needs { PhpHost } fails { PhpError } {
+    vm.forget_cache("comment","${saved.id}")
     let id=uint(saved.id)
     let comment=vm.instance("WP_Comment",saved.php_fields())
     let creating=before.is_empty()

@@ -84,6 +84,9 @@ pub fn intrinsic(name: str) -> bool {
         "get_posts" | "get_children" | "get_pages" | "wp_reset_postdata" => true
         "wp_reset_query" | "setup_postdata" | "set_query_var" => true
         "set_exception_handler" | "restore_exception_handler" => true
+        "_prime_post_caches" | "_prime_term_caches" | "_prime_comment_caches" | "cache_users" => true
+        "clean_post_cache" | "clean_term_cache" | "clean_user_cache" | "clean_comment_cache" => true
+        "update_meta_cache" | "update_postmeta_cache" | "update_termmeta_cache" => true
         "wp_cache_get" | "wp_cache_set" | "wp_cache_add" | "wp_cache_replace" => true
         "wp_cache_delete" | "wp_cache_get_multiple" | "wp_cache_add_multiple" | "wp_cache_set_multiple" => true
         "wp_cache_delete_multiple" | "wp_cache_incr" | "wp_cache_decr" | "wp_cache_flush" => true
@@ -128,6 +131,10 @@ pub fn intrinsic(name: str) -> bool {
         "nocache_headers" | "wp_get_nocache_headers" => true
         "header" | "header_remove" | "headers_sent" | "headers_list" => true
         "http_response_code" | "setcookie" | "setrawcookie" => true
+        "term_description" | "tag_description" | "category_description" => true
+        "get_term" | "get_term_by" | "term_exists" | "get_term_link" | "get_term_field" => true
+        "get_category" | "get_category_link" | "get_category_by_slug" | "get_cat_id" | "get_tag" | "get_tag_link" => true
+        "get_ancestors" | "get_post_ancestors" => true
         "wp_get_object_terms" | "wp_get_post_terms" | "wp_set_object_terms" | "wp_set_post_terms" => true
         "wp_get_post_tags" | "wp_set_post_tags" | "wp_get_post_categories" | "wp_set_post_categories" => true
         "wp_add_object_terms" | "wp_remove_object_terms" => true

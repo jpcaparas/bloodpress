@@ -148,3 +148,22 @@ test "request cache distinguishes misses, clones objects and invalidates groups 
         assert result.json()==r#"[false,true,"first",{"red":5,"blue":0},false,false]"#
     }
 }
+
+pub fn Machine.cached(mut vm: Machine, group: str, key: str) -> Val needs { PhpHost } fails { PhpError } {
+    let found=false
+    vm.cache_op("get",text(key),text(group),null(),0,mut found)?
+}
+
+pub fn Machine.add_cache(mut vm: Machine, group: str, key: str, value: Val) needs { PhpHost } fails { PhpError } {
+    let found=false
+    let _=vm.cache_op("add",text(key),text(group),value,0,mut found)?
+}
+
+pub fn Machine.forget_cache(mut vm: Machine, group: str, key: str) {
+    let _=vm.cache.remove("${cache_group(text(group))}$key")
+}
+
+pub fn Machine.clear_relationships(mut vm: Machine, id: str) {
+    let names=vm.get_global("wp_taxonomies")
+    for name in names.keys { vm.forget_cache("${name}_relationships",id) }
+}

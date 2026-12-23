@@ -11,6 +11,17 @@ priv fn Machine.metadata_read(mut vm: Machine, kind: str, id: u64, key: str, sin
         if exists { return boolean(pre.truth()) }
         return if single && pre.kind is .Array { pre.at(0) } else { pre }
     }
+    let cached=vm.cached("${kind}_meta","$id")?
+    if cached.kind is .Array {
+        if exists { return boolean(cached.has(key)) }
+        if key.is_empty() { return cached }
+        let values=cached.get(key)
+        if values.items.is_empty() { return vm.meta_fallback(kind,id,key,single)? }
+        if single { return maybe_decode(values.at(0).data) }
+        let decoded=array()
+        for raw in values.items { decoded.push(maybe_decode(raw.data)) }
+        return decoded
+    }
     let id_field = if kind=="user" { "umeta_id" } else { "meta_id" }
     let sql = "SELECT meta_key,meta_value FROM ${Db.prefix()}${kind}meta WHERE ${kind}_id=$id"
     let params: Vec<str> = []
@@ -82,6 +93,7 @@ priv fn Machine.metadata_write(mut vm: Machine, operation: str, kind: str, id: u
         if operation=="add" && extra.truth() && !rows.is_empty() { return boolean(false) }
         let _ = vm.apply("add_${kind}_meta",arr([uint(id),text(key),value.clone()]),false)?
         let added = Db.query("INSERT INTO $table (${kind}_id,meta_key,meta_value) VALUES ($id,?,?)",[key.clone(),raw]) ?? fail vm.error("Could not add $kind metadata")
+        vm.forget_cache("${kind}_meta","$id")
         let _ = vm.apply("added_${kind}_meta",arr([uint(added.inserted),uint(id),text(key),value]),false)?
         return uint(added.inserted)
     }
@@ -102,6 +114,7 @@ priv fn Machine.metadata_write(mut vm: Machine, operation: str, kind: str, id: u
         let _ = vm.apply("delete_${kind}_meta",notice,false)?
         let changed = Db.query("DELETE FROM $table WHERE $where_sql",params) ?? fail vm.error("Could not remove $kind metadata")
         if changed.affected==0 { return boolean(false) }
+        vm.forget_cache("${kind}_meta","$id")
         let _ = vm.apply("deleted_${kind}_meta",notice,false)?
     } else {
         for entry in ids.items {
@@ -111,6 +124,7 @@ priv fn Machine.metadata_write(mut vm: Machine, operation: str, kind: str, id: u
         if restrict { bound.push(maybe_encode(compare)) }
         let changed = Db.query("UPDATE $table SET meta_value=? WHERE $where_sql",bound) ?? fail vm.error("Could not update $kind metadata")
         if changed.affected==0 { return boolean(false) }
+        vm.forget_cache("${kind}_meta","$id")
         for entry in ids.items {
             let _ = vm.apply("updated_${kind}_meta",arr([entry.clone(),uint(id),text(key),value.clone()]),false)?
         }

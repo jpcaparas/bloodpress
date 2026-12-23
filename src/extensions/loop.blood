@@ -185,6 +185,15 @@ pub fn Machine.loop_api(mut vm: Machine, name: str, args: Val) -> Option<Val> ne
                 }
                 return .Some(null())
             }
+            if name=="get_post" && a.truth() && !vm.cache.is_empty() {
+                let key=vm.post_id(a)
+                let cached=vm.cached("posts","$key")?
+                if vm.is_a(cached,"WP_Post") {
+                    if b.data=="ARRAY_A" { return .Some(vm.deref(cached).php_array()) }
+                    if b.data=="ARRAY_N" { return .Some(arr(vm.deref(cached).items.clone())) }
+                    return .Some(cached)
+                }
+            }
             let post = vm.post_arg(a)?
             if post.id == 0 { return .Some(null()) }
             let fields = post.php_fields()

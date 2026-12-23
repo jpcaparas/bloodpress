@@ -30,6 +30,9 @@ pub fn Machine.post_transition(mut vm: Machine, post: Val, current: str, previou
 
 pub fn Machine.post_saved(mut vm: Machine, p: Post, before: Post, fire_after: bool) needs { PhpHost } fails { PhpError } {
     if !vm.cache.is_empty() && !vm.data.get("wp_suspend_cache_invalidation").truth() {
+        vm.forget_cache("posts","${p.id}")
+        vm.forget_cache("post_meta","${p.id}")
+        vm.clear_relationships("${p.id}")
         let _=vm.cache_touch("posts")
     }
     let update=before.id>0

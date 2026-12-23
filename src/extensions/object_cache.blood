@@ -1,0 +1,167 @@
+namespace bloodpress
+
+/// WordPress cache entries for PHP live in the request machine. The HTTP
+/// response cache is separate and never holds object handles.
+pub fn cache_ids(input: Val) -> Vec<str> {
+    let list=if input.kind is .Array { input.clone() }
+        else { strings(input.php_string().replace(","," ").replace("\t"," ").replace("\n"," ").split(" ")) }
+    let ids: Vec<str>=[]
+    let seen=Map.new<str,bool>()
+    for raw in list.items {
+        let id=number(raw.data)
+        if id==0 || seen.lookup("$id").is_some() { continue }
+        seen.insert("$id",true)
+        ids.push("$id")
+    }
+    ids
+}
+
+priv fn Machine.prime_meta(mut vm: Machine, kind: str, ids: Vec<str>) -> Val needs { PhpHost } fails { PhpError } {
+    if kind!="post" && kind!="term" && kind!="user" && kind!="comment" || ids.is_empty() { return boolean(false) }
+    let group="${kind}_meta"
+    let result=array()
+    let missing: Vec<str>=[]
+    for key in ids {
+        let value=vm.cached(group,key)?
+        if value.kind is .Array { result.put(key,value) }
+        else { missing.push(key.clone()); result.put(key,array()) }
+    }
+    if missing.is_empty() { return result }
+    let field=if kind=="user" { "umeta_id" } else { "meta_id" }
+    let sql="SELECT ${kind}_id,meta_key,meta_value FROM ${Db.prefix()}${kind}meta WHERE ${kind}_id IN (${sql_ids(missing)}) ORDER BY $field"
+    let rows=query(sql,[]) ?? fail vm.error("Could not read $kind metadata")
+    for row in rows {
+        let values=result.get(row[0])
+        let entries=values.get(row[1]).php_array()
+        entries.push(text(row[2]))
+        values.put(row[1],entries)
+        result.put(row[0],values)
+    }
+    for key in missing { vm.add_cache(group,key,result.get(key))? }
+    result
+}
+
+priv fn Machine.prime_relationships(mut vm: Machine, ids: Vec<str>) needs { PhpHost } fails { PhpError } {
+    let t=Db.prefix()
+    let sql="SELECT r.object_id,tt.taxonomy,tt.term_id FROM ${t}term_relationships r JOIN ${t}term_taxonomy tt ON tt.term_taxonomy_id=r.term_taxonomy_id WHERE r.object_id IN (${sql_ids(ids)}) ORDER BY r.term_order,tt.term_id"
+    let rows=query(sql,[]) ?? fail vm.error("Could not load term relationships")
+    let values=array()
+    let terms: Vec<str>=[]
+    for row in rows {
+        let by_type=values.get(row[0]).php_array()
+        let list=by_type.get(row[1]).php_array()
+        list.push(uint(number(row[2])))
+        terms.push(row[2].clone())
+        by_type.put(row[1],list)
+        values.put(row[0],by_type)
+    }
+    let names=vm.get_global("wp_taxonomies")
+    for key in ids {
+        let by_type=values.get(key)
+        for name in names.keys { vm.add_cache("${name}_relationships",key,by_type.get(name).php_array())? }
+    }
+    if !terms.is_empty() { vm.prime_terms(terms)? }
+}
+
+pub fn Machine.object_cache_api(mut vm: Machine, name: str, args: Val) -> Option<Val> needs { PhpHost } fails { PhpError } {
+    let kind=match name {
+        "_prime_post_caches" | "clean_post_cache" | "update_postmeta_cache" => "post"
+        "_prime_term_caches" | "clean_term_cache" | "update_termmeta_cache" => "term"
+        "_prime_comment_caches" | "clean_comment_cache" => "comment"
+        "cache_users" | "clean_user_cache" => "user"
+        "update_meta_cache" => return .Some(vm.prime_meta(args.at(0).data,cache_ids(args.at(1)))?)
+        _ => return .None
+    }
+    vm.ensure_catalog()
+    let input=args.at(0)
+    if input.kind is .Handle | .Object {
+        input=vm.deref(input).get(match kind { "term" => "term_id", "comment" => "comment_ID", _ => "ID" })
+    }
+    let ids=cache_ids(input)
+    if name.starts_with("update_") { return .Some(vm.prime_meta(kind,ids)?) }
+    if ids.is_empty() { return .Some(null()) }
+    let group=if kind=="comment" { "comment" } else { "${kind}s" }
+    if name.starts_with("clean_") {
+        if vm.data.get("wp_suspend_cache_invalidation").truth() { return .Some(null()) }
+        for id in ids {
+            vm.forget_cache(group,id)
+            vm.forget_cache("${kind}_meta",id)
+            if kind=="post" { vm.clear_relationships(id) }
+        }
+        let _=vm.cache_touch(group)
+        let _=vm.apply(name,args,false)?
+        return .Some(null())
+    }
+    let missing: Vec<str>=[]
+    for id in ids { if !vm.cached(group,id)?.truth() { missing.push(id.clone()) } }
+    if !missing.is_empty() {
+        let filter=sql_ids(missing)
+        match kind {
+            "post" => {
+                let sel=Selection { where_sql:"p.ID IN ($filter)",limit:missing.len() }
+                let posts=sel.posts() ?? fail vm.error("Could not load posts")
+                for post in posts {
+                    let value=vm.instance("WP_Post",post.php_fields())
+                    vm.add_cache(group,"${post.id}",value)?
+                }
+            }
+            "term" => vm.prime_terms(missing)?
+            "user" => {
+                let t=Db.prefix()
+                let rows=query("SELECT u.ID,u.user_login,u.user_nicename,u.display_name,u.user_email,u.user_url,u.user_registered,um.meta_value FROM ${t}users u LEFT JOIN ${t}usermeta um ON u.ID=um.user_id AND um.meta_key='description' WHERE u.ID IN ($filter)",[]) ?? fail vm.error("Could not load users")
+                for row in rows {
+                    let user=User.from_row(row) ?? fail vm.error("Invalid user")
+                    let value=vm.instance("stdClass",user.php_fields())
+                    vm.add_cache(group,row[0],value)?
+                    for (key,tag) in [(user.login,"userlogins"),(user.slug,"userslugs"),(user.email,"useremail")] {
+                        if !key.is_empty() { vm.add_cache(tag,key,uint(user.id))? }
+                    }
+                }
+            }
+            _ => {
+                let page=comment_rows(Selection {where_sql:"c.comment_ID IN ($filter)",order:"c.comment_ID",limit:missing.len()}) ?? fail vm.error("Could not load comments")
+                for row in page.rows {
+                    let comment=Comment.from_row(row) ?? fail vm.error("Invalid comment")
+                    let value=vm.instance("WP_Comment",comment.php_fields())
+                    vm.add_cache(group,row[0],value)?
+                }
+            }
+        }
+    }
+    if kind=="post" && (args.items.len()<2 || args.at(1).truth()) { vm.prime_relationships(ids)? }
+    let pos=if kind=="post" { 2u64 } else { 1u64 }
+    if args.items.len()<=pos || args.at(pos).truth() { let _=vm.prime_meta(kind,ids)? }
+    .Some(null())
+}
+
+test "bulk object loads reuse metadata until PHP writes and keep groups separate" {
+    provide { std.sys.Host } {
+        let tmp=std.r#test.TempDir.with_prefix("bp-cache")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let cfg=Config {sqlite:"${tmp.path()}/site.sqlite",prefix:"journal_",writable:true,demo_password:"example for tests",url:"http://journal.test"}
+        prepare_demo(cfg)?
+        provide { PluginTransport.Offline, SQLite(cfg) } {
+            let vm=Machine.for_site(Site.load(cfg)?,Request {user_id:1},cfg)
+            let result=vm.run_source(r#"<?php
+                add_post_meta(1,'rooms',['upper','lower']);
+                _prime_post_caches([1,1,2]);
+                _prime_term_caches([1]);
+                _prime_comment_caches([1]);
+                cache_users([1]);
+                $before=get_num_queries();
+                $room=get_post_meta(1,'rooms',true);
+                $same=get_num_queries()===$before;
+                update_post_meta(1,'rooms','patio');
+                $after=get_post_meta(1,'rooms',true);
+                $p=wp_cache_get(1,'posts');
+                $term=wp_cache_get(1,'terms');
+                $rels=wp_cache_get(1,'category_relationships');
+                clean_post_cache(1);
+                return [$room,$same,$after,$p->ID,$term->name,$rels,wp_cache_get(1,'posts'),
+                    wp_cache_get(1,'category_relationships'),wp_cache_get(1,'comment')->comment_author,
+                    wp_cache_get(1,'users')->user_login,wp_cache_get('editor','userlogins')];
+            "#,"cache.php")?
+            assert result.json()==r#"[["upper","lower"],true,"patio",1,"Field notes",[1],false,false,"Sam","editor",1]"#
+        }
+    }
+}

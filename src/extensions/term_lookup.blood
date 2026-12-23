@@ -1,0 +1,176 @@
+namespace bloodpress
+
+priv fn term_record(row: Vec<str>) -> Val {
+    obj([("term_id",uint(number(row[0]))),("name",text(row[1])),("slug",text(row[2])),
+        ("term_group",uint(number(row[8]))),("term_taxonomy_id",uint(number(row[7]))),
+        ("taxonomy",text(row[3])),("description",text(row[4])),("parent",uint(number(row[5]))),
+        ("count",uint(number(row[6]))),("filter",text("raw"))])
+}
+
+priv fn term_rows(sel: Selection) -> Vec<Vec<str>> needs { Db } fails { DbError } {
+    let t=Db.prefix()
+    query("SELECT t.term_id,t.name,t.slug,tt.taxonomy,tt.description,tt.parent,tt.count,tt.term_taxonomy_id,t.term_group FROM ${t}terms t JOIN ${t}term_taxonomy tt ON tt.term_id=t.term_id WHERE ${sel.where_sql} ORDER BY ${sel.order} LIMIT ${sel.limit} OFFSET ${sel.offset}",sel.params)?
+}
+
+pub fn Machine.prime_terms(mut vm: Machine, ids: Vec<str>) needs { PhpHost } fails { PhpError } {
+    let sel=Selection { where_sql:"t.term_id IN (${sql_ids(ids)})",order:"tt.term_taxonomy_id",limit:ids.len() }
+    let rows=term_rows(sel) ?? fail vm.error("Could not load terms")
+    for row in rows {
+        let value=vm.instance("WP_Term",term_record(row))
+        vm.add_cache("terms",row[0],value)?
+    }
+}
+
+priv fn Machine.term_object(mut vm: Machine, key: Val, field: str, tax: str) -> Val needs { PhpHost } fails { PhpError } {
+    let id=if key.kind is .Handle | .Object | .Array { number(vm.deref(key).str_at("term_id")) } else { number(key.data) }
+    if field=="term_id" || field=="id" || field=="ID" {
+        if id==0 { return null() }
+        let cached=vm.cached("terms","$id")?
+        if vm.is_a(cached,"WP_Term") && (tax.is_empty() || vm.deref(cached).str_at("taxonomy")==tax) { return cached }
+    }
+    let sel=Selection {order:"tt.term_taxonomy_id",limit:1}
+    if !tax.is_empty() && field!="term_taxonomy_id" { sel.filter("tt.taxonomy=?",tax) }
+    match field {
+        "term_id" | "id" | "ID" => sel.add("t.term_id=$id")
+        "term_taxonomy_id" => sel.add("tt.term_taxonomy_id=$id")
+        "name" => sel.filter("t.name=?",key.php_string())
+        "slug" => sel.filter("t.slug=?",key.php_string())
+        _ => return null()
+    }
+    let rows=term_rows(sel) ?? fail vm.error("Could not look up term")
+    if rows.is_empty() { return null() }
+    let result=vm.instance("WP_Term",term_record(rows[0]))
+    vm.add_cache("terms",rows[0][0],result)?
+    result
+}
+
+priv fn Machine.term_address(mut vm: Machine, value: Val) -> Val needs { PhpHost } fails { PhpError } {
+    let item=vm.deref(value)
+    let tax=item.str_at("taxonomy")
+    let id=number(item.str_at("term_id"))
+    let slug=item.str_at("slug")
+    let link=""
+    if tax=="category" || tax=="post_tag" {
+        let term=Term { id, name:item.str_at("name"), slug:slug.clone(), taxonomy:tax.clone(), parent:number(item.str_at("parent")),
+            description:item.str_at("description"), count:number(item.str_at("count")) }
+        link=term.link(vm.site) ?? fail vm.error("Could not build term address")
+        let tag=if tax=="category" { "category_link" } else { "tag_link" }
+        link=vm.apply(tag,arr([text(link),uint(id)]),true)?.php_string()
+    } else {
+        let def=vm.deref(vm.get_global("wp_taxonomies").get(tax))
+        let rewrite=def.get("rewrite")
+        if vm.site.pattern.is_empty() || !rewrite.truth() { link="${vm.site.home}/?taxonomy=${encode(tax)}&term=${encode(slug)}" }
+        else {
+            let base=if rewrite.get("slug").truth() { rewrite.str_at("slug") } else { tax.clone() }
+            link="${vm.site.home}/${std.text.trim_matches(base,"/")}/$slug"
+            if vm.site.pattern.ends_with("/") { link.push("/") }
+        }
+    }
+    vm.apply("term_link",arr([text(link),value.clone(),text(tax)]),true)?
+}
+
+priv fn Machine.term_parents(mut vm: Machine, id: u64, tax: str, resource: str) -> Val needs { PhpHost } fails { PhpError } {
+    let ancestors=array()
+    let post=resource=="post_type" || resource.is_empty() && vm.get_global("wp_post_types").has(tax)
+    let key=id
+    while key!=0 && ancestors.items.len()<256 {
+        if post {
+            let item=(get_post(key) ?? fail vm.error("Could not read parent")) ?? break
+            key=item.parent
+        } else {
+            let term=vm.term_object(uint(key),"term_id",tax)?
+            key=number(vm.deref(term).str_at("parent"))
+        }
+        if key==0 || key==id || ancestors.has_id(key) { break }
+        ancestors.push(uint(key))
+    }
+    vm.apply("get_ancestors",arr([ancestors,uint(id),text(tax),text(resource)]),true)?
+}
+
+pub fn Machine.term_lookup_api(mut vm: Machine, name: str, args: Val) -> Option<Val> needs { PhpHost } fails { PhpError } {
+    match name {
+        "get_term" | "get_term_by" | "term_exists" | "get_term_link" | "get_term_field" |
+        "get_category" | "get_category_link" | "get_category_by_slug" | "get_cat_id" | "get_tag" | "get_tag_link" |
+        "get_ancestors" | "get_post_ancestors" | "term_description" | "category_description" | "tag_description" => {}
+        _ => return .None
+    }
+    vm.ensure_catalog()
+    let a=args.at(0)
+    let b=args.at(1)
+    if name=="get_ancestors" { return .Some(vm.term_parents(number(a.data),b.data,args.at(2).data)?) }
+    if name=="get_post_ancestors" { return .Some(vm.term_parents(vm.post_id(a),"","post_type")?) }
+    let by=name=="get_term_by"
+    if name.ends_with("_description") {
+        let key=if a.truth() { a.clone() } else { uint(vm.archive.object_id) }
+        let term=vm.term_object(key,"term_id","")?
+        if !term.truth() { return .Some(text("")) }
+        let item=vm.deref(term)
+        let description=if item.str_at("description").is_empty() { "" } else { paragraphs(item.str_at("description")) }
+        let value=vm.apply("term_description",arr([text(description),item.get("term_id"),item.get("taxonomy"),text("display")]),true)?
+        return .Some(value)
+    }
+    let key=if by || name=="get_term_field" { b.clone() } else { a.clone() }
+    let tax=if by || name=="get_term_field" { args.at(2).php_string() } else { b.php_string() }
+    let output=if by { args.at(3).data } else { args.at(2).data }
+    if name.starts_with("get_cat") || name.starts_with("get_tag") {
+        tax=if name.starts_with("get_tag") { "post_tag" } else { "category" }
+        output=b.data.clone()
+    }
+    if !tax.is_empty() && !vm.get_global("wp_taxonomies").has(tax) {
+        if by { return .Some(boolean(false)) }
+        return .Some(vm.registration_error("invalid_taxonomy","Unknown taxonomy."))
+    }
+    let field=if by { a.data.clone() }
+        else if name=="get_category_by_slug" || (key.kind is .Text && (name=="get_term_link" || name=="term_exists")) { "slug" }
+        else if name=="get_cat_id" { "name" } else { "term_id" }
+    let value=vm.term_object(key,field,tax)?
+    if name=="term_exists" {
+        if !value.truth() && key.kind is .Text { value=vm.term_object(key,"name",tax)? }
+        if !value.truth() { return .Some(null()) }
+        let item=vm.deref(value)
+        if args.items.len()>=3 && args.at(2).int()!=item.get("parent").int() { return .Some(null()) }
+        if tax.is_empty() { return .Some(text(item.str_at("term_id"))) }
+        return .Some(obj([("term_id",text(item.str_at("term_id"))),("term_taxonomy_id",text(item.str_at("term_taxonomy_id")))]).php_array())
+    }
+    if name=="get_cat_id" { return .Some(uint(number(vm.deref(value).str_at("term_id")))) }
+    if !value.truth() {
+        if name.ends_with("_link") { return .Some(vm.registration_error("invalid_term","Term not found.")) }
+        return .Some(if by || name=="get_category_by_slug" { boolean(false) } else { null() })
+    }
+    tax=vm.deref(value).str_at("taxonomy")
+    value=vm.apply("get_term",arr([value,text(tax)]),true)?
+    value=vm.apply("get_$tax",arr([value,text(tax)]),true)?
+    if vm.is_a(value,"WP_Error") { return .Some(value) }
+    if name.ends_with("_link") { return .Some(vm.term_address(value)?) }
+    if name=="get_term_field" { return .Some(vm.deref(value).get(a.data)) }
+    if output=="ARRAY_A" { return .Some(vm.deref(value).php_array()) }
+    if output=="ARRAY_N" { return .Some(arr(vm.deref(value).items.clone())) }
+    .Some(value)
+}
+
+test "term lookups preserve taxonomy ids and traverse parents without rereading primed terms" {
+    provide { std.sys.Host } {
+        let tmp=std.r#test.TempDir.with_prefix("bp-catalog")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let cfg=Config {sqlite:"${tmp.path()}/site.sqlite",prefix:"journal_",writable:true,demo_password:"example for tests",url:"http://journal.test"}
+        prepare_demo(cfg)?
+        provide { PluginTransport.Offline, SQLite(cfg) } {
+            let _=Db.query("INSERT INTO journal_terms(term_id,name,slug,term_group) VALUES(28,'Rain','rain',0)",[])?
+            let _=Db.query("INSERT INTO journal_term_taxonomy(term_taxonomy_id,term_id,taxonomy,description,parent,count) VALUES(31,28,'category','Weather',1,1)",[])?
+            let vm=Machine.for_site(Site.load(cfg)?,Request {},cfg)
+            let result=vm.run_source(r#"<?php
+                _prime_term_caches([28]);
+                $before=get_num_queries();
+                $t=get_term(28);
+                $reused=get_num_queries()===$before;
+                $t->name='Changed';
+                $v=get_term_by('term_taxonomy_id',31);
+                return [$reused,get_term(28)->name,get_term(28,'post_tag'),$v->term_taxonomy_id,
+                    get_ancestors(28,'category'),term_exists('rain','category'),get_term_field('slug',28),
+                    strip_tags(trim(term_description(28))),get_category_by_slug('missing'),
+                    get_term_link($v),get_term_by('name','Rain','category','ARRAY_A')['parent']];
+            "#,"queries.php")?
+            assert result.json()==r#"[true,"Rain",null,31,[1],{"term_id":"28","term_taxonomy_id":"31"},"rain","Weather",false,"http://journal.test/category/field-notes/rain/",1]"#
+        }
+    }
+}

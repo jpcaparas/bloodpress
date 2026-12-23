@@ -125,6 +125,8 @@ pub fn Machine.object_terms_api(mut vm: Machine, name: str, args: Val) -> Option
     let terms=if name.contains("_post_") && raw.kind is .Text { strings(raw.data.split(",")) } else { raw.php_array() }
     if categories && !raw.truth() { terms=arr([uint(number(vm.site.option("default_category")))]) }
     let (ids,old)=store_object_terms(id,terms,tax,append,remove) ?? return .Some(vm.registration_error("db_error","Unable to assign terms."))
+    vm.forget_cache("${tax}_relationships","$id")
+    let _=vm.cache_touch("terms")
     if remove {
         let _=vm.apply("deleted_term_relationships",arr([uint(id),ids.clone(),text(tax)]),false)?
         return .Some(boolean(!ids.items.is_empty()))

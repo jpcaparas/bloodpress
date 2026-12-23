@@ -211,8 +211,10 @@ pub fn Machine.cms_api(mut vm: Machine, name: str, args: Val) -> Val needs { Php
             if vm.loop_api(name,args)? is .Some(value) { return value }
             if vm.time_api(name,args) is .Some(value) { return value }
             if vm.presentation_api(name,args)? is .Some(value) { return value }
+            if vm.object_cache_api(name,args)? is .Some(value) { return value }
             if vm.metadata_api(name,args)? is .Some(value) { return value }
             if vm.user_api(name,args)? is .Some(value) { return value }
+            if vm.term_lookup_api(name,args)? is .Some(value) { return value }
             if vm.term_api(name,args)? is .Some(value) { return value }
             if vm.comments_api(name,args)? is .Some(value) { return value }
             if vm.rest_api(name,args) is .Some(value) { return value }
