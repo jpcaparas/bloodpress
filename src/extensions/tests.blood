@@ -29,6 +29,13 @@ test "a plugin activation and a theme selection survive new requests" {
         provide { PluginTransport.Offline, SQLite(cfg) } {
             let site = Site.load(cfg)?
             let vm = Machine.for_site(site,Request {},cfg)
+            let account=vm.run_source(r#"<?php
+                $editor=get_user_by("login","editor");
+                return [$editor->ID,get_user_by("id","1")->user_login,
+                    get_user_by("slug",$editor->user_nicename)->ID,email_exists($editor->user_email),
+                    username_exists("absent"),get_user_by("invalid","editor")];
+            "#,"lookup.php")?
+            assert account.json()==r#"[1,"editor",1,1,false,false]"#
             let installed = plugins(site,cfg.content)
             assert installed.len() == 1
             vm.plugin_status(installed[0].key,true)?

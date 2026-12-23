@@ -26,11 +26,19 @@ pub fn Machine.user_api(mut vm: Machine, name: str, args: Val) -> Option<Val> ne
             }
             if name.starts_with("the_") { vm.echo_text(label)? } else { text(label) }
         }
-        "wp_get_current_user" | "get_userdata" => {
-            let id = if name=="wp_get_current_user" { vm.req.user_id } else { number(a.data) }
-            let found: Option<User> = if id > 0 { get_user(id) ?? fail vm.error("Could not read user") } else { .None }
-            if name == "get_userdata" && found.is_none() { return .Some(boolean(false)) }
+        "username_exists" | "email_exists" => {
+            let field=if name=="username_exists" { "login" } else { "email" }
+            let found=find_account(field,a.php_string()) ?? fail vm.error("Could not look up account")
+            let id=if found is .Some(user) { uint(user.id) } else { boolean(false) }
+            vm.apply(name,arr([id,a]),true)?
+        }
+        "wp_get_current_user" | "get_userdata" | "get_user_by" => {
+            let uid=if name=="wp_get_current_user" { vm.req.user_id } else { number(a.data) }
+            let found: Option<User> = if name=="get_user_by" { find_account(a.php_string(),b.php_string()) ?? fail vm.error("Could not read user") }
+                else if uid > 0 { get_user(uid) ?? fail vm.error("Could not read user") } else { .None }
+            if name!="wp_get_current_user" && found.is_none() { return .Some(boolean(false)) }
             let user = found ?? User {}
+            let id=user.id
             let data = user.php_fields()
             let roles = if id > 0 { user_membership(vm.site,id) ?? fail vm.error("Could not read roles") } else { Membership {} }
             data.put("data",vm.instance("stdClass",user.php_fields()))

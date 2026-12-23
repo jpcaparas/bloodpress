@@ -29,6 +29,23 @@ pub fn get_user(id: u64) -> Option<User> needs { Db } fails { DbError } {
     .Some(User.from_row(rows[0])?)
 }
 
+pub fn find_account(field: str, value: str) -> Option<User> needs { Db } fails { DbError } {
+    if value.is_empty() { return .None }
+    if field.eq_ignore_ascii_case("id") {
+        if !digits(value) || number(value)==0 { return .None }
+        return get_user(number(value))?
+    }
+    let column=match field {
+        "login" => "user_login"
+        "slug" => "user_nicename"
+        "email" => "user_email"
+        _ => return .None
+    }
+    let rows=query("SELECT $USER_FIELDS FROM ${user_source(Db.prefix())} WHERE LOWER(u.$column)=LOWER(?) ORDER BY u.ID LIMIT 1",[value.clone()])?
+    if rows.is_empty() { return .None }
+    .Some(User.from_row(rows[0])?)
+}
+
 pub fn User.link(user: User, site: Site) -> str {
     if site.pattern.is_empty() { return "${site.home}/?author=${user.id}" }
     let tail = if site.pattern.ends_with("/") { "/" } else { "" }
