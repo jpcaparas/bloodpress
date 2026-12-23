@@ -1,6 +1,6 @@
 # Bloodpress parity
 
-**197 passed, 20 failed** across 217 paired requests.
+**229 passed, 17 failed** across 246 paired requests.
 
 Both servers receive the same method, path, query, supplied headers and body. Redirects stay visible. Each row compares status, Content-Type and Location. Transport ends there. Title compares the HTML title, with a content marker when indicated. Exact compares the UTF-8 body. REST checks Allow, pagination, robots, nosniff, Link, Vary and CORS headers. JSON compares the entire decoded body, including error messages, ignoring object order. HEAD checks for empty bodies. Differences show reference first and the first divergent JSON path where applicable.
 
@@ -16,6 +16,12 @@ These rows are a sample. They do not certify complete route or schema coverage, 
 |---|---|---|---|
 | pass | `GET /` | title |  |
 | pass | `GET /oracle/site/2026/12/23/hello-world/` | title + marker |  |
+| pass | `GET /2026/` | title + marker |  |
+| pass | `GET /2026/12/` | title + marker |  |
+| pass | `GET /2026/12/23/` | title + marker |  |
+| pass | `GET /?m=202612` | transport |  |
+| pass | `GET /?year=2026&monthnum=12&day=23` | transport |  |
+| pass | `GET /2026/12/23/page/999/` | transport |  |
 | pass | `GET /oracle/site/sample-page/` | title + marker |  |
 | pass | `GET /?p=1` | transport |  |
 | pass | `GET /?page_id=2` | transport |  |
@@ -25,10 +31,10 @@ These rows are a sample. They do not certify complete route or schema coverage, 
 | pass | `GET /?s=%27%25%5F` | transport |  |
 | pass | `GET /?s=%F0%9F%8C%BF` | transport |  |
 | pass | `GET /?s=%3Cscript%3E` | transport |  |
-| FAIL | `GET /wrong/hello-world/` | transport | HTTP 301 vs 404, Location |
+| pass | `GET /wrong/hello-world/` | transport |  |
 | pass | `GET /missing-92768/` | transport |  |
-| FAIL | `GET /category/uncategorized/` | transport | HTTP 200 vs 404 |
-| FAIL | `GET /author/admin/` | transport | HTTP 200 vs 404 |
+| pass | `GET /category/uncategorized/` | transport |  |
+| pass | `GET /author/admin/` | transport |  |
 | pass | `GET /page/999/` | transport |  |
 | pass | `GET /wp-admin` | transport |  |
 | pass | `GET /wp-admin/` | transport |  |
@@ -37,6 +43,29 @@ These rows are a sample. They do not certify complete route or schema coverage, 
 | pass | `GET /wp-admin/post-new.php` | transport |  |
 | pass | `GET /wp-login.php` | transport |  |
 | FAIL | `GET /xmlrpc.php` | transport | HTTP 405 vs 404, Content-Type |
+| pass | `GET /?cat=1` | transport |  |
+| pass | `GET /?cat=99999999` | transport |  |
+| pass | `GET /?category_name=uncategorized` | transport |  |
+| pass | `GET /category/uncategorized` | transport |  |
+| pass | `GET /category/uncategorized/page/2/` | transport |  |
+| pass | `GET /category/missing-92768/` | transport |  |
+| pass | `GET /author/missing-92768/` | transport |  |
+| pass | `GET /?author=1` | transport |  |
+| pass | `GET /?author=99999999` | transport |  |
+| pass | `GET /?author_name=admin` | transport |  |
+| pass | `GET /tag/missing-92768/` | transport |  |
+| pass | `GET /?tag=missing-92768` | transport |  |
+| pass | `GET /?name=hello-world` | transport |  |
+| pass | `GET /?pagename=sample-page` | transport |  |
+| pass | `GET /wrong/sample-page/` | transport |  |
+| pass | `GET /hello-world/` | transport |  |
+| pass | `GET /sample-page` | transport |  |
+| pass | `GET /search/hello/` | transport |  |
+| pass | `GET /search/hello/page/2/` | transport |  |
+| pass | `GET /index.php/` | transport |  |
+| pass | `GET /wp-admin/themes.php` | transport |  |
+| pass | `GET /wp-admin/plugins.php` | transport |  |
+| pass | `GET /wp-admin/edit-comments.php` | transport |  |
 | FAIL | `GET /robots.txt` | exact | body |
 | FAIL | `GET /feed/` | exact | HTTP 200 vs 404, Content-Type, body |
 | FAIL | `GET /comments/feed/` | exact | HTTP 200 vs 404, Content-Type, body |

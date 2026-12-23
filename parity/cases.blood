@@ -7,7 +7,19 @@ priv fn public_cases(mut cases: Vec<Case>, base: str, kind: str) needs { http.Cl
     let url = std.url.parse(link) ?? return
     let heading = first.field("title") ?? return
     let marker = heading.str_or("rendered", "") ?? return
-    cases.push(Case { path: url.path.clone(), check: .Document, contains: marker })
+    cases.push(Case { path: url.path.clone(), check: .Document, contains: marker.clone() })
+    if kind != "posts" { return }
+    let date = first.str_or("date","") ?? return
+    if date.len() < 10 || !date.is_ascii() { return }
+    let year = date[0..4].clone()
+    let month = date[5..7].clone()
+    let day = date[8..10].clone()
+    for path in ["/$year/","/$year/$month/","/$year/$month/$day/"] {
+        cases.push(Case {path:path.clone(),check:.Document,contains:marker.clone()})
+    }
+    for path in ["/?m=$year$month","/?year=$year&monthnum=$month&day=$day","/$year/$month/$day/page/999/"] {
+        cases.push(Case {path:path.clone(),check:.Transport})
+    }
 }
 
 pub fn cases_for(base: str) -> Vec<Case> needs { http.Client } {
@@ -16,6 +28,14 @@ pub fn cases_for(base: str) -> Vec<Case> needs { http.Client } {
     public_cases(mut cases, base, "pages")
     for path in ["/?p=1", "/?page_id=2", "/?page_id=3", "/?p=99999999", "/?s=hello", "/?s=%27%25%5F", "/?s=%F0%9F%8C%BF", "/?s=%3Cscript%3E", "/wrong/hello-world/", "/missing-92768/", "/category/uncategorized/", "/author/admin/", "/page/999/", "/wp-admin", "/wp-admin/", "/wp-admin/edit.php", "/wp-admin/edit.php?post_type=page", "/wp-admin/post-new.php", "/wp-login.php", "/xmlrpc.php"] {
         cases.push(Case { path: path.clone(), check: .Transport })
+    }
+    for path in ["/?cat=1","/?cat=99999999","/?category_name=uncategorized","/category/uncategorized",
+        "/category/uncategorized/page/2/","/category/missing-92768/","/author/missing-92768/",
+        "/?author=1","/?author=99999999","/?author_name=admin","/tag/missing-92768/","/?tag=missing-92768",
+        "/?name=hello-world","/?pagename=sample-page","/wrong/sample-page/","/hello-world/","/sample-page",
+        "/search/hello/","/search/hello/page/2/","/index.php/","/wp-admin/themes.php","/wp-admin/plugins.php",
+        "/wp-admin/edit-comments.php"] {
+        cases.push(Case {path:path.clone(),check:.Transport})
     }
     for path in ["/robots.txt", "/feed/", "/comments/feed/", "/wp-sitemap.xml", "/wp-sitemap-posts-post-1.xml"] {
         cases.push(Case { path: path.clone(), check: .Exact })
