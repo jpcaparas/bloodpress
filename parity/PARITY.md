@@ -1,6 +1,6 @@
 # Bloodpress parity
 
-**188 passed, 20 failed** across 208 paired requests.
+**197 passed, 20 failed** across 217 paired requests.
 
 Both servers receive the same method, path, query, supplied headers and body. Redirects stay visible. Each row compares status, Content-Type and Location. Transport ends there. Title compares the HTML title, with a content marker when indicated. Exact compares the UTF-8 body. REST checks Allow, pagination, robots, nosniff, Link, Vary and CORS headers. JSON compares the entire decoded body, including error messages, ignoring object order. HEAD checks for empty bodies. Differences show reference first and the first divergent JSON path where applicable.
 
@@ -167,6 +167,14 @@ These rows are a sample. They do not certify complete route or schema coverage, 
 | pass | `GET /wp-json/wp/v2/comments?search=Hi` | REST JSON |  |
 | pass | `GET /wp-json/wp/v2/comments?context=embed` | REST JSON |  |
 | pass | `GET /wp-json/wp/v2/comments?context=edit` | REST JSON |  |
+| pass | `GET /wp-json/wp/v2/comments/1?context=edit` | REST JSON |  |
+| pass | `GET /wp-json/wp/v2/comments?status%5B%5D=hold` | REST JSON |  |
+| pass | `GET /wp-json/wp/v2/comments?post=x` | REST JSON |  |
+| pass | `GET /wp-json/wp/v2/comments?post=99999999` | REST JSON |  |
+| pass | `GET /wp-json/wp/v2/comments?author_email=invalid` | REST JSON |  |
+| pass | `GET /wp-json/wp/v2/comments?orderby=bad` | REST JSON |  |
+| pass | `GET /wp-json/wp/v2/comments?type=note` | REST JSON |  |
+| pass | `GET /wp-json/wp/v2/comments?status=all&context=edit` | REST JSON |  |
 | pass | `GET /wp-json/wp/v2/users/0` | REST JSON |  |
 | pass | `GET /wp-json/wp/v2/users?roles=editor` | REST JSON |  |
 | pass | `GET /wp-json/wp/v2/users?context=edit` | REST JSON |  |
@@ -206,6 +214,7 @@ These rows are a sample. They do not certify complete route or schema coverage, 
 | pass | `POST /wp-json/wp/v2/pages/2 {}` | REST JSON |  |
 | pass | `POST /wp-json/wp/v2/pages/3 {}` | REST JSON |  |
 | pass | `POST /wp-json/wp/v2/posts/99999999 {}` | REST JSON |  |
+| pass | `POST /wp-json/wp/v2/comments {}` | REST JSON |  |
 | pass | `POST /wp-json/wp/v2/posts/1/autosaves {}` | REST JSON |  |
 | pass | `DELETE /wp-json/wp/v2/posts/99999999` | REST JSON |  |
 | pass | `DELETE /wp-json/wp/v2/pages/99999999` | REST JSON |  |

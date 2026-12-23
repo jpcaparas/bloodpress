@@ -47,7 +47,9 @@ pub fn cases_for(base: str) -> Vec<Case> needs { http.Client } {
         "posts?include%5B%5D=1&include%5B%5D=99", "posts?after=2021-01-01T00:00:00Z&_fields=id",
         "posts?_fields=id,_links.self", "posts?context=embed&_fields=id,slug", "posts?_envelope=1", "posts/1?_envelope=1", "navigation?context=embed", "navigation?context=edit",
         "comments/0", "comments?post=3", "comments?type=pingback", "comments?author=1", "comments?search=Hi",
-        "comments?context=embed", "comments?context=edit", "users/0", "users?roles=editor", "users?context=edit",
+        "comments?context=embed", "comments?context=edit", "comments/1?context=edit",
+        "comments?status%5B%5D=hold", "comments?post=x", "comments?post=99999999", "comments?author_email=invalid",
+        "comments?orderby=bad", "comments?type=note", "comments?status=all&context=edit", "users/0", "users?roles=editor", "users?context=edit",
         "users?context=embed", "users?who=authors", "categories?post=1", "categories?context=embed",
         "categories/1?context=edit", "search?type=bad", "search?type=post-format", "types/attachment",
         "types/post?context=embed", "types/missing", "statuses/draft", "statuses/missing", "statuses?context=embed",
@@ -60,7 +62,7 @@ pub fn cases_for(base: str) -> Vec<Case> needs { http.Client } {
     for route in ["posts", "posts/1", "pages", "comments", "users", "settings"] {
         cases.push(Case { path: "/wp-json/wp/v2/$route", method: .Options })
     }
-    for route in ["posts", "pages", "posts/1", "pages/2", "pages/3", "posts/99999999"] {
+    for route in ["posts", "pages", "posts/1", "pages/2", "pages/3", "posts/99999999", "comments"] {
         cases.push(Case { path: "/wp-json/wp/v2/$route", method: .Post, body: "{}" })
     }
     cases.push(Case { path: "/wp-json/wp/v2/posts/1/autosaves", method: .Post, body: "{}" })
