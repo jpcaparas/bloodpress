@@ -1,0 +1,174 @@
+namespace bloodpress
+
+/// Split a column or index list at depth zero. Enum members, dimensions
+/// and quoted defaults can all contain commas of their own.
+priv fn ddl_parts(input: str) -> Option<Vec<str>> {
+    let out: Vec<str>=[]
+    let i: u64=0
+    let start: u64=0
+    let depth: u64=0
+    while i<input.len() {
+        let c=input.byte(i)
+        if c==39 || c==96 || c==34 {
+            let delim=c
+            i+=1
+            while i<input.len() && input.byte(i)!=delim { i+=1 }
+            if i>=input.len() { return .None }
+        } else if c==40 { depth+=1 }
+        else if c==41 { if depth==0 { return .None }; depth-=1 }
+        else if c==44 && depth==0 { out.push(input[start..i].trim().clone()); start=i+1 }
+        i+=1
+    }
+    if depth!=0 { return .None }
+    out.push(input[start..input.len()].trim().clone())
+    .Some(out)
+}
+
+priv fn ddl_name(raw: str) -> Option<str> from {} {
+    let name=php_trim(raw," `\"",true,true)
+    if !identifier(name) { return .None }
+    .Some(name.clone())
+}
+
+priv fn ddl_index_fields(part: str) -> Option<Vec<str>> {
+    let start=part.find("(") ?? return .None
+    let end=std.text.rfind(part,")") ?? return .None
+    if start>=end { return .None }
+    let names: Vec<str>=[]
+    for column in (ddl_parts(part[start+1..end]) ?? return .None) {
+        let stop=column.find("(") ?? (column.find(" ") ?? column.len())
+        let key=ddl_name(column[0..stop].clone()) ?? return .None
+        names.push("`$key`")
+    }
+    .Some(names)
+}
+
+priv fn sqlite_table_sql(statement: str) -> Option<Vec<str>> needs { Db } {
+    let open=statement.find("(") ?? return .None
+    let end=std.text.rfind(statement,")") ?? return .None
+    if open>=end { return .None }
+    let header=statement[0..open].trim()
+    let last=std.text.rfind(header," ") ?? return .None
+    let table=ddl_name(header[last+1..header.len()].clone()) ?? return .None
+    if !table.starts_with(Db.prefix()) { return .None }
+    let definitions=ddl_parts(statement[open+1..end]) ?? return .None
+    let columns: Vec<str>=[]
+    let indexes: Vec<str>=[]
+    let primary: Vec<str>=[]
+    let auto=""
+    for raw in definitions {
+        let part=raw.clone()
+        let upper=std.text.upper(part)
+        if upper.starts_with("PRIMARY KEY") {
+            primary=ddl_index_fields(part.clone()) ?? return .None
+            continue
+        }
+        if upper.starts_with("KEY ") || upper.starts_with("INDEX ") || upper.starts_with("UNIQUE ") || upper.starts_with("UNIQUE(") {
+            let keys=ddl_index_fields(part.clone()) ?? return .None
+            let fields=std.text.join(keys,",")
+            if upper.starts_with("UNIQUE") { columns.push("UNIQUE ($fields)") }
+            else {
+                let start=part.find("(") ?? return .None
+                let name=ddl_name(part[(part.find(" ") ?? 0)..start].clone()) ?? return .None
+                indexes.push("CREATE INDEX IF NOT EXISTS `${table}_$name` ON `$table` ($fields)")
+            }
+            continue
+        }
+        let split=part.find(" ") ?? return .None
+        let key=ddl_name(part[0..split].clone()) ?? return .None
+        let quoted="`$key`"
+        let body=part[split+1..part.len()].trim()
+        let type_end=body.find(" ") ?? body.len()
+        let open_type=body.find("(") ?? body.len()
+        if open_type<type_end { type_end=(body.find(")") ?? return .None)+1 }
+        let base=std.text.upper(body[0..std.num.min(open_type,type_end)])
+        let suffix=body[type_end..body.len()].trim()
+        if std.text.upper(suffix).starts_with("UNSIGNED") { suffix=suffix[8..suffix.len()].trim().clone() }
+        if upper.contains(" AUTO_INCREMENT") {
+            if !auto.is_empty() { return .None }
+            auto=quoted.clone()
+            columns.push("$quoted INTEGER PRIMARY KEY AUTOINCREMENT")
+            continue
+        }
+        let mapped=match base {
+            "BIGINT" | "INT" | "SMALLINT" | "TINYINT" | "MEDIUMINT" | "BOOL" | "BOOLEAN" => "INTEGER"
+            "LONGTEXT" | "MEDIUMTEXT" | "TINYTEXT" | "ENUM" | "SET" | "JSON" => "TEXT"
+            "LONGBLOB" | "MEDIUMBLOB" | "TINYBLOB" | "BINARY" | "VARBINARY" => "BLOB"
+            _ => body[0..type_end].clone()
+        }
+        let line="$quoted $mapped $suffix"
+        if base=="ENUM" { line.push(" CHECK ($quoted IN ${body[open_type..type_end]})") }
+        columns.push(line)
+    }
+    if !primary.is_empty() {
+        if auto.is_empty() { columns.push("PRIMARY KEY (${std.text.join(primary,",")})") }
+        else if primary.len()!=1 || primary[0]!=auto { return .None }
+    }
+    let create=if std.text.upper(header).contains(" IF NOT EXISTS ") { "CREATE TABLE IF NOT EXISTS" } else { "CREATE TABLE" }
+    let statements: Vec<str>=["$create `$table` (${std.text.join(columns,", ")})"]
+    for idx in indexes { statements.push(idx.clone()) }
+    .Some(statements)
+}
+
+pub fn plugin_schema_query(sql: PluginSQL) -> Table needs { Db } fails { DbError } {
+    let upper=std.text.upper(sql.statement)
+    if upper.starts_with("SHOW TABLES") {
+        let select="SELECT name FROM sqlite_master WHERE type='table'"
+        if upper.ends_with(" LIKE ?") { select.push(" AND name LIKE ?") }
+        return Db.query("$select ORDER BY name",sql.bindings)?
+    }
+    if upper.starts_with("SHOW CREATE TABLE ") {
+        let name=ddl_name(sql.statement[18..sql.statement.len()].clone()) ?? fail DbError.Parameters
+        return Db.query("SELECT name,sql FROM sqlite_master WHERE type='table' AND name=?",[name])?
+    }
+    if upper.starts_with("DESCRIBE ") || upper.starts_with("DESC ") || upper.starts_with("SHOW COLUMNS FROM ") {
+        let at=std.text.rfind(sql.statement," ") ?? fail DbError.Parameters
+        let name=ddl_name(sql.statement[at+1..sql.statement.len()].clone()) ?? fail DbError.Parameters
+        let table=Db.query("PRAGMA table_info(`$name`)",[])?
+        let result=Table {columns:["Field","Type","Null","Key","Default","Extra"]}
+        for row in table.rows {
+            if row.len()<6 { continue }
+            result.rows.push([row[1].clone(),row[2].clone(),if row[3]=="1" { "NO" } else { "YES" },
+                if row[5]!="0" { "PRI" } else { "" },row[4].clone(),""])
+        }
+        return result
+    }
+    if upper.starts_with("CREATE TABLE ") {
+        let statements=sqlite_table_sql(sql.statement) ?? fail DbError.Parameters
+        begin_write()?
+        errdefer rollback_write()
+        for clause in statements { let _=Db.query(clause,[])? }
+        commit_write()?
+        return Table {}
+    }
+    Db.query(sql.statement,sql.bindings)?
+}
+
+test "plugin DDL maps generated keys, typed defaults and scoped indexes into SQLite" {
+    provide { std.sys.Host } {
+        let tmp=std.r#test.TempDir.with_prefix("bp-schema")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let cfg=Config {sqlite:"${tmp.path()}/db.sqlite",prefix:"pub_",writable:true}
+        provide { SQLite(cfg) } {
+            let vm=Machine.for_site(Site {},Request {},cfg)
+            let state=vm.run_source(r#"<?php
+                global $wpdb;
+                $sql="CREATE TABLE IF NOT EXISTS `pub_cards` (
+                 `id` int(10) unsigned NOT NULL AUTO_INCREMENT,
+                 `state` enum('open','closed') NOT NULL DEFAULT 'open',
+                 `name` MEDIUMTEXT NOT NULL,
+                 `updated` datetime NOT NULL DEFAULT '2024-05-01 09:00:00',
+                 PRIMARY KEY (`id`), KEY `by_name` (`name`(190))
+                ) ENGINE=InnoDB DEFAULT CHARACTER SET utf8mb4";
+                $first=$wpdb->query($sql);
+                $second=$wpdb->query($sql);
+                $count=$wpdb->query($wpdb->prepare("SHOW TABLES LIKE %s","pub_cards"));
+                $n=$wpdb->insert('pub_cards',['name'=>'Rowan']);
+                $data=$wpdb->get_row("SELECT id,state,updated FROM pub_cards",ARRAY_N);
+                $indexes=$wpdb->get_col("SELECT name FROM sqlite_master WHERE type='index' AND tbl_name='pub_cards'");
+                return [$first,$second,$count,$n,$data,$indexes];
+            "#,"tables.php")?
+            assert state.json()==r#"[true,true,1,1,["1","open","2024-05-01 09:00:00"],["pub_cards_by_name"]]"#
+        }
+    }
+}

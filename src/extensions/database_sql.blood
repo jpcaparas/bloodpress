@@ -135,6 +135,9 @@ pub fn plugin_sql(source: str, sqlite: bool) -> Option<PluginSQL> {
             if c==96 {
                 if literal.contains("?") { return .None }
                 result.statement.push(sql[i..end])
+            } else if result.command=="CREATE" || result.command=="ALTER" {
+                let escaped=if sqlite { literal.replace("'","''") } else { sql_escape(literal) }
+                result.statement.push("'$escaped'")
             } else {
                 result.statement.push("?")
                 result.bindings.push(literal)
@@ -157,7 +160,8 @@ pub fn plugin_sql(source: str, sqlite: bool) -> Option<PluginSQL> {
                     result.count_query=result.statement.trim().clone()
                     result.count_params=result.bindings.len()
                 }
-                if sqlite && word.eq_ignore_ascii_case("RAND") && i<sql.len() && sql.byte(i)==40 { result.statement.push("RANDOM") }
+                if sqlite && word.eq_ignore_ascii_case("NOW") && sql[i..sql.len()].starts_with("()") { result.statement.push("CURRENT_TIMESTAMP"); i+=2 }
+                else if sqlite && word.eq_ignore_ascii_case("RAND") && i<sql.len() && sql.byte(i)==40 { result.statement.push("RANDOM") }
                 else { result.statement.push(word) }
             }
             continue
