@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Bloodpress component checks</title>
+<output>Running component checks</output>
+<main></main>
+<aside></aside>
+<script src="../../assets/element.js"></script>
+<script>
+"use strict";
+(async()=>{
+  const {createElement:h,createContext,useContext,useState,useEffect,useRef,useLayoutEffect,
+    createRoot,createPortal,Component,Fragment,createInterpolateElement,renderToString}=wp.element;
+  const assert=(ok,reason)=>{if (!ok) throw new Error(reason);};
+  const host=document.querySelector("main"), outside=document.querySelector("aside");
+  const root=createRoot(host), Theme=createContext("warm");
+  const effects=[];
+  const update=()=>new Promise(resolve=>setTimeout(resolve,0));
+  class More extends Component {
+    state={count:0};
+    componentDidMount(){effects.push("mounted");}
+    componentWillUnmount(){effects.push("removed");}
+    render(){
+      return h("button",{onClick:()=>this.setState(({count})=>({count:count+1}))},this.state.count);
+    }
+  }
+  function Title() {
+    const [name,rename]=useState("Hello");
+    const el=useRef();
+    const theme=useContext(Theme);
+    useLayoutEffect(()=>el.current.focus(),[]);
+    useEffect(()=>{
+      effects.push(name);
+      return ()=>effects.push("left "+name);
+    },[name]);
+    return h(Fragment,null,
+      h("input",{ref:el,value:name,onChange:e=>rename(e.target.value)}),
+      createPortal(h("label",null,theme+" "+name),outside));
+  }
+  const view=ids=>h(Theme.Provider,{value:"cool"},h(Title),ids.map(key=>h(More,{key})));
+  root.render(view(["a","b"]));
+  await update();
+  const first=host.querySelector("button"), field=host.querySelector("input");
+  assert(document.activeElement===field,"Layout effect received attached ref");
+  field.value="Post";
+  field.dispatchEvent(new InputEvent("input",{bubbles:true}));
+  await update();
+  assert(document.activeElement===field && field.value==="Post","Input retained focus and value");
+  assert(outside.textContent==="cool Post","Context crossed portal");
+  first.click();
+  first.click();
+  await update();
+  root.render(view(["b","a"]));
+  assert(host.querySelectorAll("button")[1]===first && first.textContent==="2","Keyed class state and batched updates");
+  assert(renderToString(createInterpolateElement("A <b>title</b> & <i>",{b:h("strong")}))===
+    "A <strong>title</strong> &amp; &lt;i&gt;","Interpolation escapes unknown markup");
+  root.unmount();
+  assert(!host.hasChildNodes() && !outside.hasChildNodes(),"Unmount portal and root");
+  assert(effects.join("|")==="mounted|mounted|Hello|left Hello|Post|left Post|removed|removed",
+    "Each effect cleans up exactly once. Observed "+effects.join("|"));
+  document.querySelector("output").textContent="Component checks passed.";
+  document.documentElement.dataset.complete="yes";
+})();
+</script>
+</html>
