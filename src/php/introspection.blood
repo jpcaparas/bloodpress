@@ -18,6 +18,12 @@ pub fn native_class(name: str) -> bool {
 /// Keep in sync with the native PHP and site dispatchers.
 pub fn intrinsic(name: str) -> bool {
     match name {
+        "get_home_path" | "insert_with_markers" | "extract_from_markers" => true
+        "wp_remote_request" | "wp_remote_get" | "wp_remote_post" | "wp_remote_head" => true
+        "wp_safe_remote_request" | "wp_safe_remote_get" | "wp_safe_remote_post" | "wp_safe_remote_head" => true
+        "wp_remote_retrieve_response_code" | "wp_remote_retrieve_response_message" | "wp_remote_retrieve_body" | "wp_remote_retrieve_header" => true
+        "wp_remote_retrieve_headers" | "wp_remote_retrieve_cookies" | "wp_remote_retrieve_cookie" | "wp_remote_retrieve_cookie_value" => true
+        "wp_http_supports" | "wp_http_validate_url" | "_wp_http_get_object" => true
         "get_post_datetime" | "get_post_timestamp" | "get_post_time" | "get_post_modified_time" => true
         "date_create" | "date_create_immutable" | "date_format" | "date_timestamp_get" => true
         "current_datetime" | "get_plugin_updates" | "get_plugins" | "get_mu_plugins" => true

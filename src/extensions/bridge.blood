@@ -181,6 +181,7 @@ pub fn Machine.cms_api(mut vm: Machine, name: str, args: Val) -> Val needs { Php
             if vm.mail_api(name,args)? is .Some(value) { return value }
             if vm.meta_box_api(name,args)? is .Some(value) { return value }
             if vm.datetime_api(name,args)? is .Some(value) { return value }
+            if vm.remote_api(name,args)? is .Some(value) { return value }
             if vm.block_api(name,args)? is .Some(value) { return value }
             if vm.preference_api(name,args)? is .Some(value) { return value }
             if vm.theme_setup_api(name,args) is .Some(value) { return value }

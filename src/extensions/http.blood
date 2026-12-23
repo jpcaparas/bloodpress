@@ -1,0 +1,292 @@
+namespace bloodpress
+
+pub layer PluginTransport.Live: PluginTransport needs { std.sys.Net, std.sys.Clock, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, std.sys.Dns } {
+    fn send(origins: str, request: http.ClientRequest) -> Option<http.ClientResponse> {
+        let url=std.url.parse(request.url) ?? return .None
+        if !http_origin_allowed(origins,url) { return .None }
+        let config=http.ClientFetchConfig {allow_http:url.scheme=="http",allow_private_ips:url.host=="127.0.0.1" || url.host=="[::1]" || url.host=="localhost"}
+        provide { http.DnsLookup, http.ClientFetch(config) } {
+            .Some(http.Client.execute(request) ?? return .None)
+        }
+    }
+}
+
+priv fn remote_method(name: str) -> Option<http.Method> {
+    match std.text.upper(name) {
+        "GET" => .Some(.Get)
+        "POST" => .Some(.Post)
+        "HEAD" => .Some(.Head)
+        "PATCH" => .Some(.Patch)
+        "OPTIONS" => .Some(.Options)
+        "PUT" => .Some(.Put)
+        "DELETE" => .Some(.Delete)
+        _ => .None
+    }
+}
+
+priv fn http_origin_allowed(origins: str, dest: std.url.Url) -> bool {
+    if !dest.userinfo.is_empty() || dest.host.is_empty() || !(dest.scheme=="http" || dest.scheme=="https") { return false }
+    for entry in origins.split(",") {
+        let url=std.url.parse(entry.trim()) ?? continue
+        if !url.userinfo.is_empty() || url.path!="/" || url.query.is_some() || url.fragment.is_some() { continue }
+        if url.origin()==dest.origin() { return true }
+    }
+    false
+}
+
+priv fn client_headers(options: Val) -> Option<http.ClientHeaders> {
+    let out=http.ClientHeaders.new()
+    let supplied=options.get("headers")
+    for key in supplied.keys {
+        let field=std.text.lower(key)
+        if field=="host" || field=="connection" || field=="transfer-encoding" || field=="content-length" { continue }
+        out.set(key,supplied.str_at(key)) ?? return .None
+    }
+    if !out.contains("user-agent") { out.set("User-Agent",options.str_at("user-agent")) ?? return .None }
+    if options.get("body").kind is .Array && !out.contains("content-type") {
+        out.set("Content-Type","application/x-www-form-urlencoded") ?? return .None
+    }
+    let cookie: Vec<str>=[]
+    let cookies=options.get("cookies")
+    for name in cookies.keys { cookie.push("$name=${cookies.str_at(name)}") }
+    if !cookie.is_empty() { out.set("Cookie",std.text.join(cookie,"; ")) ?? return .None }
+    .Some(out)
+}
+
+priv fn body_bytes(options: Val) -> Vec<u8> {
+    let input=options.get("body")
+    if input.kind is .Array { return text(php_query_string(input,"","&",true)).binary() }
+    input.binary()
+}
+
+/// Local loopbacks use a separate HTTP request and PHP machine on the
+/// current database handle. Waiting for our own worker would deadlock
+/// single-worker servers, including SQLite sites.
+priv fn Machine.local_fetch(vm: Machine, url: std.url.Url, verb: http.Method, headers: http.ClientHeaders, data: [u8], limit: u64) -> Option<http.ClientResponse> needs { PhpHost } {
+    if vm.site.loopback { return .None }
+    let target=url.path.clone()
+    if url.query is .Some(q) { target.push("?$q") }
+    let wire=std.bytes.Bytes.new()
+    let host=std.text.strip_prefix(url.origin(),"${url.scheme}://") ?? return .None
+    wire.push_str("${method_name(verb)} $target HTTP/1.1\r\nHost: $host\r\n")
+    for header in headers.entries() {
+        wire.push_str("${header.name}: ")
+        wire.push_bytes(header.value.view_of())
+        wire.push_str("\r\n")
+    }
+    wire.push_str("Content-Length: ${data.len()}\r\n\r\n")
+    wire.push_bytes(data)
+    let scan=0u64
+    let raw=match http.next_request(wire.view_of(),mut scan,wire.len()) {
+        .Whole { req } => http.Request.from_wire(req,move wire)
+        _ => return .None
+    }
+    let site=vm.site.clone()
+    site.loopback=true
+    let cfg=Config {content:vm.content.clone(),writable:Db.writable(),prefix:Db.prefix(),skip_plugins:vm.skip_plugins,skip_themes:vm.theme.is_empty()}
+    let response=provide { std.sys.Stdio.Null, std.sys.Env.Empty } {
+        if static_asset(url.path,vm.site.assets) is .Some(asset) { asset }
+        else {
+            let keys=vm.signing ?? (signing_keys() ?? return .None)
+            let routes=core_routes() ?? return .None
+            site_request(raw,move site,cfg,routes,keys) ?? return .None
+        }
+    }
+    if response.body.len()>limit { return .None }
+    let out=http.ClientResponse {status:response.status,method:verb,url:url.text.clone()}
+    if !response.content_type.is_empty() { out.headers.set("content-type",response.content_type) ?? return .None }
+    for line in response.headers.split("\r\n") {
+        let pos=line.find(":") ?? continue
+        out.headers.append(line[0..pos].clone(),line[pos+1..].trim().clone()) ?? return .None
+    }
+    if !(verb is .Head) {
+        out.body=match response.body {
+            .Text(body) => text(body).binary()
+            .Bytes(raw_bytes) => raw_bytes.clone()
+            .Empty => []
+        }
+    }
+    .Some(out)
+}
+
+/// The live transport receives only a normalized, operator-approved
+/// origin. Automatic redirects stay disabled. Each hop is checked here.
+priv fn remote_fetch(origins: str, url: std.url.Url, verb: http.Method, headers: http.ClientHeaders, move data: Vec<u8>, limit: u64, ms: u64) -> Option<http.ClientResponse> needs { PluginTransport } {
+    let request=http.ClientRequest {method:verb,url:url.text.clone(),headers:headers.clone(),max_response_bytes:limit,timeout:http.ClientTimeout {total_ms:ms}}
+    if !data.is_empty() { request=request.with_bytes_body(move data) }
+    PluginTransport.send(origins,request)
+}
+
+priv fn remote_response(reply: http.ClientResponse) -> Val {
+    let headers=array()
+    let cookies=array()
+    for h in reply.headers.entries() {
+        let key=std.text.lower(h.name)
+        let value=php_bytes(h.value.view_of())
+        if key=="set-cookie" {
+            let head=value.data.split(";")[0].clone()
+            if (try head.find("=")) is .Ok(pos) {
+                cookies.push(obj([("name",text(head[0..pos].trim())),("value",text(head[pos+1..].clone()))]))
+            }
+        }
+        if headers.has(key) {
+            let items=headers.get(key).php_array()
+            items.push(value)
+            headers.put(key,items)
+        } else { headers.put(key,value) }
+    }
+    let status=obj([("code",uint(reply.status.to_u64())),("message",text(http.reason(reply.status)))]).php_array()
+    obj([("headers",headers),("cookies",cookies),("response",status),("body",php_bytes(reply.body.view_of())),("filename",null())]).php_array()
+}
+
+priv fn Machine.perform_request(mut vm: Machine, target: str, options: Val) -> Val needs { PhpHost } fails { PhpError } {
+    let url=std.url.parse(target) ?? return vm.registration_error("http_request_failed","Invalid URL.")
+    let verb=remote_method(options.str_at("method")) ?? return vm.registration_error("http_request_failed","Invalid request method.")
+    let headers=client_headers(options) ?? return vm.registration_error("http_request_failed","Invalid request headers.")
+    let limit=number(options.str_at("limit_response_size"))
+    if limit==0 || limit>16777216 { limit=16777216 }
+    let ms=(std.num.clamp(options.get("timeout").float(),0.001,60.0)*1000.0).to_u64()
+    let follows=std.num.min(10u64,number(options.str_at("redirection")))
+    let data=body_bytes(options)
+    if data.len()>16777216 { return vm.registration_error("http_request_failed","Request body is too large.") }
+    for i in 0..follows+1 {
+        if !(url.scheme=="http" || url.scheme=="https") || !url.userinfo.is_empty() || url.host.is_empty() {
+            return vm.registration_error("http_request_failed","This URL cannot be requested.")
+        }
+        let reply=if url.origin()==vm.site.origin() {
+            vm.local_fetch(url,verb,headers,data.view_of(),limit)
+        } else if http_origin_allowed(vm.site.http_origins,url) {
+            remote_fetch(vm.site.http_origins,url,verb,headers,data.clone(),limit,ms)
+        } else {
+            return vm.registration_error("http_request_not_executed","This remote origin is disabled for the site.")
+        }
+        let response=reply ?? return vm.registration_error("http_request_failed","The HTTP request did not complete.")
+        let code=response.status
+        let location=response.headers.get("Location") ?? ""
+        if follows==0 || location.is_empty() || !(code==301 || code==302 || code==303 || code==307 || code==308) {
+            let result=remote_response(response)
+            if options.get("stream").truth() {
+                let file=options.str_at("filename")
+                if file.is_empty() || !vm.write_local(file,response.body.view_of(),false) {
+                    return vm.registration_error("http_request_failed","Unable to save the HTTP response.")
+                }
+                result.put("filename",text(file))
+                result.put("body",text(""))
+            }
+            return result
+        }
+        if i==follows { return vm.registration_error("http_request_failed","Redirect limit reached.") }
+        let next=url.resolve(location) ?? return vm.registration_error("http_request_failed","Invalid redirect URL.")
+        if code==303 && !(verb is .Head) || (code==301 || code==302) && verb is .Post {
+            verb=.Get
+            data=[]
+            headers.remove("Content-Type")
+        }
+        if next.origin()!=url.origin() {
+            if !data.is_empty() { return vm.registration_error("http_request_failed","Cannot forward the request body to another origin.") }
+            headers=http.ClientHeaders.new()
+        }
+        url=next
+    }
+    vm.registration_error("http_request_failed","Request stopped.")
+}
+
+pub fn Machine.wp_http_request(mut vm: Machine, method: str, args: Val) -> Val needs { PhpHost } fails { PhpError } {
+    let url=args.at(0).php_string()
+    let headers=array()
+    let defaults=obj([("method",text("GET")),("headers",headers),("timeout",uint(5)),("redirection",uint(if method=="head" { 0 } else { 5 })),
+        ("cookies",array()),("user-agent",text("Bloodpress/0.1")),("blocking",boolean(true)),("body",null()),
+        ("sslverify",boolean(true)),("stream",boolean(false)),("filename",null()),("reject_unsafe_urls",boolean(false))]).php_array()
+    let options=parse_args(args.at(1),defaults)
+    if method!="request" { options.put("method",text(std.text.upper(method))) }
+    if args.at(2).truth() { options.put("reject_unsafe_urls",boolean(true)) }
+    options=vm.apply("http_request_args",arr([options,text(url)]),true)?
+    let pre=vm.apply("pre_http_request",arr([boolean(false),options.clone(),text(url)]),true)?
+    if !(pre.kind is .Bool) || pre.truth() { return pre }
+    let result=vm.perform_request(url,options)?
+    let _=vm.apply("http_api_debug",arr([result.clone(),text("response"),text("WP_Http"),options.clone(),text(url)]),false)?
+    if vm.is_a(result,"WP_Error") { return result }
+    vm.apply("http_response",arr([result,options,text(url)]),true)?
+}
+
+pub fn Machine.remote_api(mut vm: Machine, name: str, args: Val) -> Option<Val> needs { PhpHost } fails { PhpError } {
+    let result=match name {
+        "wp_remote_get" | "wp_remote_head" | "wp_remote_post" | "wp_remote_request" |
+        "wp_safe_remote_get" | "wp_safe_remote_head" | "wp_safe_remote_post" | "wp_safe_remote_request" => {
+            let method=name.split("_")
+            let options=arr([args.at(0),args.at(1),boolean(name.starts_with("wp_safe_"))])
+            vm.wp_http_request(method[method.len()-1],options)?
+        }
+        "_wp_http_get_object" => {
+            if !vm.data.has("client") {
+                let value=vm.instance("WP_Http",object())
+                vm.data.put("client",value)
+            }
+            vm.data.get("client")
+        }
+        "wp_http_supports" => {
+            for ability in args.at(0).items {
+                if ability.data!="ssl" { return .Some(boolean(false)) }
+            }
+            boolean(true)
+        }
+        "wp_http_validate_url" => {
+            let url=std.url.parse(args.at(0).data) ?? return .Some(boolean(false))
+            if !url.userinfo.is_empty() || url.host.is_empty() || url.scheme!="http" && url.scheme!="https" { boolean(false) } else { args.at(0) }
+        }
+        "wp_remote_retrieve_response_code" | "wp_remote_retrieve_response_message" => {
+            let response=args.at(0).get("response")
+            let key=if name.ends_with("_code") { "code" } else { "message" }
+            if response.has(key) { response.get(key) } else { text("") }
+        }
+        "wp_remote_retrieve_body" => if args.at(0).has("body") { args.at(0).get("body") } else { text("") }
+        "wp_remote_retrieve_headers" => if args.at(0).has("headers") { args.at(0).get("headers") } else { array() }
+        "wp_remote_retrieve_header" => {
+            let headers=vm.deref(args.at(0).get("headers"))
+            for key in headers.keys { if key.eq_ignore_ascii_case(args.at(1).data) { return .Some(headers.get(key)) } }
+            text("")
+        }
+        "wp_remote_retrieve_cookies" => args.at(0).get("cookies").php_array()
+        "wp_remote_retrieve_cookie" | "wp_remote_retrieve_cookie_value" => {
+            for cookie in args.at(0).get("cookies").items {
+                let data=vm.deref(cookie)
+                if data.str_at("name")==args.at(1).data {
+                    return .Some(if name.ends_with("_value") { data.get("value") } else { cookie.clone() })
+                }
+            }
+            if name.ends_with("_value") { text("") } else { null() }
+        }
+        _ => return .None
+    }
+    .Some(result)
+}
+
+test "HTTP preflight filters can supply a response and the offline client returns WP_Error" {
+    provide { std.sys.Host, NoSite } {
+        let site=Site {base:"http://site.test",home:"http://site.test"}
+        let vm=Machine.for_site(site,Request {},Config {})
+        let result=vm.run_source(r#"<?php
+            add_filter("pre_http_request",function($previous,$options,$url){
+                if ($url!=="https://publisher.test/search") return $previous;
+                return ["response"=>["code"=>201,"message"=>"Created"],"headers"=>["X-Source"=>"catalogue"],
+                    "body"=>$options["method"]." ".$options["body"]["query"]];
+            },10,3);
+            $page=wp_remote_post("https://publisher.test/search",["body"=>["query"=>"river"]]);
+            $no=wp_remote_get("https://publisher.test/archive");
+            $local=wp_remote_get(home_url("/wp-content/cache/"));
+            return [wp_remote_retrieve_response_code($page),wp_remote_retrieve_response_message($page),
+                wp_remote_retrieve_header($page,"x-source"),wp_remote_retrieve_body($page),
+                is_wp_error($no),wp_remote_retrieve_body($no),wp_remote_retrieve_response_code($local)];
+        "#,"client.php")?
+        assert result.json()==r#"[201,"Created","catalogue","POST river",true,"",404]"#
+    }
+}
+
+test "Outbound HTTP permissions match the configured scheme, host and port" {
+    let allowed="https://publisher.test/, http://localhost:8000"
+    assert http_origin_allowed(allowed,std.url.parse("https://publisher.test/issue")?)
+    assert http_origin_allowed(allowed,std.url.parse("http://localhost:8000/")?)
+    assert !http_origin_allowed(allowed,std.url.parse("https://publisher.test.other.test/issue")?)
+    assert !http_origin_allowed(allowed,std.url.parse("http://publisher.test/issue")?)
+    assert !http_origin_allowed(allowed,std.url.parse("http://localhost:8001/")?)
+}

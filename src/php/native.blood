@@ -5,6 +5,7 @@ pub fn Machine.construct_native(mut vm: Machine, name: str, args: Val) -> Option
     match std.text.lower(name) {
         "arrayiterator" | "arrayobject" => props=array_container_fields(args)
         "wp_admin_bar" => props=obj([("nodes",array())])
+        "wp_http" => ()
         "wp_widget_factory" => props=obj([("widgets",array())])
         "wp_filesystem_direct" => props=obj([("method",text("direct")),("options",args.at(0).php_array())])
         "wp_error" => {
@@ -89,6 +90,9 @@ pub fn Machine.native_method(mut vm: Machine, receiver: Val, class: str, method:
     }
     if class.eq_ignore_ascii_case("DateTime") || class.eq_ignore_ascii_case("DateTimeImmutable") || class.eq_ignore_ascii_case("DateTimeZone") {
         return vm.datetime_method(receiver,class,key,args)?
+    }
+    if class.eq_ignore_ascii_case("WP_Http") && (key=="get" || key=="post" || key=="head" || key=="request") {
+        return vm.wp_http_request(key,args)?
     }
     if class.eq_ignore_ascii_case("Closure") {
         if key=="bind" { return vm.bind_closure(args.at(0),args.at(1),if args.items.len()>2 { args.at(2) } else { text("static") })? }

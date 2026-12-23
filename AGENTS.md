@@ -65,6 +65,11 @@ from loading, set `BP_SKIP_PLUGINS=1` or `BP_SKIP_THEMES=1` while recovering.
   `admin_menu.blood`. Dashboard widgets and plugin tables use
   `meta_boxes.blood` and `list_table.blood`. Update `src/php/introspection.blood` when adding a native function.
   Keep interpreter state scoped to a single request or CLI invocation.
+- `src/extensions/http.blood` handles extension HTTP requests. Same-site
+  requests run locally. To allow remote calls set `BP_HTTP_ORIGINS` to a
+  comma-separated list of trusted origins, including scheme and port.
+  Keep it empty for offline tests and use the `pre_http_request` filter
+  to supply responses. Standalone PHP tests use the offline transport.
 - `src/cron.blood` stores scheduled actions, including future publication.
   `src/cron_runner.blood` claims due jobs in a transaction before calling
   extensions. Use `cron event list` to inspect pending work on a site.

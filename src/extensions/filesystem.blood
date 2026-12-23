@@ -60,6 +60,8 @@ pub fn Machine.direct_files(vm: Machine, key: str, args: Val) -> Val needs { Db,
 
 pub fn Machine.filesystem_api(mut vm: Machine, name: str, args: Val) -> Option<Val> needs { PhpHost } fails { PhpError } {
     let value=match name {
+        "get_home_path" => vm.constants.get("ABSPATH")
+        "insert_with_markers" | "extract_from_markers" => vm.marked_file(name,args)
         "chmod" => boolean(vm.file_mode(args.at(0).php_string(),args.at(1).int()))
         "wp_trigger_error" => {
             if vm.constants.get("WP_DEBUG").truth() {
@@ -120,4 +122,62 @@ test "direct filesystem API writes only in site content and respects read-only m
             assert !vm.run_source("<?php return WP_Filesystem();","readonly.php")?.truth()
         }
     }
+}
+
+/// A marked section is local to its complete opening and closing lines.
+/// Preserve other sections and refuse to replace an unterminated one.
+priv fn marker_bounds(lines: Vec<str>, key: str) -> Option<(u64,u64)> {
+    let inside=lines.len()
+    for pos in 0..lines.len() {
+        let line=lines[pos].trim()
+        if line=="# BEGIN $key" {
+            if inside<lines.len() { return .None }
+            inside=pos
+        } else if line=="# END $key" {
+            if inside==lines.len() { return .None }
+            return .Some((inside,pos))
+        }
+    }
+    if inside!=lines.len() { return .None }
+    .Some((lines.len(),lines.len()))
+}
+
+priv fn Machine.marked_file(vm: Machine, name: str, args: Val) -> Val needs { Db, std.sys.Fs } {
+    let write=name=="insert_with_markers"
+    let failure=if write { boolean(false) } else { array() }
+    let file=args.at(0).php_string()
+    let key=args.at(1).php_string()
+    if key.is_empty() || key.contains("\r") || key.contains("\n") || key.contains("\u{0}") { return failure }
+    let path=vm.local_path(file) ?? return failure
+    let data=""
+    if (std.sys.Fs.exists(path) ?? return failure) {
+        let contents=vm.read_local(path) ?? return failure
+        data=std.text.from_utf8_slice(contents.view_of()) ?? return failure
+    }
+    let ending=if data.contains("\r\n") { "\r\n" } else { "\n" }
+    let lines=data.replace("\r\n","\n").split("\n")
+    if !lines.is_empty() && lines[lines.len()-1].is_empty() { let _=lines.pop() ?? "" }
+    let (start,end)=marker_bounds(lines,key) ?? return failure
+    if !write {
+        let fields=array()
+        if end>start { for i in start+1..end { fields.push(text(lines[i])) } }
+        return fields
+    }
+    let values=args.at(2)
+    let out=""
+    for i in 0..start { out.push(lines[i]); out.push(ending) }
+    out.push("# BEGIN $key$ending")
+    for row in values.php_array().items {
+        out.push(row.php_string())
+        out.push(ending)
+    }
+    out.push("# END $key$ending")
+    if end<lines.len() { for i in end+1..lines.len() { out.push(lines[i]); out.push(ending) } }
+    boolean(out==data || vm.write_local(path,out,false))
+}
+
+test "Marked file changes use complete matching section boundaries" {
+    assert marker_bounds(["before","# BEGIN Sites","one","# END Sites","after"],"Sites")==.Some((1,3))
+    assert marker_bounds(["# BEGIN Sites","one","# END Sites"],"Site")==.Some((3,3))
+    assert marker_bounds(["# BEGIN Sites","one"],"Sites").is_none()
 }

@@ -46,6 +46,7 @@ bin/bloodpress serve
 | BP_SESSION_SECRET | Private random value of 32+ bytes for persistent cookie signing. Defaults to a new key per process. |
 | BP_APPLICATION_PASSWORDS | Set to 1 to enable client credentials on loopback HTTP. The demo enables them by default. HTTPS site URLs enable them automatically. |
 | BP_MAIL_DIR | Private local outbox, off by default. The demo uses data/demo-mail. |
+| BP_HTTP_ORIGINS | Optional comma-separated HTTP or HTTPS origins allowed for server-side extension requests. Empty allows only this site. |
 | BP_CONTENT | Extension and upload directory, wp-content for existing sites or data/demo-content in the demo |
 | BP_SKIP_PLUGINS | Set to 1 to skip startup of installed plugins, including mu-plugins. |
 | BP_SKIP_THEMES | Set to 1 to skip installed theme code and fall back to Folio. |
@@ -159,7 +160,8 @@ The memory counters report Linux process RSS and the high-water mark.
 The PHP environment is per request and does not inherit server secrets.
 Eight of the ten extensions in the plugin checks activated and started on
 SQLite from the CLI. A browser check also reached eight active plugins with
-working native desk screens. Several plugin-specific screens still fail. Akismet's registered widget rendered a saved count. The widget
+working native desk screens. Several plugin-specific screens still fail.
+Akismet's key setup page opened and its widget rendered a saved count. The widget
 factory supports numbered sidebar settings and PHP rendering callbacks.
 The desk supports registered collection links, meta boxes, dashboard
 widgets and suggested privacy policy content. PHP can include supported
@@ -169,6 +171,10 @@ a browser submission. PHP mail uses the local outbox. No delivery takes
 place outside that directory. A PHP list table subclass rendered the saved form and its
 row actions. The dashboard used locally saved metadata, with links for
 uncached remote news. Spam checking still needs work.
+Extension HTTP calls support request and response filters, redirects,
+response headers, cookies, bounded bodies and local file downloads. Each
+external origin needs explicit permission. Local requests run in a fresh
+interpreter without waiting on the listener. Nonblocking calls still wait.
 Query Monitor opened its database panel on signed desk and home views on
 both backends. Enabling `SAVEQUERIES` records statement timings and SQL
 templates for the current request. Bound values stay out of these records. PHP JSON supports flags and serialization callbacks.

@@ -4,6 +4,7 @@ pub fn demo_config(port: u64) -> Config needs { std.sys.Env } {
     Config {
         sqlite: env("BP_DEMO_DB", "data/demo.sqlite")
         content: env("BP_CONTENT", "data/demo-content")
+        http_origins: env("BP_HTTP_ORIGINS","")
         skip_plugins: env("BP_SKIP_PLUGINS","") == "1"
         skip_themes: env("BP_SKIP_THEMES","") == "1"
         writable: true
