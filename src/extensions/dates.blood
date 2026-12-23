@@ -33,6 +33,19 @@ pub fn date_text(sql: str, pattern: str, offset: i64) -> str {
             "n" => "${number(sql[5..7])}"
             "d" => sql[8..10].clone()
             "j" => "$day"
+            "t" => "${std.time.days_in_month(date.year,date.month)}"
+            "L" => if std.time.is_leap(date.year) { "1" } else { "0" }
+            "w" => "${(std.time.days_from_civil(date)+719170)%7}"
+            "N" => "${(std.time.days_from_civil(date)+719169)%7+1}"
+            "z" => {
+                let first=std.time.parse_date("${sql[0..4]}-01-01") ?? return ""
+                "${std.time.days_from_civil(date)-std.time.days_from_civil(first)}"
+            }
+            "u" => "000000"
+            "v" => "000"
+            "I" => "0"
+            "T" | "e" => if offset==0 { "UTC" } else { "$sign$hh:$mm" }
+            "p" => if offset==0 { "Z" } else { "$sign$hh:$mm" }
             "S" => match day { 1 | 21 | 31 => "st", 2 | 22 => "nd", 3 | 23 => "rd", _ => "th" }
             "l" => std.time.weekday_long(weekday)
             "D" => std.time.weekday_short(weekday)
@@ -62,6 +75,23 @@ pub fn Machine.time_api(vm: Machine, name: str, args: Val) -> Option<Val> needs 
     let b = args.at(1)
     let offset = date_offset(vm.site)
     let value = match name {
+        "strtotime" => {
+            let base=if b.kind is .Null { std.sys.Clock.wall().ns/1000000000 } else { b.int() }
+            integer(php_timestamp(format,base) ?? return .Some(boolean(false)))
+        }
+        "mktime" | "gmmktime" => php_mktime(args,std.sys.Clock.wall().ns/1000000000)
+        "checkdate" => boolean(valid_civil_date(args.at(0).int(),b.int(),args.at(2).int()))
+        "date_default_timezone_get" => text("UTC")
+        "get_gmt_from_date" | "get_date_from_gmt" | "mysql2date" => {
+            let input=if name=="mysql2date" { b.data.clone() } else { format.clone() }
+            let fmt=if name=="mysql2date" { format.clone() } else if b.kind is .Null { "Y-m-d H:i:s" } else { b.data.clone() }
+            let stamp=php_timestamp(input,0) ?? return .Some(if name=="mysql2date" { boolean(false) } else { text("0000-00-00 00:00:00") })
+            if name=="mysql2date" && (fmt=="U" || fmt=="G") { return .Some(integer(stamp)) }
+            if name=="get_gmt_from_date" { stamp-=offset*60; offset=0 }
+            if name=="get_date_from_gmt" { stamp+=offset*60 }
+            let sql=civil_sql(stamp) ?? return .Some(boolean(false))
+            text(date_text(sql,fmt,offset))
+        }
         "time" => integer(std.sys.Clock.wall().ns / 1000000000)
         "date_i18n" | "wp_date" | "gmdate" | "date" | "current_time" => {
             let gmt = name == "gmdate" || name == "date" || name == "current_time" && b.truth() || name == "date_i18n" && args.at(2).truth()
@@ -69,7 +99,9 @@ pub fn Machine.time_api(vm: Machine, name: str, args: Val) -> Option<Val> needs 
             let now = if b.kind is .Int && name != "current_time" { b.int() } else { std.sys.Clock.wall().ns / 1000000000 }
             let adjusted = now.checked_add(offset*60) ?? return .Some(boolean(false))
             if name=="current_time" && (format == "timestamp" || format == "U") { return .Some(integer(adjusted)) }
-            let sql = sql_date(adjusted.checked_mul(1000000000) ?? return .Some(boolean(false)))
+            if name=="date_i18n" && b.numeric() { adjusted=now }
+            if name=="date_i18n" && format=="U" { return .Some(integer(adjusted)) }
+            let sql = civil_sql(adjusted) ?? return .Some(boolean(false))
             if name=="current_time" && format == "mysql" { text(sql) }
             else { text(date_text(sql,format,offset)) }
         }

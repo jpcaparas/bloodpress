@@ -10,6 +10,8 @@ pub fn native_class(name: str) -> bool {
 /// Keep in sync with the native PHP and site dispatchers.
 pub fn intrinsic(name: str) -> bool {
     match name {
+        "strtotime" | "mktime" | "gmmktime" | "checkdate" => true
+        "date_default_timezone_get" | "mysql2date" | "get_gmt_from_date" | "get_date_from_gmt" => true
         "sanitize_textarea_field" | "sanitize_option" | "sanitize_title_with_dashes" | "sanitize_html_class" => true
         "sanitize_file_name" | "is_email" | "sanitize_email" | "wp_specialchars_decode" => true
         "wp_kses_no_null" | "wp_kses_normalize_entities" | "esc_sql" => true

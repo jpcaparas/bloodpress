@@ -1,0 +1,150 @@
+namespace bloodpress
+
+/// Calendar calculations use seconds at UTC and civil days. Month changes
+/// retain the day number, with surplus days carried into the next month.
+pub fn civil_sql(seconds: i64) -> Option<str> {
+    if seconds < -62135596800 || seconds > 253402300799 { return .None }
+    let days = (seconds+62135596800)/86400-719162
+    if days < -719162 || days > 2932896 { return .None }
+    let date=std.time.civil_from_days(days)
+    let part=(seconds-days*86400).to_u64()
+    .Some("${std.time.format_date(date)} ${two_digits(part/3600)}:${two_digits(part/60%60)}:${two_digits(part%60)}")
+}
+
+priv fn relative_months(base: i64, months: i64) -> Option<i64> {
+    let sql=civil_sql(base) ?? return .None
+    let first=std.time.parse_date("${sql[0..7]}-01") ?? return .None
+    let changed=std.time.add_months_checked(first,months) ?? return .None
+    .Some(base+(std.time.days_from_civil(changed)-std.time.days_from_civil(first))*86400)
+}
+
+priv fn time_of_day(raw: str) -> Option<i64> {
+    let parts=raw.split(":")
+    if parts.len()!=2 && parts.len()!=3 { return .None }
+    for part in parts { if !digits(part) || part.len()>2 { return .None } }
+    let hour=number(parts[0])
+    let minute=number(parts[1])
+    let second=if parts.len()==3 { number(parts[2]) } else { 0 }
+    if hour>24 || minute>59 || second>59 { return .None }
+    .Some((hour*3600+minute*60+second).to_i64())
+}
+
+pub fn php_timestamp(source: str, base: i64) -> Option<i64> {
+    let s=std.text.lower(source.trim())
+    if s.is_empty() || s.len()>1024 || !s.is_ascii() { return .None }
+    if s=="now" { return .Some(base) }
+    if s.starts_with("@") { return .Some(std.num.parse_i64(s[1..]) ?? return .None) }
+    let result=base
+    if s.len()>=10 && s[4..5]=="-" && s[7..8]=="-" {
+        let date=std.time.parse_date(s[0..10]) ?? return .None
+        result=std.time.days_from_civil(date)*86400
+        if s.len()==10 { return .Some(result) }
+        if s.len()>=19 && (s[10..11]==" " || s[10..11]=="t") && s[13..14]==":" && s[16..17]==":" {
+            if s.len()>19 {
+                let iso="${s[0..10]}T${s[11..].clone().replace("z","Z")}"
+                if (try std.time.parse_rfc3339(iso)) is .Ok(ts) { return .Some(ts.ns/1000000000) }
+            }
+            result+=time_of_day(s[11..19]) ?? return .None
+            s=s[19..].trim().clone()
+        } else { s=s[10..].trim().clone() }
+        if s.is_empty() { return .Some(result) }
+    }
+    if result < -62135596800 || result > 253402300799 { return .None }
+    let ago=s.ends_with(" ago")
+    if ago { s=s[0..s.len()-4].trim().clone() }
+    let pos=0u64
+    let n=s.len()
+    while pos<n {
+        if s.byte(pos)==32 || s.byte(pos)==9 { pos+=1; continue }
+        let midnight=((result+62135596800)/86400-719162)*86400
+        let begin=pos
+        if s.byte(pos)==43 || s.byte(pos)==45 { pos+=1 }
+        let start=pos
+        while pos<n && std.text.is_ascii_digit(s.byte(pos)) { pos+=1 }
+        let amount=1i64
+        if start!=pos {
+            if pos<n && s.byte(pos)==58 {
+                while pos<n && s.byte(pos)!=32 { pos+=1 }
+                result=midnight+(time_of_day(s[start..pos]) ?? return .None)
+                continue
+            }
+            amount=std.num.parse_i64(s[start..pos]) ?? return .None
+            if amount>1000000000 { return .None }
+            if s.byte(begin)==45 { amount=0-amount }
+        } else if begin!=pos { return .None }
+        while pos<n && s.byte(pos)==32 { pos+=1 }
+        let unit=pos
+        while pos<n && s.byte(pos)>=97 && s.byte(pos)<=122 { pos+=1 }
+        let word=s[unit..pos].clone()
+        if word.is_empty() { return .None }
+        if word=="next" || word=="last" || word=="this" {
+            amount=if word=="last" { -1 } else if word=="this" { 0 } else { 1 }
+            while pos<n && s.byte(pos)==32 { pos+=1 }
+            let first=pos
+            while pos<n && s.byte(pos)>=97 && s.byte(pos)<=122 { pos+=1 }
+            word=s[first..pos].clone()
+        }
+        if ago { amount=0-amount }
+        match word {
+            "today" | "midnight" => result=midnight
+            "noon" => result=midnight+43200
+            "tomorrow" => result=midnight+86400
+            "yesterday" => result=midnight-86400
+            "sec" | "secs" | "second" | "seconds" => result+=amount
+            "min" | "mins" | "minute" | "minutes" => result+=amount*60
+            "hour" | "hours" => result+=amount*3600
+            "day" | "days" => result+=amount*86400
+            "week" | "weeks" => result+=amount*604800
+            "fortnight" | "fortnights" => result+=amount*1209600
+            "month" | "months" => result=relative_months(result,amount) ?? return .None
+            "year" | "years" => result=relative_months(result,amount*12) ?? return .None
+            "utc" | "gmt" | "z" | "now" => ()
+            _ => return .None
+        }
+        if result < -62135596800 || result > 253402300799 { return .None }
+    }
+    .Some(result)
+}
+
+pub fn php_mktime(args: Val, base: i64) -> Val {
+    let sql=civil_sql(base) ?? return boolean(false)
+    let values=[number(sql[11..13]).to_i64(),number(sql[14..16]).to_i64(),number(sql[17..19]).to_i64(),
+        number(sql[5..7]).to_i64(),number(sql[8..10]).to_i64(),number(sql[0..4]).to_i64()]
+    for i in 0..6 {
+        if !(args.at(i).kind is .Null) {
+            let v=args.at(i).int()
+            if v < -1000000 || v > 1000000 { return boolean(false) }
+            values[i]=v
+        }
+    }
+    let y=values[5]
+    if y>=0 && y<=69 { y+=2000 } else if y>=70 && y<=100 { y+=1900 }
+    let first=relative_months(0,(y-1970)*12+values[3]-1) ?? return boolean(false)
+    integer(first+(values[4]-1)*86400+values[0]*3600+values[1]*60+values[2])
+}
+
+pub fn valid_civil_date(month: i64, day: i64, year: i64) -> bool {
+    if year<1 || year>32767 || day<1 || day>31 || month<1 || month>12 { return false }
+    let maximum:i64=match month {
+        2 => if year%4==0 && (year%100!=0 || year%400==0) { 29 } else { 28 }
+        4 | 6 | 9 | 11 => 30
+        _ => 31
+    }
+    day<=maximum
+}
+
+test "UTC relative calendar expressions preserve PHP overflow and leap rules" {
+    provide { std.sys.Host, NoSite } {
+        let vm=Machine.new()
+        let output=vm.run_source(r#"<?php
+            $base = strtotime("2024-03-31 14:22:10 UTC");
+            $dates = [];
+            foreach (["now", "yesterday","tomorrow 13:01", "-2weeks","1 day 3 hours ago","-1 month","next year","2024-02-29T09:22:18+05:30", "1900-01-03", "@0", "unparseable"] as $when) {
+                $stamp=strtotime($when,$base);
+                $dates[]=$stamp === false ? false : gmdate("Y-m-d H:i:s w N L t z",$stamp);
+            }
+            return [$dates,checkdate(2,29,2000),checkdate(2,29,1900),mktime(0,0,0,0,0,01),gmmktime(24,15,7,1,30,2026)];
+        "#,"calendar.php")?
+        assert output.json()==r#"[["2024-03-31 14:22:10 0 7 1 31 90","2024-03-30 00:00:00 6 6 1 31 89","2024-04-01 13:01:00 1 1 1 30 91","2024-03-17 14:22:10 0 7 1 31 76","2024-03-30 11:22:10 6 6 1 31 89","2024-03-02 14:22:10 6 6 1 31 61","2025-03-31 14:22:10 1 1 0 31 89","2024-02-29 03:52:18 4 4 1 29 59","1900-01-03 00:00:00 3 3 0 31 2","1970-01-01 00:00:00 4 4 0 31 0",false],true,false,975542400,1769818507]"#
+    }
+}
