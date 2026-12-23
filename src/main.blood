@@ -29,7 +29,7 @@ priv fn dispatch(raw: http.Request, cfg: Config, reg: Registry, keys: SigningKey
         if vm.flow is .Exit { return vm.web_response() }
         let reply = if vm.content.is_empty() { api_request(reg,site,req,route)? }
             else { vm.rest_response(reg,route)? }
-        let res = reply.response(req,site)
+        let res = vm.with_php_headers(reply.response(req,site))
         if !req.app_uuid.is_empty() { return private_page(res) }
         if req.user_id != 0 { return private_page(res.with_header("X-WP-Nonce",req.rest_nonce)) }
         return res
@@ -51,9 +51,11 @@ priv fn dispatch(raw: http.Request, cfg: Config, reg: Registry, keys: SigningKey
         } else if req.path == "/wp-admin/plugins.php" || req.path == "/wp-admin/themes.php" {
             vm.manage_extensions(keys)?
         } else { admin_page(site,req,keys,mut vm)? }
-        return private_page(vm.decorate_desk(response)?)
+        let document=vm.decorate_desk(response)?
+        return private_page(vm.with_php_headers(move document))
     }
-    let page = front(req, site, mut vm)?
+    let document = front(req, site, mut vm)?
+    let page = vm.with_php_headers(move document)
     if site.option("blog_public") == "0" { return page.with_header("X-Robots-Tag","noindex, nofollow") }
     page
 }

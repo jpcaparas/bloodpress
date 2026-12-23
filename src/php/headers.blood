@@ -1,0 +1,142 @@
+namespace bloodpress
+
+/// PHP can revise headers up to the point where the server takes ownership
+/// of the response. Framing and connection lifetime belong to HTTP.
+pub fn Machine.send_header(mut vm: Machine, key: str, value: str, replace: bool) -> bool {
+    if !http.is_valid_header(key,value) { return false }
+    match std.text.lower(key) {
+        "connection" | "content-length" | "transfer-encoding" | "upgrade" | "keep-alive" | "trailer" => return false
+        "location" => {
+            if vm.response_status!=201 && (vm.response_status<300 || vm.response_status>=400) { vm.response_status=302 }
+        }
+        _ => {}
+    }
+    if replace { vm.headers.retain({ pair => !pair.0.eq_ignore_ascii_case(key) }) }
+    vm.headers.push((key.clone(),value.clone()))
+    true
+}
+
+pub fn Machine.response_code(mut vm: Machine, code: i64) -> bool {
+    if code<100 || code>599 { return false }
+    vm.response_status=code.to_u16()
+    vm.status_set=true
+    true
+}
+
+priv fn Machine.php_header(mut vm: Machine, line: str, replace: bool, code: i64) {
+    if line.contains("\n") || line.contains("\r") || line.contains("\0") { return }
+    if std.text.lower(line).starts_with("http/") {
+        let words=line.split(" ")
+        if words.len()>=2 { let _=vm.response_code(number(words[1]).to_i64()) }
+        return
+    }
+    let colon=line.find(":") ?? return
+    let key=line[0..colon].trim()
+    let value=line[colon+1..line.len()].trim()
+    if vm.send_header(key,value,replace) && code!=0 { let _=vm.response_code(code) }
+}
+
+priv fn cookie_field(input: str) -> bool {
+    for c in input.chars() { if c<=32 || c>=127 || c==59 || c==44 { return false } }
+    true
+}
+
+priv fn Machine.php_cookie(mut vm: Machine, args: Val, raw: bool) -> bool {
+    let name=args.at(0).php_string()
+    if name.is_empty() || !cookie_field(name) || name.contains("=") { return false }
+    let value=if raw { args.at(1).php_string() } else { php_url_encode(args.at(1),false) }
+    if !cookie_field(value) { return false }
+    let opts=args.at(2)
+    if !(opts.kind is .Array) {
+        opts=obj([("expires",opts.clone()),("path",args.at(3)),("domain",args.at(4)),("secure",args.at(5)),("httponly",args.at(6))])
+    }
+    let out="$name=$value"
+    let expiry=opts.get("expires").int()
+    if value.is_empty() { out.push("deleted"); expiry=1 }
+    if expiry>0 {
+        if expiry>9223372036 { return false }
+        let date=date_text(sql_date(expiry*1000000000),"D, d M Y H:i:s",0)
+        let age=std.num.max(0i64,expiry-vm.req.now/1000000000)
+        out.push("; expires=$date GMT; Max-Age=$age")
+    }
+    for key in ["path","domain"] {
+        let arg=opts.str_at(key)
+        if !cookie_field(arg) { return false }
+        if !arg.is_empty() { out.push("; $key=$arg") }
+    }
+    if opts.get("secure").truth() { out.push("; secure") }
+    if opts.get("httponly").truth() { out.push("; HttpOnly") }
+    let same=opts.str_at("samesite")
+    if !same.is_empty() {
+        if !cookie_field(same) { return false }
+        out.push("; SameSite=$same")
+    }
+    vm.send_header("Set-Cookie",out,false)
+}
+
+pub fn Machine.headers_api(mut vm: Machine, name: str, args: Arguments) -> Option<Val> {
+    let result=match name {
+        "header" => {
+            vm.php_header(args.items.at(0).php_string(),args.items.items.len()<2 || args.items.at(1).truth(),args.items.at(2).int())
+            null()
+        }
+        "header_remove" => {
+            let target=args.items.at(0)
+            if target.kind is .Null { vm.headers=[] }
+            else { vm.headers.retain({ pair => !pair.0.eq_ignore_ascii_case(target.data) }) }
+            null()
+        }
+        "headers_sent" => {
+            vm.return_arg(args,0,text(""))
+            vm.return_arg(args,1,uint(0))
+            boolean(false)
+        }
+        "headers_list" => {
+            let all=array()
+            for (key,value) in vm.headers { all.push(text("$key: $value")) }
+            all
+        }
+        "http_response_code" => {
+            let old=vm.response_status
+            if !args.items.items.is_empty() { let _=vm.response_code(args.items.at(0).int()) }
+            uint(old.to_u64())
+        }
+        "setcookie" | "setrawcookie" => boolean(vm.php_cookie(args.items,name=="setrawcookie"))
+        _ => return .None
+    }
+    .Some(result)
+}
+
+pub fn Machine.with_php_headers(mut vm: Machine, move response: http.Response) -> http.Response {
+    if vm.status_set || vm.response_status!=200 { response.status=vm.response_status }
+    let headers=std.mem.replace(mut vm.headers,[])
+    let seen: Vec<str>=[]
+    for (key,value) in headers {
+        let name=std.text.lower(key)
+        if name=="set-cookie" || seen.contains(name) { response=response.with_added_header(key,value) }
+        else { response=response.with_header(key,value); seen.push(name) }
+    }
+    response
+}
+
+test "pending PHP headers replace by name, support repeated cookies and do not control framing" {
+    provide { std.sys.Host, NoSite } {
+        let vm=Machine.new()
+        let state=vm.run_source(r#"<?php
+            header('X-Day: Sat');
+            header('x-day: Sun');
+            header('X-Prefix: one',false);
+            header('X-Prefix: two',false);
+            header_remove('x-prefix');
+            header("X-Day: invalid\r\nX-Other: ignored");
+            header('Transfer-Encoding: chunked');
+            header('Location: /news');
+            setcookie('view','abc def',['path'=>'/','httponly'=>true,'samesite'=>'Lax']);
+            setrawcookie('mode','all');
+            return [http_response_code(303),headers_sent($file,$line),$file,$line,headers_list()];
+        "#,"headers.php")?
+        assert state.json()==r#"[302,false,"",0,["x-day: Sun","Location: /news","Set-Cookie: view=abc%20def; path=/; HttpOnly; SameSite=Lax","Set-Cookie: mode=all"]]"#
+        let res=vm.web_response()
+        assert res.status==303 && res.header("X-Day")==.Some("Sun")
+    }
+}

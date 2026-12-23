@@ -86,8 +86,7 @@ priv fn Machine.send_redirect(mut vm: Machine, safe: bool, args: Val) -> Val nee
     if code<300 || code>=400 || url.is_empty() { return boolean(false) }
     for c in url.chars() { if c<32 || c==127 { return boolean(false) } }
     vm.response_status=code.to_u16()
-    vm.headers.push(("Location",url))
-    boolean(true)
+    boolean(vm.send_header("Location",url,true))
 }
 
 pub fn Machine.links_api(mut vm: Machine, name: str, args: Val) -> Option<Val> needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {

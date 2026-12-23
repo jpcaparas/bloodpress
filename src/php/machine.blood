@@ -68,6 +68,7 @@ pub struct Machine {
     buffers: Vec<str> = []
     headers: Vec<(str,str)> = []
     response_status: u16 = 200
+    status_set: bool = false
     flow: Flow = .Normal
     result: Val = null()
     levels: u64 = 0

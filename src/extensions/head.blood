@@ -91,6 +91,5 @@ pub fn Machine.drain(mut vm: Machine) -> str { std.mem.replace(mut vm.output,"")
 
 pub fn Machine.web_response(mut vm: Machine) -> http.Response {
     let response = html(vm.response_status,vm.drain())
-    for (key,value) in vm.headers { response = response.with_added_header(key,value) }
-    response
+    vm.with_php_headers(move response)
 }
