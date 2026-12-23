@@ -1,0 +1,167 @@
+namespace bloodpress
+
+/// Each callback has a stable registration serial. Dispatch looks up the
+/// next live entry after each call, so a callback may safely remove another
+/// or invoke the same filter recursively.
+pub fn Machine.add_hook(mut vm: Machine, tag: str, callback: Val, priority: i64, accepted: u64) {
+    for i in 0..vm.hooks.len() {
+        if vm.hooks[i].priority == priority && vm.hooks[i].tag == tag && php_equal(vm.hooks[i].callback,callback,true) {
+            vm.hooks[i].accepted = accepted
+            return
+        }
+    }
+    vm.sequence += 1
+    vm.hooks.push(PhpHook { tag:tag.clone(),callback:callback.clone(),priority,accepted,serial:vm.sequence })
+}
+
+pub fn Machine.has_hook(vm: Machine, tag: str, cb: Val) -> Val {
+    let found = false
+    let first: i64 = 0
+    for hook in vm.hooks {
+        if hook.tag != tag { continue }
+        if cb.kind is .Null || (cb.kind is .Bool && !cb.truth()) { return boolean(true) }
+        if php_equal(hook.callback,cb,true) && (!found || hook.priority < first) {
+            found = true
+            first = hook.priority
+        }
+    }
+    if found { integer(first) } else { boolean(false) }
+}
+
+pub fn Machine.remove_hook(mut vm: Machine, tag: str, cb: Val, priority: i64) -> bool {
+    for i in 0..vm.hooks.len() {
+        if vm.hooks[i].tag == tag && vm.hooks[i].priority == priority && php_equal(vm.hooks[i].callback,cb,true) {
+            let _ = vm.hooks.remove(i) ?? return false
+            return true
+        }
+    }
+    false
+}
+
+priv fn Machine.next_hook(vm: Machine, tag: str, last: Option<PhpHook>, through: u64) -> Option<PhpHook> {
+    let next: Option<u64> = .None
+    for i in 0..vm.hooks.len() {
+        let h = vm.hooks[i]
+        if h.tag != tag { continue }
+        if last is .Some(old) {
+            if h.priority < old.priority || h.priority == old.priority && (h.serial <= old.serial || h.serial > through) { continue }
+        }
+        if next is .Some(best) {
+            if h.priority > vm.hooks[best].priority || h.priority == vm.hooks[best].priority && h.serial >= vm.hooks[best].serial { continue }
+        }
+        next = .Some(i)
+    }
+    let id = next ?? return .None
+    .Some(vm.hooks[id].clone())
+}
+
+priv fn Machine.run_hooks(mut vm: Machine, tag: str, args: Val, filter: bool) -> Val needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+    let last: Option<PhpHook> = .None
+    let current = args.at(0)
+    let through = vm.sequence
+    while vm.next_hook(tag,last,through) is .Some(item) {
+        if !(vm.flow is .Normal) { break }
+        if last is .Some(previous) && previous.priority != item.priority { through = vm.sequence }
+        let call = array()
+        let accepted = if tag == "all" { args.items.len() } else { std.num.min(item.accepted,args.items.len()) }
+        for i in 0..accepted {
+            if filter && i == 0 { call.push(current.clone()) }
+            else { call.push(args.at(i)) }
+        }
+        let result = vm.invoke(item.callback,call)?
+        if filter { current = result }
+        last = .Some(item)
+    }
+    current
+}
+
+pub fn Machine.apply(mut vm: Machine, tag: str, args: Val, filter: bool) -> Val needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+    let count_key = if filter { "filter:$tag" } else { "action:$tag" }
+    let times = vm.actions.lookup(count_key) ?? 0
+    vm.actions.insert(count_key,times + 1)
+    vm.filters.push(tag.clone())
+    if tag != "all" && vm.has_hook("all",null()).truth() {
+        let all = arr([text(tag)])
+        for arg in args.items { all.push(arg.clone()) }
+        let _ = vm.run_hooks("all",all,false)?
+    }
+    let result = vm.run_hooks(tag,args,filter)?
+    let _ = vm.filters.pop() ?? fail vm.error("Empty hook stack")
+    if filter { result } else { null() }
+}
+
+pub fn Machine.action(mut vm: Machine, name: str) needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+    let _ = vm.apply(name,arr([text("")]),false)?
+}
+
+pub fn Val.tail(v: Val, from: u64) -> Val {
+    let result = array()
+    if from < v.items.len() {
+        for i in from..v.items.len() { result.push(v.items[i].clone()) }
+    }
+    result
+}
+
+pub fn Machine.hook_api(mut vm: Machine, name: str, args: Val) -> Option<Val> needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+    let tag = args.at(0).php_string()
+    let cb = args.at(1)
+    let priority = if args.items.len() >= 3 { args.at(2).int() } else { 10i64 }
+    let accepted = if args.items.len() >= 4 { number(args.at(3).data) } else { 1u64 }
+    let result = match name {
+        "add_action" | "add_filter" => {
+            vm.add_hook(tag,cb,priority,accepted)
+            boolean(true)
+        }
+        "has_action" | "has_filter" => vm.has_hook(tag,cb)
+        "did_action" => uint(vm.actions.lookup("action:$tag") ?? 0)
+        "did_filter" => uint(vm.actions.lookup("filter:$tag") ?? 0)
+        "doing_action" | "doing_filter" => boolean(if tag.is_empty() { !vm.filters.is_empty() } else { vm.filters.contains(tag) })
+        "current_action" | "current_filter" => {
+            if vm.filters.is_empty() { boolean(false) }
+            else { text(vm.filters[vm.filters.len()-1]) }
+        }
+        "remove_action" | "remove_filter" => boolean(vm.remove_hook(tag,cb,priority))
+        "remove_all_filters" | "remove_all_actions" => {
+            let keep_all = cb.kind is .Null || (cb.kind is .Bool && !cb.truth())
+            let only = cb.int()
+            vm.hooks.retain({ h => h.tag != tag || !keep_all && h.priority != only })
+            boolean(true)
+        }
+        "apply_filters" | "do_action" | "apply_filters_ref_array" | "do_action_ref_array" => {
+            let filter = name.starts_with("apply")
+            let supplied = if name.ends_with("_array") { cb.clone() } else { args.tail(1) }
+            if !filter && supplied.items.is_empty() { supplied.push(text("")) }
+            vm.apply(tag,supplied,filter)?
+        }
+        "__return_true" => boolean(true)
+        "__return_false" => boolean(false)
+        "__return_zero" => integer(0)
+        "__return_empty_array" => array()
+        "__return_empty_string" => text("")
+        "__return_null" => null()
+        _ => return .None
+    }
+    .Some(result)
+}
+
+test "hooks honor ordering, removal during dispatch, nesting and accepted argument counts" {
+    provide { std.sys.Host, NoSite } {
+        let vm = Machine.new()
+        let result = vm.run_source(r#"<?php
+        function first($text, $extra) {
+            remove_filter('heading', 'obsolete', 22);
+            do_action('side', $extra);
+            return $text . " {$extra}";
+        }
+        function obsolete($s) { return 'wrong'; }
+        add_filter('heading', 'obsolete', 22);
+        add_filter('heading', fn($text) => strtoupper($text), 20);
+        add_filter('heading', 'first', 5, 2);
+        add_action('side', function($arg) { echo current_filter() . ":" . $arg; });
+        $title = apply_filters('heading', 'early', 'tide');
+        return [$title, did_action('side'), has_filter('heading','obsolete'), doing_action()];
+        "#,"callbacks.php")?
+        assert vm.output == "side:tide"
+        assert result.json() == r#"["EARLY TIDE",1,false,false]"#
+    }
+}

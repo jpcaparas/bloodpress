@@ -127,6 +127,6 @@ pub fn Machine.builtin(mut vm: Machine, name: str, args: Arguments) -> Val needs
             if name == "ob_end_flush" { vm.write(captured)? }
             if name == "ob_get_clean" { text(captured) } else { boolean(true) }
         }
-        _ => fail vm.error("Unknown PHP function $name")
+        _ => vm.hook_api(name,args.items)? ?? fail vm.error("Unknown PHP function $name")
     }
 }
