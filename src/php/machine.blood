@@ -4,6 +4,8 @@ namespace bloodpress
 pub enum Flow { Normal, Break, Continue, Return, Exit, Throw }
 
 pub struct PhpFrame {
+    called: str = ""
+    callsite: u64 = 0
     slots: Map<str,u64> = Map.new<str,u64>()
     name: str = ""
     owner: str = ""
@@ -12,6 +14,7 @@ pub struct PhpFrame {
 }
 
 pub struct PhpFunction {
+    called: str = ""
     node: u64
     name: str
     scope: str

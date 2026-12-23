@@ -1,6 +1,7 @@
 namespace bloodpress
 
 pub struct Arguments {
+    called: str = ""
     items: Val = array()
     references: Vec<u64> = []
     targets: Map<u64,Location> = Map.new<u64,Location>()
@@ -19,6 +20,7 @@ pub fn Machine.declare_function(mut vm: Machine, id: u64, owner: str) -> Val fai
     if closure {
         let f = vm.frame()
         callback.owner = vm.frames[f].owner.clone()
+        callback.called = vm.called_class()
         if vm.frames[f].slots.lookup("this") is .Some(receiver) { callback.captured.insert("this",receiver) }
         if ins.op is .Arrow {
             let names = vm.frames[f].slots.keys()
@@ -92,7 +94,9 @@ priv fn Machine.collect_args(mut vm: Machine, kids: Vec<u64>, name: str) -> Argu
 pub fn Machine.call_function(mut vm: Machine, callback: PhpFunction, args: Arguments, receiver: Val) -> Val needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
     if vm.frames.len() > 128 { fail vm.error("PHP call depth exceeded") }
     let ins = vm.program.code[callback.node].clone()
-    let frame = PhpFrame { name:callback.name.clone(), owner:callback.owner.clone(), scope:callback.scope.clone(),
+    let called=if !args.called.is_empty() { args.called.clone() } else if receiver.kind is .Handle { vm.class_name(receiver) }
+        else { callback.called.clone() }
+    let frame = PhpFrame { called, callsite:vm.active, name:callback.name.clone(), owner:callback.owner.clone(), scope:callback.scope.clone(),
         args:args.items.items.clone(), slots:callback.captured.clone() }
     if receiver.kind is .Handle { frame.slots.insert("this",vm.cell(receiver.clone())) }
     vm.frames.push(frame)
@@ -173,7 +177,12 @@ pub fn Machine.dispatch_call(mut vm: Machine, cb: Val, args: Arguments) -> Val n
             if current.kind is .Handle && vm.is_a(current,class_name) { receiver=current }
         }
         name = vm.method_name(class_name,method)
-        if vm.functions.lookup(name) is .Some(f) { return vm.call_function(f,args,receiver)? }
+        if vm.functions.lookup(name) is .Some(f) {
+            if !args.called.is_empty() || receiver.kind is .Handle { return vm.call_function(f,args,receiver)? }
+            let input=args.clone()
+            input.called=if vm.classes.lookup(std.text.lower(class_name)) is .Some(entry) { entry.name.clone() } else { class_name.clone() }
+            return vm.call_function(f,input,receiver)?
+        }
         let fallback = vm.method_name(class_name,if receiver.kind is .Handle { "__call" } else { "__callStatic" })
         if vm.functions.lookup(fallback) is .Some(f) {
             return vm.call_function(f,Arguments {items:arr([text(method),args.items.clone()])},receiver)?
@@ -205,5 +214,31 @@ pub fn Machine.call_node(mut vm: Machine, ins: Instruction) -> Val needs { Db, s
     }
     let callee=std.text.lower(std.text.strip_prefix(callback.data,"\\") ?? callback.data.clone())
     let args = vm.collect_args(ins.kids,callee)?
+    if target.op is .StaticMember {
+        let base=vm.program.code[target.kids[0]].clone()
+        if base.op is .Name && (base.data.eq_ignore_ascii_case("self") || base.data.eq_ignore_ascii_case("parent") || base.data.eq_ignore_ascii_case("static")) {
+            args.called=vm.called_class()
+        }
+    }
     vm.dispatch_call(callback,args)?
+}
+
+test "inherited constructors and forwarding calls retain late static binding" {
+    provide { std.sys.Host, NoSite } {
+        let vm=Machine.new()
+        let output=vm.run_source(r#"<?php
+            class Account {
+                const GROUP = 'general';
+                function __construct() { $this->name=static::GROUP; }
+                public static function group() { return [get_called_class(),self::GROUP,static::GROUP,static::class,self::class]; }
+            }
+            class Reader extends Account {
+                const GROUP = 'read';
+                public static function label(){ return parent::group(); }
+            }
+            class Author extends Reader { const GROUP='edit'; }
+            return [(new Author)->name,Reader::group(),Author::label(),(new Author)->group()];
+        "#,"functions.php")?
+        assert output.json()==r#"["edit",["Reader","general","read","Reader","Account"],["Author","general","edit","Author","Account"],["Author","general","edit","Author","Account"]]"#
+    }
 }

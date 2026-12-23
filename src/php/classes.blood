@@ -1,5 +1,11 @@
 namespace bloodpress
 
+pub fn Machine.called_class(vm: Machine) -> str {
+    let frame=vm.frame()
+    if vm.frames[frame].called.is_empty() { vm.frames[frame].owner.clone() }
+    else { vm.frames[frame].called.clone() }
+}
+
 pub fn Machine.resolve_class(mut vm: Machine, id: u64) -> str needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
     let node = vm.program.code[id].clone()
     if node.op is .ClassDef {
@@ -13,7 +19,8 @@ pub fn Machine.resolve_class(mut vm: Machine, id: u64) -> str needs { Db, std.sy
         return value.php_string()
     }
     match std.text.lower(node.data) {
-        "static" | "self" => vm.frames[vm.frame()].owner.clone()
+        "static" => vm.called_class()
+        "self" => vm.frames[vm.frame()].owner.clone()
         "parent" => {
             let name = std.text.lower(vm.frames[vm.frame()].owner)
             let class = vm.classes.lookup(name) ?? fail vm.error("No active parent class")

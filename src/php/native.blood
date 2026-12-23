@@ -145,7 +145,8 @@ pub fn Machine.builtin(mut vm: Machine, name: str, args: Arguments) -> Val needs
         "spl_autoload_unregister" => boolean(vm.unregister_loader(a))
         "spl_autoload_functions" => arr(vm.loaders.clone())
         "spl_autoload_call" => { let _ = vm.load_class(a.data)?; null() }
-        "get_class" => text(vm.class_name(a))
+        "get_called_class" => text(vm.called_class())
+        "get_class" => text(if args.items.items.is_empty() { vm.frames[vm.frame()].owner.clone() } else { vm.class_name(a) })
         "defined" => boolean(vm.constants.has(a.data))
         "constant" => vm.constants.get(a.data)
         "define" => {
