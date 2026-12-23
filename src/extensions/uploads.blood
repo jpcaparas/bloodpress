@@ -26,6 +26,10 @@ priv fn Machine.upload_info(mut vm: Machine, when: str, create: bool) -> Val nee
 
 pub fn Machine.upload_api(mut vm: Machine, name: str, args: Val) -> Option<Val> needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
     let value=match name {
+        "wp_is_writable" => {
+            if !Db.writable() { return .Some(boolean(false)) }
+            vm.file_api("is_writable",args) ?? boolean(false)
+        }
         "wp_mkdir_p" => boolean(vm.make_directory(args.at(0).php_string()))
         "wp_upload_dir" | "wp_get_upload_dir" => {
             let create=name=="wp_upload_dir" && (args.items.len()<2 || args.at(1).truth())

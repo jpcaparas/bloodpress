@@ -1,0 +1,92 @@
+namespace bloodpress
+
+priv fn Machine.revision_limit(mut vm: Machine, p: Post) -> i64 needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+    let supported=vm.catalog_api("post_type_supports",arr([text(p.kind),text("revisions")]))? ?? boolean(false)
+    let policy=vm.constants.get("WP_POST_REVISIONS")
+    let limit=if policy.kind is .Null || policy.kind is .Bool && policy.truth() { -1i64 } else { policy.int() }
+    if !supported.truth() { limit=0 }
+    let item=vm.instance("WP_Post",p.php_fields())
+    let count=vm.apply("wp_revisions_to_keep",arr([integer(limit),item.clone()]),true)?
+    vm.apply("wp_${p.kind}_revisions_to_keep",arr([count,item]),true)?.int()
+}
+
+pub fn Machine.revision_api(mut vm: Machine, name: str, args: Val) -> Option<Val> needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+    match name {
+        "wp_get_post_revision" | "wp_is_post_revision" | "wp_is_post_autosave" | "wp_get_post_revisions" |
+        "wp_get_post_autosave" | "wp_delete_post_revision" | "wp_revisions_to_keep" | "wp_revisions_enabled" => ()
+        _ => return .None
+    }
+    let a=args.at(0)
+    let p=vm.post_arg(a)?
+    if p.id==0 {
+        return .Some(if name=="wp_get_post_revision" { null() } else if name=="wp_get_post_revisions" { array() } else { boolean(false) })
+    }
+    let result=match name {
+        "wp_revisions_to_keep" => integer(vm.revision_limit(p)?)
+        "wp_revisions_enabled" => boolean(vm.revision_limit(p)?!=0)
+        "wp_is_post_revision" | "wp_is_post_autosave" => {
+            if p.kind=="revision" && (name=="wp_is_post_revision" || p.slug.contains("${p.parent}-autosave")) { uint(p.parent) }
+            else { boolean(false) }
+        }
+        "wp_get_post_revision" => {
+            if p.kind!="revision" { return .Some(null()) }
+            vm.loop_api("get_post",args)? ?? null()
+        }
+        "wp_delete_post_revision" => {
+            if !Db.writable() || p.kind!="revision" { return .Some(boolean(false)) }
+            let item=vm.instance("WP_Post",p.php_fields())
+            erase_post(p) ?? fail vm.error("Unable to delete revision")
+            let _=vm.apply(name,arr([uint(p.id),item.clone()]),false)?
+            item
+        }
+        "wp_get_post_autosave" => {
+            let author=number(args.at(1).data)
+            let sel=Selection {where_sql:"p.post_type='revision' AND p.post_parent=${p.id} AND p.post_status='inherit'",limit:1}
+            sel.filter("p.post_name=?","${p.id}-autosave-v1")
+            if author!=0 { sel.add("p.post_author=$author") }
+            let rows=sel.posts() ?? fail vm.error("Unable to read autosave")
+            if rows.is_empty() { boolean(false) } else { vm.instance("WP_Post",rows[0].php_fields()) }
+        }
+        _ => {
+            let defaults=obj([("posts_per_page",integer(-1)),("orderby",text("date ID")),("order",text("DESC")),("check_enabled",boolean(true))]).php_array()
+            let vars=parse_args(args.at(1),defaults)
+            if vars.get("check_enabled").truth() && vm.revision_limit(p)?==0 { return .Some(array()) }
+            vars.put("post_type",text("revision"))
+            vars.put("post_parent",uint(p.id))
+            vars.put("post_status",text("inherit"))
+            let posts=vm.post_query_api("get_posts",arr([vars]))? ?? array()
+            let indexed=array()
+            for item in posts.items {
+                if item.kind is .Int { indexed.push(item.clone()) }
+                else { indexed.put(vm.deref(item).str_at("ID"),item.clone()) }
+            }
+            indexed
+        }
+    }
+    .Some(result)
+}
+
+test "PHP distinguishes ordinary revisions, per-user autosaves and the parent post" {
+    provide { std.sys.Host } {
+        let tmp=std.r#test.TempDir.with_prefix("bp-revision")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let cfg=Config {sqlite:"${tmp.path()}/site.sqlite",prefix:"journal_",writable:true,demo_password:"example for tests",url:"http://journal.test"}
+        prepare_demo(cfg)?
+        provide { SQLite(cfg) } {
+            let site=Site.load(cfg)?
+            let vm=Machine.for_site(site,Request {user_id:1},cfg)
+            let p=get_post(1)? ?? fail NotFound {}
+            let _=save_revision(p,site,1,true)?
+            let _=save_revision(p,site,1,false)?
+            let state=vm.run_source(r#"<?php
+                $autosave=wp_get_post_autosave(1,1);
+                $first=wp_get_post_revision($autosave->ID);
+                $list=wp_get_post_revisions(1);
+                $deleted=wp_delete_post_revision($first->ID);
+                return [wp_is_post_revision(1),count($list),wp_is_post_autosave(1),wp_get_post_autosave(1,1),
+                    $deleted->post_parent,$first->post_type,count(wp_get_post_revisions(1))];
+            "#,"history.php")?
+            assert state.json()==r#"[false,2,false,false,1,"revision",1]"#
+        }
+    }
+}
