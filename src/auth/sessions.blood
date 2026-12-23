@@ -49,8 +49,9 @@ pub fn change_session(id: u64, token: str, expires: u64, now: u64, agent: str) n
     let old = sessions(id)?
     let fresh = array()
     let key = verifier(token)
+    old.drop_key(key)
     for i in 0..old.items.len() {
-        if old.keys[i] != key && expiration(old.items[i]) > now {
+        if expiration(old.items[i]) > now {
             fresh.put(old.keys[i],old.items[i].clone())
         }
     }

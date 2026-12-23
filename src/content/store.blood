@@ -6,7 +6,8 @@ pub fn begin_write() needs { Db } fails { DbError } {
 }
 
 pub fn rollback_write() needs { Db } {
-    let _ = try Db.query("ROLLBACK",[])
+    // Preserve the original write error. Closing the request also rolls back.
+    let _ = Db.query("ROLLBACK",[]) ?? return
 }
 
 pub fn commit_write() needs { Db } fails { DbError } {

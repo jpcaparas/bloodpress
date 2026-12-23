@@ -1,5 +1,6 @@
 namespace bloodpress
 
+@derive(Copy)
 pub struct Page {
     size: u64 = 10
     index: u64 = 1
