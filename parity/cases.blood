@@ -45,7 +45,7 @@ pub fn cases_for(base: str) -> Vec<Case> needs { http.Client } {
         "posts/1?context=edit", "posts?per_page=nan", "posts?per_page=-1", "posts?per_page=1.5",
         "posts?orderby=include", "posts?orderby=relevance", "posts?exclude=abc", "posts?author=0", "posts?context=bad",
         "posts?include%5B%5D=1&include%5B%5D=99", "posts?after=2021-01-01T00:00:00Z&_fields=id",
-        "posts?_fields=id,_links.self", "posts?context=embed&_fields=id,slug", "posts?_envelope=1",
+        "posts?_fields=id,_links.self", "posts?context=embed&_fields=id,slug", "posts?_envelope=1", "posts/1?_envelope=1", "navigation?context=embed", "navigation?context=edit",
         "comments/0", "comments?post=3", "comments?type=pingback", "comments?author=1", "comments?search=Hi",
         "comments?context=embed", "comments?context=edit", "users/0", "users?roles=editor", "users?context=edit",
         "users?context=embed", "users?who=authors", "categories?post=1", "categories?context=embed",

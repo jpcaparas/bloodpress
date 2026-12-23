@@ -105,7 +105,13 @@ pub fn Rest.response(r: Rest, req: Request, site: Site) -> http.Response {
     if !r.allow.is_empty() { headers.push(("Allow", r.allow.clone())) }
     if req.has("_envelope") {
         let meta = object()
-        for (name, value) in headers { meta.put(name, text(value)) }
+        for (name, value) in headers {
+            if name == "X-WP-Total" || name == "X-WP-TotalPages" { meta.put(name,uint(number(value))) }
+            else { meta.put(name,text(value)) }
+        }
+        if r.links.len() == 1 { meta.put("Link",text(r.links[0])) }
+        if r.links.len() > 1 { meta.put("Link",strings(r.links)) }
+        headers.clear()
         data = obj([("body", data), ("status", uint(status.to_u64())), ("headers", meta)])
         status = 200
     }
@@ -116,7 +122,7 @@ pub fn Rest.response(r: Rest, req: Request, site: Site) -> http.Response {
         .with_header("X-Content-Type-Options", "nosniff")
         .with_header("Access-Control-Expose-Headers", "X-WP-Total, X-WP-TotalPages, Link")
         .with_header("Access-Control-Allow-Headers", "Authorization, X-WP-Nonce, Content-Disposition, Content-MD5, Content-Type")
-    if r.links.is_empty() {
+    if r.links.is_empty() || req.has("_envelope") {
         response = response.with_header("Link", "<${site.api()}/>; rel=\"https://api.w.org/\"")
     } else {
         for link in r.links { response = response.with_added_header("Link", link) }

@@ -1,6 +1,6 @@
 # Bloodpress parity
 
-**155 passed, 24 failed** across 179 paired requests.
+**160 passed, 22 failed** across 182 paired requests.
 
 Both servers receive the same method, path, query, supplied headers and body. Redirects stay visible. Each row compares status, Content-Type and Location. Transport ends there. Title compares the HTML title, with a content marker when indicated. Exact compares the UTF-8 body. REST checks Allow, pagination, robots, nosniff, Link, Vary and CORS headers. JSON compares the entire decoded body, including error messages, ignoring object order. HEAD checks for empty bodies. Differences show reference first and the first divergent JSON path where applicable.
 
@@ -122,7 +122,7 @@ These rows are a sample. They do not certify complete route or schema coverage, 
 | pass | `GET /wp-json/wp/v2/menus` | REST JSON |  |
 | pass | `GET /wp-json/wp/v2/menu-items` | REST JSON |  |
 | pass | `GET /wp-json/wp/v2/menu-locations` | REST JSON |  |
-| FAIL | `GET /wp-json/wp/v2/navigation` | REST JSON | HTTP 200 vs 404, Allow, X-WP-Total, X-WP-TotalPages, body type |
+| pass | `GET /wp-json/wp/v2/navigation` | REST JSON |  |
 | pass | `GET /wp-json/wp/v2/templates` | REST JSON |  |
 | pass | `GET /wp-json/wp/v2/template-parts` | REST JSON |  |
 | pass | `GET /wp-json/wp/v2/blocks` | REST JSON |  |
@@ -148,7 +148,10 @@ These rows are a sample. They do not certify complete route or schema coverage, 
 | pass | `GET /wp-json/wp/v2/posts?after=2021-01-01T00:00:00Z&_fields=id` | REST JSON |  |
 | pass | `GET /wp-json/wp/v2/posts?_fields=id,_links.self` | REST JSON |  |
 | pass | `GET /wp-json/wp/v2/posts?context=embed&_fields=id,slug` | REST JSON |  |
-| FAIL | `GET /wp-json/wp/v2/posts?_envelope=1` | REST JSON | Allow, X-WP-Total, X-WP-TotalPages, body.headers.X-WP-Total value |
+| pass | `GET /wp-json/wp/v2/posts?_envelope=1` | REST JSON |  |
+| pass | `GET /wp-json/wp/v2/posts/1?_envelope=1` | REST JSON |  |
+| pass | `GET /wp-json/wp/v2/navigation?context=embed` | REST JSON |  |
+| pass | `GET /wp-json/wp/v2/navigation?context=edit` | REST JSON |  |
 | pass | `GET /wp-json/wp/v2/comments/0` | REST JSON |  |
 | pass | `GET /wp-json/wp/v2/comments?post=3` | REST JSON |  |
 | pass | `GET /wp-json/wp/v2/comments?type=pingback` | REST JSON |  |

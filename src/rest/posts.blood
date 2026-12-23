@@ -29,8 +29,8 @@ priv fn post_links(p: Post, info: PostInfo, site: Site) -> Val {
         ("collection", arr([rest_link("$api/$base")])),
         ("about", arr([rest_link("$api/types/${p.kind}")]))
     ])
-    if p.author > 0 { links.put("author", arr([embedded_link("$api/users/${p.author}")])) }
-    links.put("replies", arr([embedded_link("$api/comments?post=${p.id}")]))
+    if p.author > 0 && p.kind != "wp_navigation" { links.put("author", arr([embedded_link("$api/users/${p.author}")])) }
+    if p.kind != "wp_navigation" { links.put("replies", arr([embedded_link("$api/comments?post=${p.id}")])) }
     if p.kind != "attachment" {
         let history = "$href/revisions"
         links.put("version-history", arr([obj([("count",uint(info.revisions)),("href",text(history))])]))
@@ -71,7 +71,8 @@ pub fn Post.classes(p: Post, info: PostInfo) -> Vec<str> {
 
 pub fn rendered(value: str) -> Val { obj([("rendered",text(value))]) }
 
-pub fn post_document(p: Post, info: PostInfo, site: Site, req: Request) -> Val {
+pub fn post_document(p: Post, info: PostInfo, site: Site, req: Request) -> Val needs { Db } fails { DbError } {
+    let nav = p.kind == "wp_navigation"
     let embed = req.is_embed()
     let data = obj([("id",uint(p.id)),("date",api_date(p.date))])
     if !embed {
@@ -81,13 +82,26 @@ pub fn post_document(p: Post, info: PostInfo, site: Site, req: Request) -> Val {
         data.put("modified_gmt",api_date(p.modified_gmt))
     }
     data.put("slug",text(p.slug))
-    if !embed { data.put("status",text(p.status)) }
+    if !embed || nav { data.put("status",text(p.status)) }
     data.put("type",text(p.kind))
     data.put("link",text(p.link(site)))
     data.put("title",rendered(texturize(p.title)))
     let locked = !p.password.is_empty()
-    if !embed && req.wants("content") {
-        data.put("content",obj([("rendered",text(p.render())),("protected",boolean(locked))]))
+    if (!embed || nav) && req.wants("content") {
+        data.put("content",obj([("rendered",text(p.body(site)?)),("protected",boolean(locked))]))
+    }
+    if nav {
+        if embed {
+            data.put("title",obj([("raw",text(p.title)),("rendered",text(texturize(p.title)))]))
+            if req.wants("content") {
+                let body = data.get("content")
+                body.put("raw",text(if locked { "" } else { p.content.clone() }))
+                body.put("block_version",uint(if p.content.contains("<!-- wp:") { 1 } else { 0 }))
+                data.put("content",body)
+            }
+        } else { data.put("template",text(info.meta.str_at("_wp_page_template"))) }
+        if req.wants("_links") { data.put("_links",post_links(p,info,site)) }
+        return data
     }
     if req.wants("excerpt") {
         data.put("excerpt",obj([("rendered",text(p.summary())),("protected",boolean(locked))]))
@@ -134,9 +148,9 @@ pub fn rest_posts(req: Request, site: Site, kind: str, id: Option<u64>) -> Rest 
             return rest_error(401, "rest_forbidden", "Sorry, you are not allowed to do that.")
         }
         let info = post_info([p.clone()])?
-        let result = rest_ok(post_document(p, info[0], site, req))
+        let result = rest_ok(post_document(p, info[0], site, req)?)
         embed_post(mut result.data,p,site,req)?
-        result.links.push("<${p.link(site)}>; rel=\"alternate\"; type=text/html")
+        if p.kind != "wp_navigation" { result.links.push("<${p.link(site)}>; rel=\"alternate\"; type=text/html") }
         return result
     }
     let sel = req.post_selection(kind, Db.prefix())
@@ -150,7 +164,7 @@ pub fn rest_posts(req: Request, site: Site, kind: str, id: Option<u64>) -> Rest 
     let info = post_info(posts)?
     let data = array()
     for i in 0..posts.len() {
-        let item = post_document(posts[i],info[i],site,req)
+        let item = post_document(posts[i],info[i],site,req)?
         embed_post(mut item,posts[i],site,req)?
         data.push(item)
     }

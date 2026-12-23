@@ -37,6 +37,7 @@ pub fn api_request(reg: Registry, site: Site, req: Request, route: str) -> Rest 
                 "posts" => return rest_posts(req,site,"post",id)?
                 "pages" => return rest_posts(req,site,"page",id)?
                 "media" => return rest_posts(req,site,"attachment",id)?
+                "navigation" => return rest_posts(req,site,"wp_navigation",id)?
                 "blocks" => return rest_posts(req,site,"wp_block",id)?
                 "wp_pattern_category" if req.is_read() => return rest_terms(req,site,"wp_pattern_category",id)?
                 "users" if req.is_read() => return rest_users(req,site,id)?

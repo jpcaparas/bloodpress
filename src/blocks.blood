@@ -1,0 +1,52 @@
+namespace bloodpress
+
+priv fn page_branch(pages: Vec<Post>, site: Site, parent: u64, depth: u64) -> str {
+    let out = ""
+    if depth > 48 { return out }
+    for page in pages {
+        if page.parent != parent || page.id == parent { continue }
+        let below = page_branch(pages,site,page.id,depth + 1)
+        let extra = if below.is_empty() { "" } else { " has-child" }
+        out.push("<li class=\"wp-block-pages-list__item$extra\"><a class=\"wp-block-pages-list__item__link\" href=\"${esc(page.link(site))}\">${esc(page.title)}</a>")
+        if !below.is_empty() { out.push("<ul class=\"wp-block-navigation__submenu-container\">$below</ul>") }
+        out.push("</li>")
+    }
+    out
+}
+
+pub fn page_list(site: Site, parent: u64) -> str needs { Db } fails { DbError } {
+    let sel = Selection { where_sql: "p.post_type='page' AND p.post_status='publish'", order: "p.menu_order,p.post_title,p.ID", limit: 10000 }
+    let tree = page_branch(sel.posts()?,site,parent,0)
+    if tree.is_empty() { return "" }
+    "<ul class=\"wp-block-page-list\">$tree</ul>"
+}
+
+priv fn dynamic(blocks: Vec<Block>, site: Site) -> Vec<Block> needs { Db } fails { DbError } {
+    let rendered: Vec<Block> = []
+    for b in blocks {
+        if b.name == "page-list" || b.name == "core/page-list" {
+            let attrs = parse_json(b.attrs) ?? object()
+            rendered.push(Block { raw: page_list(site,number(attrs.str_at("parentPageID")))? })
+        } else if b.children.is_empty() {
+            rendered.push(b.clone())
+        } else {
+            rendered.push(Block { name: b.name.clone(), attrs: b.attrs.clone(), children: dynamic(b.children,site)? })
+        }
+    }
+    rendered
+}
+
+pub fn Post.body(p: Post, site: Site) -> str needs { Db } fails { DbError } {
+    if !p.password.is_empty() { return "" }
+    if !p.content.contains("<!-- wp:") { return p.render() }
+    texturize(render_blocks(dynamic(parse_blocks(p.content),site)?))
+}
+
+test "page list groups children and escapes labels" {
+    let root = Post { id: 2, kind: "page", title: "Tea & coffee" }
+    let child = Post { id: 3, parent: 2, kind: "page", title: "<menu>" }
+    let tree = page_branch([root,child], Site {}, 0, 0)
+    assert tree.contains("Tea &amp; coffee")
+    assert tree.contains("&lt;menu&gt;")
+    assert tree.contains("?page_id=3")
+}

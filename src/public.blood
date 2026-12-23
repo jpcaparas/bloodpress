@@ -99,7 +99,7 @@ pub fn front(req: Request, site: Site) -> http.Response needs { Db } fails { DbE
         let href = esc(p.link(site))
         let date = esc(p.date.split(" ")[0])
         let level = if a.single { "h1" } else { "h2" }
-        let content = if a.single { p.render() } else { p.summary() }
+        let content = if a.single { p.body(site)? } else { p.summary() }
         out.push("<article id=\"post-${p.id}\"><time datetime=\"$date\">$date</time><section><$level><a href=\"$href\">${esc(p.title)}</a></$level><div class=\"entry\">$content</div>")
         if !a.single { out.push("<a class=\"read\" href=\"$href\">Read entry <span>↗</span></a>") }
         out.push("</section></article>")
