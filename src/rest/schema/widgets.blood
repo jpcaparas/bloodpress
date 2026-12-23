@@ -1,0 +1,67 @@
+namespace bloodpress
+
+pub fn widget_properties(base: str) -> Val {
+    let f=object()
+    let ctx="embed view edit"
+    let all="view edit embed"
+    if base=="widget-types" {
+        f.put("id",schema_field("string","Unique slug identifying the widget type.",ctx,true))
+        f.put("name",schema_field("string","Human-readable name identifying the widget type.",ctx,true).spec("default",text("")))
+        f.put("description",schema_field("string","Description of the widget.",all).spec("default",text("")))
+        f.put("is_multi",schema_field("boolean","Whether the widget supports multiple instances",all,true))
+        f.put("classname",schema_field("string","Class name",ctx,true).spec("default",text("")))
+    } else if base=="widgets" {
+        f.put("id",schema_field("string","Unique identifier for the widget.",all))
+        f.put("id_base",schema_field("string","The type of the widget. Corresponds to ID in widget-types endpoint.",all))
+        let sidebar=schema_field("string","The sidebar the widget belongs to.",all).spec("required",boolean(true))
+        f.put("sidebar",sidebar.spec("default",text("wp_inactive_widgets")))
+        f.put("rendered",schema_field("string","HTML representation of the widget.",all,true))
+        f.put("rendered_form",schema_field("string","HTML representation of the widget admin form.","edit",true))
+        let settings=object()
+        settings.put("encoded",schema_field("string","Base64 encoded representation of the instance settings.","edit"))
+        settings.put("hash",schema_field("string","Cryptographic hash of the instance settings.","edit"))
+        settings.put("raw",schema_field("object","Unencoded instance settings, if supported.","edit"))
+        let instance=schema_field("object","Instance settings of the widget, if supported.","edit")
+        f.put("instance",instance.spec("properties",settings).spec("default",null()))
+        let form=schema_field("string","URL-encoded form data from the widget admin form. Used to update a widget that does not support instance. Write only.")
+        f.put("form_data",form.spec("context",array()))
+    } else {
+        f.put("id",schema_field("string","ID of sidebar.",ctx,true))
+        f.put("name",schema_field("string","Unique name identifying the sidebar.",ctx,true))
+        f.put("description",schema_field("string","Description of sidebar.",ctx,true))
+        f.put("class",schema_field("string","Extra CSS class to assign to the sidebar in the Widgets interface.",ctx,true))
+        for (key,action,tag) in [("before","prepend to","an opening"),("after","append to","a closing")] {
+            let wrapper=schema_field("string","HTML content to $action each widget's HTML output when assigned to this sidebar. Default is $tag list item element.",ctx,true)
+            f.put("${key}_widget",wrapper.spec("default",text("")))
+            let title=schema_field("string","HTML content to $action the sidebar title when displayed. Default is $tag h2 element.",ctx,true)
+            f.put("${key}_title",title.spec("default",text("")))
+        }
+        f.put("status",schema_field("string","Status of sidebar.",ctx,true).spec("enum",strings(["active","inactive"])))
+        let items=obj([("type",strings(["object","string"]))])
+        f.put("widgets",schema_field("array","Nested widgets.",ctx).spec("default",array()).spec("items",items))
+    }
+    f
+}
+
+pub fn widget_arguments(base: str, path: str, group: str) -> Val {
+    let args=object()
+    let item=path.contains("(?P<id>")
+    if group=="GET" { args.put("context",context_arg()) }
+    if base=="widgets" {
+        if group=="GET" {
+            if !item { args.put("sidebar",schema_arg("string","The sidebar to return widgets for.")) }
+        } else if group=="DELETE" {
+            args.put("force",schema_arg("boolean","Whether to force removal of the widget, or move it to the inactive sidebar."))
+        } else { return write_parameters(widget_properties(base),!item) }
+    } else if base=="sidebars" {
+        if group!="GET" { return write_parameters(widget_properties(base),false) }
+        if item { args.put("id",schema_arg("string","The id of a registered sidebar")) }
+    } else if item {
+        args.put("id",schema_arg("string","The widget type id.").spec("required",boolean(group=="POST")))
+        if group=="POST" {
+            args.put("instance",schema_arg("object","Current instance settings of the widget."))
+            if path.ends_with("/encode") { args.put("form_data",schema_arg("string","Serialized widget form data to encode into instance settings.")) }
+        }
+    }
+    args
+}

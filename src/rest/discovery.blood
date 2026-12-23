@@ -25,6 +25,19 @@ priv fn catalogue_name(base: str) -> str {
     match base {
         "users" => "user"
         "comments" => "comment"
+        "block-renderer" => "rendered-block"
+        "block-types" => "block-type"
+        "pattern-directory" => "pattern-directory-item"
+        "block-directory" => "block-directory-item"
+        "icons" => "icon"
+        "icon-collections" => "icon-collection"
+        "plugins" => "plugin"
+        "themes" => "theme"
+        "menu-locations" => "menu-location"
+        "widgets" => "widget"
+        "sidebars" => "sidebar"
+        "widget-types" => "widget-type"
+        "font-collections" => "font-collection"
         "search" => "search-result"
         "statuses" => "status"
         "taxonomies" => "taxonomy"
@@ -45,10 +58,18 @@ priv fn properties_for(site: Site, base: str, path: str) -> Val {
         "types" | "statuses" | "taxonomies" => catalogue_properties(base)
         "users" => user_schema_fields(site)
         "comments" => comment_properties(site)
+        "widget-types" if path.ends_with("/encode") || path.ends_with("/render") => object()
+        "sidebars" | "widget-types" | "widgets" => widget_properties(base)
+        "font-families" | "font-collections" => font_properties(base,path)
         "categories" | "tags" | "menus" | "wp_pattern_category" => term_properties(base,catalogue_name(base))
         "settings" => settings_schema(false)
         "search" => search_properties()
-        _ => object()
+        "plugins" => plugin_properties()
+        "themes" => theme_properties()
+        "view-config" | "entity-actions" | "entity-fields" => entity_properties(base)
+        "block-types" => block_type_properties()
+        "block-patterns" | "pattern-directory" | "block-directory" => pattern_properties(base,path)
+        _ => editor_properties(base)
     }
 }
 
@@ -116,15 +137,13 @@ priv fn ApiRoute.arguments(route: ApiRoute, site: Site, group: str) -> Val {
         "users" => return user_arguments(site,item,path.ends_with("/me"),group)
         "media" => return image_arguments(path)
         "comments" => return comment_arguments(site,item,group)
+        "sidebars" | "widget-types" | "widgets" => return widget_arguments(base,path,group)
+        "font-families" | "font-collections" => return font_arguments(base,path,group)
         "categories" | "tags" | "menus" | "wp_pattern_category" => return term_arguments(base,item,group,catalogue_name(base))
         "search" => return search_arguments()
-        _ => ()
+        "plugins" | "themes" => return extension_arguments(base,item,group)
+        _ => return editor_arguments(base,path)
     }
-    if path.contains("(?P<id>") { args.put("id",argument("integer",false)) }
-    if path.contains("(?P<parent>") { args.put("parent",argument("integer",false)) }
-    if group == "GET" { args.put("context",context_arg()) }
-    if group == "DELETE" { args.put("force",force_arg()) }
-    if args.items.is_empty() { array() } else { args }
 }
 
 pub fn ApiRoute.describe(route: ApiRoute, site: Site, full: bool) -> Val {
@@ -143,10 +162,13 @@ pub fn ApiRoute.describe(route: ApiRoute, site: Site, full: bool) -> Val {
         let properties=properties_for(site,base,route.pattern)
         let history=history_route(route.pattern)
         let title=if base=="tags" { "tag" } else { catalogue_name(base) }
+        if base=="block-patterns" { title=if route.pattern.ends_with("/categories") { "block-pattern-category" } else { "block-pattern" } }
+        if route.pattern.contains("/font-faces") { title="wp_font_face" }
         if route.pattern.contains("/application-passwords") { title="application-password" }
         if history && base!="templates" && base!="template-parts" { title.push("-revision") }
         if !properties.items.is_empty() {
-            let schema = obj([(r"$schema",text("http://json-schema.org/draft-04/schema#")),("type",text("object")),
+            let draft=if base=="block-renderer" { "http://json-schema.org/schema#" } else { "http://json-schema.org/draft-04/schema#" }
+            let schema = obj([(r"$schema",text(draft)),("type",text("object")),
                 ("title",text(title)), ("properties",properties)])
             if !history && publication_resource(base) { schema.put("links",publication_actions(base,site)) }
             description.put("schema",schema)

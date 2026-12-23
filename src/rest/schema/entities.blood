@@ -1,0 +1,70 @@
+namespace bloodpress
+
+priv fn entity_field_spec() -> Val {
+    let fields=object()
+    let kinds=strings(["array","boolean","color","date","datetime","email","integer","media","number","password","telephone","text","time","url"])
+    fields.put("type",schema_field("string","The type of the field, one of the types DataViews provides a control for.").spec("enum",kinds))
+    fields.put("description",schema_field("string","The description of the field."))
+    fields.put("header",schema_field("string","The header of the field. Defaults to the label."))
+    fields.put("placeholder",schema_field("string","The placeholder of the field."))
+    fields.put("Edit",schema_field("string|object","The control used to edit the field: the name of a control, or a control configuration."))
+    fields.put("isValid",schema_field("object","The validation rules of the field."))
+    fields.put("format",schema_field("object","The display format of the field."))
+    for (key,value) in [
+        ("enableSorting","is sortable"),("enableGlobalSearch","is searchable"),("readOnly","is read only"),
+        ("isDisabled","is disabled"),("enableHiding","can be hidden")
+    ] { fields.put(key,schema_field("boolean","Whether the field $value.")) }
+    let choice=object()
+    choice.put("value",schema_field("string|integer|number|boolean|null","The value of the option."))
+    for name in ["label","description"] { choice.put(name,schema_field("string","The $name of the option.")) }
+    let options=schema_field("array","The options to pick from when using the field as a filter.")
+    fields.put("elements",options.spec("items",typed_field("object").spec("properties",choice)))
+    let ops=strings(["is","isNot","isAny","isNone","isAll","lessThan","greaterThan","lessThanOrEqual","greaterThanOrEqual","before","after",
+        "beforeInc","afterInc","contains","notContains","startsWith","between","on","notOn","inThePast","over"])
+    let filter=schema_field("object|boolean","The filter configuration of the field, or false when the field cannot be filtered.")
+    let operators=typed_field("array").spec("items",typed_field("string").spec("enum",ops))
+    fields.put("filterBy",filter.spec("properties",obj([("isPrimary",typed_field("boolean")),("operators",operators)])))
+    fields
+}
+
+priv fn entity_action_spec() -> Val {
+    let fields=object()
+    fields.put("isPrimary",schema_field("boolean","Whether the action is a primary action."))
+    fields.put("supportsBulk",schema_field("boolean","Whether the action can be performed on several items at once."))
+    fields.put("disabled",schema_field("boolean","Whether the action is disabled."))
+    let ctx=schema_field("string","The context the action is limited to, such as `list` for the lists of items. Without it, the action shows everywhere.")
+    fields.put("context",ctx.spec("enum",strings(["list"])))
+    fields.put("hideModalHeader",schema_field("boolean","Whether to hide the header of the modal of the action."))
+    fields.put("modalHeader",schema_field("string","The header of the modal of the action."))
+    let size=schema_field("string","The size of the modal of the action.")
+    fields.put("modalSize",size.spec("enum",strings(["small","medium","large","fill"])))
+    fields.put("modalFocusOnMount",schema_field("boolean|string","Where the focus goes when the modal of the action opens."))
+    fields
+}
+
+pub fn entity_properties(base: str) -> Val {
+    let f=object()
+    for key in ["kind","name"] { f.put(key,schema_field("string","Entity $key.","",true)) }
+    if base=="view-config" { view_properties(mut f); return f }
+    let action=base=="entity-actions"
+    let what=if action { "action" } else { "field" }
+    let plural="${what}s"
+    let props=if action { entity_action_spec() } else { entity_field_spec() }
+    props.put("id",schema_field("string","The unique identifier of the $what."))
+    props.put("label",schema_field("string","The label of the $what."))
+    let origin=object()
+    origin.put("registeredBy",schema_field("string","Who registered the $what."))
+    if !action {
+        origin.put("updatedBy",schema_field("array","Who updated the field, in update order.").spec("items",typed_field("string")))
+    }
+    let detail=if action { "Who registered the action: `core`, or the slug of a plugin or theme." } else { "Who registered and updated the field: core, or the slug of a plugin or theme." }
+    props.put("origin",schema_field("object",detail).spec("properties",origin))
+    let item=typed_field("object").spec("additionalProperties",boolean(true)).spec("properties",props)
+    f.put(plural,schema_field("array","The $plural registered for the entity, in registration order.","",true).spec("items",item))
+    let module_fields=object()
+    module_fields.put("id",schema_field("string","The id of the script module."))
+    module_fields.put(plural,schema_field("array","The ids of the $plural the script module applies to.").spec("items",typed_field("string")))
+    let modules=schema_field("array","The script modules providing the JavaScript parts of the $plural, each with the ids of the $plural it applies to.","",true)
+    f.put("script_modules",modules.spec("items",typed_field("object").spec("properties",module_fields)))
+    f
+}

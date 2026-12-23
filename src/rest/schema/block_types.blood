@@ -1,0 +1,86 @@
+namespace bloodpress
+
+priv const BLOCK_NAME_PATTERN: str = r"^[a-z][a-z0-9-]*/[a-z][a-z0-9-]*$"
+
+priv fn inner_blocks_field() -> Val {
+    let fields=object()
+    let name=schema_field("string","The name of the inner block.").spec("pattern",text(BLOCK_NAME_PATTERN))
+    fields.put("name",name.spec("required",boolean(true)))
+    fields.put("attributes",schema_field("object","The attributes of the inner block."))
+    fields.put("innerBlocks",schema_field("array","A list of the inner block's own inner blocks. This is a recursive definition following the parent innerBlocks schema."))
+    let child=typed_field("object").spec("properties",fields)
+    schema_field("array","The list of inner blocks used in the example.").spec("items",child)
+}
+
+priv fn variation_properties(block: Val) -> Val {
+    let f=object()
+    f.put("name",schema_field("string","The unique and machine-readable name.").spec("required",boolean(true)))
+    f.put("title",schema_field("string","A human-readable variation title.").spec("required",boolean(true)))
+    f.put("description",schema_arg("string","A detailed variation description."))
+    for key in ["category","icon","keywords","example"] { f.put(key,block.get(key)) }
+    f.put("isDefault",schema_arg("boolean","Indicates whether the current variation is the default one.",boolean(false)))
+    f.put("attributes",schema_field("object","The initial values for attributes."))
+    f.put("innerBlocks",inner_blocks_field())
+    let scope=schema_field("array|null","The list of scopes where the variation is applicable. When not provided, it assumes all available scopes.","",true)
+    let choices=typed_field("string").spec("enum",strings(["block","inserter","transform"]))
+    f.put("scope",scope.spec("items",choices).spec("default",null()))
+    f
+}
+
+pub fn block_type_properties() -> Val {
+    let f=object()
+    let ctx="embed view edit"
+    f.put("api_version",schema_field("integer","Version of block API.",ctx,true).spec("default",uint(1)))
+    let name=schema_field("string","Unique name identifying the block type.",ctx,true).spec("pattern",text(BLOCK_NAME_PATTERN))
+    f.put("name",name.spec("required",boolean(true)))
+    f.put("title",schema_field("string","Title of block type.",ctx,true).spec("default",text("")))
+    f.put("description",schema_field("string","Description of block type.",ctx,true).spec("default",text("")))
+    for (key,detail) in [("icon","Icon of block type."),("category","Block category."),("textdomain","Public text domain.")] {
+        f.put(key,schema_field("string|null",detail,ctx,true).spec("default",null()))
+    }
+    let attrs=schema_field("object|null","Block attributes.",ctx,true).spec("default",null()).spec("properties",array())
+    f.put("attributes",attrs.spec("additionalProperties",typed_field("object")))
+    let provided=schema_field("object","Context provided by blocks of this type.",ctx,true).spec("default",array()).spec("properties",array())
+    f.put("provides_context",provided.spec("additionalProperties",typed_field("string")))
+    for (key,detail) in [("uses_context","Context values inherited by blocks of this type."),("keywords","Block keywords.")] {
+        f.put(key,schema_field("array",detail,ctx,true).spec("items",typed_field("string")).spec("default",array()))
+    }
+    for (key,detail) in [("selectors","Custom CSS selectors."),("supports","Block supports.")] {
+        f.put(key,schema_field("object",detail,ctx,true).spec("properties",array()).spec("default",array()))
+    }
+    f.put("is_dynamic",schema_field("boolean","Is the block dynamically rendered.",ctx,true).spec("default",boolean(false)))
+    for (key,title) in [
+        ("editor_script","Editor script"),("script","Public facing and editor script"),("view_script","Public facing script"),
+        ("editor_style","Editor style"),("style","Public facing and editor style"),("view_style","Public facing style"),
+        ("view_script_module","Public facing script module")
+    ] {
+        let module_ids=key=="view_script_module"
+        let collection=if module_ids { "${key}_ids" } else { "${key}_handles" }
+        let what=if module_ids { "IDs" } else { "handles" }
+        let field=schema_field("","$title $what.",ctx,true).spec("type",strings(["array"]))
+        f.put(collection,field.spec("items",typed_field("string")).spec("default",array()))
+        if !module_ids && key!="view_style" {
+            let old=schema_field("string|null","$title handle. DEPRECATED: Use `$collection` instead.",ctx,true)
+            f.put(key,old.spec("default",null()))
+        }
+    }
+    for (key,detail) in [("parent","Parent blocks."),("ancestor","Ancestor blocks."),("allowed_blocks","Allowed child block types.")] {
+        let item=typed_field("string").spec("pattern",text(BLOCK_NAME_PATTERN))
+        f.put(key,schema_field("array|null",detail,ctx,true).spec("default",null()).spec("items",item))
+    }
+    let example=obj([("attributes",schema_field("object","The attributes used in the example.")),("innerBlocks",inner_blocks_field())])
+    f.put("example",schema_field("object|null","Block example.",ctx,true).spec("default",null()).spec("properties",example))
+    let style=object()
+    style.put("name",schema_field("string","Unique name identifying the style.").spec("required",boolean(true)))
+    style.put("label",schema_field("string","The human-readable label for the style."))
+    style.put("inline_style",schema_field("string","Inline CSS code that registers the CSS class required for the style."))
+    style.put("style_handle",schema_field("string","Contains the handle that defines the block style."))
+    let styles=typed_field("object").spec("properties",style)
+    f.put("styles",schema_field("array","Block style variations.",ctx,true).spec("items",styles).spec("default",array()))
+    let variations=typed_field("object").spec("properties",variation_properties(f))
+    f.put("variations",schema_field("array","Block variations.",ctx,true).spec("items",variations).spec("default",null()))
+    let hooks=schema_field("object","This block is automatically inserted near any occurrence of the block types used as keys of this map, into a relative position given by the corresponding value.",ctx,true)
+    let position=typed_field("string").spec("enum",strings(["before","after","first_child","last_child"]))
+    f.put("block_hooks",hooks.spec("patternProperties",obj([(BLOCK_NAME_PATTERN,position)])).spec("default",array()))
+    f
+}

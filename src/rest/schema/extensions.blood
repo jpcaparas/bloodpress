@@ -1,0 +1,161 @@
+namespace bloodpress
+
+priv const PLUGIN_FILE: str = r"[^.\/]+(?:\/[^.\/]+)?"
+priv const STYLESHEET_DESCRIPTION: str = "The theme's stylesheet. This uniquely identifies the theme."
+
+pub fn extension_arguments(base: str, item: bool, group: str) -> Val {
+    let args=object()
+    if base=="themes" {
+        if item { args.put("stylesheet",schema_arg("string",STYLESHEET_DESCRIPTION)) }
+        else { args.put("status",schema_list("string","Limit result set to themes assigned one or more statuses.",null(),["active","inactive"])) }
+        return args
+    }
+    if item || group=="GET" { args.put("context",context_arg()) }
+    if item {
+        let plugin=typed_field("string").spec("pattern",text(PLUGIN_FILE))
+        args.put("plugin",plugin.spec("required",boolean(false)))
+    } else if group=="GET" {
+        args.put("search",schema_arg("string","Limit results to those matching a string."))
+        args.put("status",schema_list("string","Limits results to plugins with the given status.",null(),["inactive","active"]))
+    } else {
+        let slug=schema_arg("string","WordPress.org plugin directory slug.").spec("pattern",text(r"[\w\-]+"))
+        args.put("slug",slug.spec("required",boolean(true)))
+    }
+    if group!="GET" && group!="DELETE" {
+        let fallback=if item { "" } else { "inactive" }
+        args.put("status",schema_enum("The plugin activation status.",["inactive","active"],fallback))
+    }
+    args
+}
+
+pub fn plugin_properties() -> Val {
+    let f=object()
+    let ctx="view edit"
+    let all="view edit embed"
+    f.put("plugin",schema_field("string","The plugin file.",all,true).spec("pattern",text(PLUGIN_FILE)))
+    f.put("status",schema_field("string","The plugin activation status.",all).spec("enum",strings(["inactive","active"])))
+    f.put("name",schema_field("string","The plugin name.",all,true))
+    f.put("plugin_uri",schema_field("string","The plugin's website address.",ctx,true).spec("format",text("uri")))
+    f.put("author",schema_field("string","The plugin author.",ctx,true))
+    f.put("author_uri",schema_field("string","Plugin author's website address.",ctx,true).spec("format",text("uri")))
+    let raw=schema_field("string","The raw plugin description.")
+    let rendered=schema_field("string","The plugin description formatted for display.")
+    f.put("description",schema_field("object","The plugin description.",ctx,true).spec("properties",obj([("raw",raw),("rendered",rendered)])))
+    f.put("version",schema_field("string","The plugin version number.",ctx,true))
+    f.put("network_only",schema_field("boolean","Whether the plugin can only be activated network-wide.",all,true))
+    f.put("requires_wp",schema_field("string","Minimum required version of WordPress.",all,true))
+    f.put("requires_php",schema_field("string","Minimum required version of PHP.",all,true))
+    f.put("textdomain",schema_field("string","The plugin's text domain.",ctx,true))
+    f
+}
+
+priv fn custom_feature(what: str) -> Val {
+    let fields=object()
+    if what!="logo" { fields.put("default-image",typed_field("string").spec("format",text("uri"))) }
+    if what=="background" {
+        fields.put("default-color",typed_field("string"))
+        for (key,choices) in [
+            ("attachment","scroll fixed"),("position-x","left center right"),("position-y","left center right"),
+            ("preset","default fill fit repeat custom"),("repeat","repeat-x repeat-y repeat no-repeat"),("size","auto contain cover")
+        ] { fields.put("default-$key",typed_field("string").spec("enum",strings(choices.split(" ")))) }
+    } else {
+        for key in ["height","width"] {
+            fields.put(key,typed_field("integer"))
+            fields.put("flex-$key",typed_field("boolean"))
+        }
+        if what=="logo" {
+            fields.put("header-text",typed_field("array").spec("items",typed_field("string")))
+            fields.put("unlink-homepage-logo",typed_field("boolean"))
+        } else {
+            for key in ["header-text","random-default","uploads","video"] { fields.put(key,typed_field("boolean")) }
+            fields.put("default-text-color",typed_field("string"))
+        }
+    }
+    let feature=schema_field("boolean|object","Custom $what if defined by the theme.").spec("default",boolean(false))
+    feature.spec("properties",fields).spec("additionalProperties",boolean(false))
+}
+
+priv fn theme_features() -> Val {
+    let f=object()
+    for (key,detail) in [
+        ("align-wide","Whether theme opts in to wide alignment CSS class."),
+        ("automatic-feed-links","Whether posts and comments RSS feed links are added to head."),
+        ("block-template-parts","Whether a theme uses block-based template parts."),
+        ("block-templates","Whether a theme uses block-based templates."),
+        ("customize-selective-refresh-widgets","Whether the theme enables Selective Refresh for Widgets being managed with the Customizer."),
+        ("dark-editor-style","Whether theme opts in to the dark editor style UI."),
+        ("disable-custom-colors","Whether the theme disables custom colors."),
+        ("disable-custom-font-sizes","Whether the theme disables custom font sizes."),
+        ("disable-custom-gradients","Whether the theme disables custom gradients."),
+        ("disable-layout-styles","Whether the theme disables generated layout styles."),
+        ("editor-styles","Whether theme opts in to the editor styles CSS wrapper."),
+        ("responsive-embeds","Whether the theme supports responsive embedded content."),
+        ("title-tag","Whether the theme can manage the document title tag."),
+        ("wp-block-styles","Whether theme opts in to default WordPress block styles for viewing.")
+    ] { f.put(key,schema_field("boolean",detail).spec("default",boolean(false))) }
+    for what in ["background","header","logo"] { f.put("custom-$what",custom_feature(what)) }
+    for (key,detail,attr) in [
+        ("color-palette","color palette","color"),("font-sizes","font sizes","size"),
+        ("gradient-presets","gradient presets","gradient"),("spacing-sizes","spacing sizes","size")
+    ] {
+        let fields=obj([("slug",typed_field("string")),("name",typed_field("string"))])
+        fields.put(attr,typed_field(if key=="font-sizes" { "number" } else { "string" }))
+        let swatch=typed_field("object").spec("properties",fields).spec("additionalProperties",boolean(false))
+        let preset=schema_field("boolean|array","Custom $detail if defined by the theme.")
+        f.put("editor-$key",preset.spec("items",swatch).spec("default",boolean(false)))
+    }
+    let formats=object()
+    for name in post_formats() { formats.put(name,text(name)) }
+    let item=typed_field("string").spec("enum",formats)
+    f.put("formats",schema_field("array","Post formats supported.").spec("items",item).spec("default",strings(["standard"])))
+    let html=schema_field("boolean|array","Allows use of HTML5 markup for search forms, comment forms, comment lists, gallery, and caption.")
+    let types=typed_field("string").spec("enum",strings(["search-form","comment-form","comment-list","gallery","caption","script","style"]))
+    f.put("html5",html.spec("items",types).spec("default",boolean(false)))
+    let thumbs=schema_field("boolean|array","The post types that support thumbnails or true if all post types are supported.")
+    f.put("post-thumbnails",thumbs.spec("items",typed_field("string")).spec("default",boolean(false)))
+    f
+}
+
+pub fn theme_properties() -> Val {
+    let f=object()
+    f.put("stylesheet",schema_field("string",STYLESHEET_DESCRIPTION,"",true))
+    let parent="If this is a child theme, this refers to the parent theme, otherwise this is the same as the theme's stylesheet"
+    f.put("template",schema_field("string","The theme's template. $parent.","",true))
+    f.put("stylesheet_uri",schema_field("string","The uri for the theme's stylesheet directory.","",true).spec("format",text("uri")))
+    f.put("template_uri",schema_field("string","The uri for the theme's template directory. $parent directory.","",true).spec("format",text("uri")))
+    for (key,description,subject) in [
+        ("author","The theme author","The theme author's name"),("author_uri","The website of the theme author","The website of the theme author"),
+        ("theme_uri","The URI of the theme's webpage","The URI of the theme's webpage"),
+        ("description","A description of the theme","The theme description"),("name","The name of the theme","The theme name"),
+        ("tags","Tags indicating styles and features of the theme","The theme tags")
+    ] {
+        let title=if key=="author" { "HTML for the theme author" } else { subject.clone() }
+        let original=schema_field(if key=="tags" { "array" } else { "string" },"$subject, as found in the theme header.")
+        let display=schema_field("string","$title, transformed for display.")
+        if key.ends_with("_uri") {
+            original.put("format",text("uri"))
+            display.put("format",text("uri"))
+        }
+        if key=="tags" { original.put("items",typed_field("string")) }
+        let props=obj([("raw",original),("rendered",display)])
+        f.put(key,schema_field("object","$description.","",true).spec("properties",props))
+    }
+    f.put("is_block_theme",schema_field("boolean","Whether the theme is a block-based theme.","",true))
+    f.put("requires_php",schema_field("string","The minimum PHP version required for the theme to work.","",true))
+    f.put("requires_wp",schema_field("string","The minimum WordPress version required for the theme to work.","",true))
+    f.put("screenshot",schema_field("string","The theme's screenshot URL.","",true).spec("format",text("uri")))
+    f.put("version",schema_field("string","The theme's current version.","",true))
+    f.put("textdomain",schema_field("string","The theme's text domain.","",true))
+    f.put("theme_supports",schema_field("object","Features supported by this theme.","",true).spec("properties",theme_features()))
+    f.put("status",schema_field("string","A named status for the theme.").spec("enum",strings(["inactive","active"])))
+    for (key,detail,attrs) in [
+        ("default_template_types","A list of default template types.","slug title description"),
+        ("default_template_part_areas","A list of allowed area values for template parts.","area area_tag description icon label")
+    ] {
+        let fields=object()
+        for name in attrs.split(" ") { fields.put(name,typed_field("string")) }
+        let item=typed_field("object").spec("properties",fields)
+        f.put(key,schema_field("array",detail,"",true).spec("items",item))
+    }
+    f
+}

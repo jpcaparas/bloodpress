@@ -1,0 +1,84 @@
+namespace bloodpress
+
+pub fn editor_arguments(base: str, path: str) -> Val {
+    let args=object()
+    match base {
+        "block-renderer" => {
+            args.put("name",schema_arg("string","Unique registered name for the block."))
+            args.put("context",context_arg("edit"))
+            args.put("attributes",schema_arg("object","Attributes for the block.",array()))
+            args.put("post_id",schema_arg("integer","ID of the post context."))
+        }
+        "block-types" => {
+            args.put("context",context_arg())
+            args.put("namespace",schema_arg("string","Block namespace."))
+            if path.contains("(?P<name>") { args.put("name",schema_arg("string","Block name.")) }
+        }
+        "block-directory" => {
+            args.put("context",context_arg("view"))
+            page_args(mut args,10,false)
+            let term=schema_arg("string","Limit result set to blocks matching the search term.").spec("minLength",uint(1))
+            args.put("term",term.spec("required",boolean(true)))
+        }
+        "pattern-directory" => {
+            args.put("context",context_arg())
+            page_args(mut args,100,false)
+            args.put("search",schema_arg("string","Limit results to those matching a string.").spec("minLength",uint(1)))
+            for key in ["category","keyword"] {
+                args.put(key,schema_arg("integer","Limit results to those matching a $key ID.").spec("minimum",uint(1)))
+            }
+            args.put("slug",schema_arg("array","Limit results to those matching a pattern (slug)."))
+            let fields: Vec<str> = ["author","date","id","include","modified","parent","relevance","slug","include_slugs","title","favorite_count"]
+            ordering_args(mut args,"post",fields,"date","desc")
+        }
+        "icons" | "icon-collections" => {
+            args.put("context",context_arg())
+            if path.contains("(?P<name>") { args.put("name",schema_arg("string","Icon name.")) }
+            else if path.contains("(?P<slug>") { args.put("slug",schema_arg("string","Icon collection slug.")) }
+            else {
+                page_args(mut args)
+                if base=="icons" {
+                    let by=schema_arg("string","Limit results to icons belonging to the given collection slug.")
+                    args.put("collection",by.spec("pattern",text(r"^[a-z0-9]([a-z0-9_-]*[a-z0-9])?$")))
+                }
+            }
+        }
+        "menu-locations" => {
+            args.put("context",context_arg())
+            if path.contains("(?P<location>") {
+                args.put("location",schema_arg("string","An alphanumeric identifier for the menu location."))
+            }
+        }
+        "view-config" | "entity-fields" | "entity-actions" => {
+            for key in ["kind","name"] {
+                let arg=schema_arg("string","Entity $key.").spec("required",boolean(true))
+                if base!="view-config" { arg.put("minLength",uint(1)) }
+                args.put(key,arg)
+            }
+        }
+        _ => return array()
+    }
+    args
+}
+
+pub fn editor_properties(base: str) -> Val {
+    let f=object()
+    let all="view edit embed"
+    if base=="menu-locations" {
+        let ctx="embed view edit"
+        f.put("name",schema_field("string","The name of the menu location.",ctx,true))
+        f.put("description",schema_field("string","The description of the menu location.",ctx,true))
+        f.put("menu",schema_field("integer","The ID of the assigned menu.",ctx,true))
+    } else if base=="icons" {
+        f.put("name",schema_field("string","The icon name.",all,true))
+        f.put("label",schema_field("string","The icon label.",all,true))
+        f.put("content",schema_field("string","The icon content (SVG markup).",all,true))
+        f.put("collection",schema_field("string","The slug of the collection this icon belongs to.",all,true))
+        f.put("keywords",schema_field("array","Additional search terms for the icon.",all,true).spec("items",typed_field("string")))
+    } else if base=="icon-collections" {
+        for key in ["slug","label","description"] { f.put(key,schema_field("string","The icon collection $key.",all,true)) }
+    } else if base=="block-renderer" {
+        f.put("rendered",schema_field("string","The rendered block.","edit").spec("required",boolean(true)))
+    }
+    f
+}

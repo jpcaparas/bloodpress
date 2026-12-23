@@ -1,0 +1,58 @@
+namespace bloodpress
+
+priv fn directory_block() -> Val {
+    let f=object()
+    for (key,detail) in [
+        ("name","The block name, in namespace/block-name format."),
+        ("title","The block title, in human readable format."),
+        ("description","A short description of the block, in human readable format."),
+        ("id","The block slug."),
+        ("author","The WordPress.org username of the block author."),
+        ("humanized_updated","The date when the block was last updated, in human readable format.")
+    ] { f.put(key,schema_field("string",detail,"view")) }
+    f.put("rating",schema_field("number","The star rating of the block.","view"))
+    f.put("rating_count",schema_field("integer","The number of ratings.","view"))
+    f.put("active_installs",schema_field("integer","The number sites that have activated this block.","view"))
+    f.put("author_block_rating",schema_field("number","The average rating of blocks published by the same author.","view"))
+    f.put("author_block_count",schema_field("integer","The number of blocks published by the same author.","view"))
+    f.put("icon",schema_field("string","The block icon.","view").spec("format",text("uri")))
+    f.put("last_updated",schema_field("string","The date when the block was last updated.","view").spec("format",text("date-time")))
+    f
+}
+
+pub fn pattern_properties(base: str, path: str) -> Val {
+    if base=="block-directory" { return directory_block() }
+    let f=object()
+    let ctx="view edit embed"
+    if path.ends_with("/categories") {
+        f.put("name",schema_field("string","The category name.",ctx,true))
+        for key in ["label","description"] { f.put(key,schema_field("string","The category $key, in human readable format.",ctx,true)) }
+    } else if base=="pattern-directory" {
+        f.put("id",schema_field("integer","The pattern ID.",ctx).spec("minimum",uint(1)))
+        for (key,detail) in [("title","The pattern title, in human readable format."),("content","The pattern content."),("description","A description of the pattern.")] {
+            f.put(key,schema_field("string",detail,ctx).spec("minLength",uint(1)))
+        }
+        for (key,detail) in [("categories","The pattern's category slugs."),("keywords","The pattern's keywords."),("block_types","The block types which can use this pattern.")] {
+            let field=schema_field("array",detail,if key=="block_types" { "view embed" } else { ctx })
+            f.put(key,field.spec("items",typed_field("string")).spec("uniqueItems",boolean(true)))
+        }
+        f.put("viewport_width",schema_field("integer","The preferred width of the viewport when previewing a pattern, in pixels.",ctx))
+    } else {
+        f.put("name",schema_field("string","The pattern name.",ctx,true))
+        f.put("title",schema_field("string","The pattern title, in human readable format.",ctx,true))
+        f.put("content",schema_field("string","The pattern content.",ctx,true))
+        f.put("description",schema_field("string","The pattern detailed description.",ctx,true))
+        f.put("viewport_width",schema_field("number","The pattern viewport width for inserter preview.",ctx,true))
+        f.put("inserter",schema_field("boolean","Determines whether the pattern is visible in inserter.",ctx,true))
+        for (key,detail) in [
+            ("categories","The pattern category slugs."),
+            ("keywords","The pattern keywords."),
+            ("block_types","Block types that the pattern is intended to be used with."),
+            ("post_types","An array of post types that the pattern is restricted to be used with."),
+            ("template_types","An array of template types where the pattern fits.")
+        ] { f.put(key,schema_field("array",detail,ctx,true)) }
+        let source=schema_field("string","Where the pattern comes from e.g. core",ctx,true)
+        f.put("source",source.spec("enum",strings(["core","plugin","theme","pattern-directory/core","pattern-directory/theme","pattern-directory/featured"])))
+    }
+    f
+}

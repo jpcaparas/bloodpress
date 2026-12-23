@@ -1,0 +1,88 @@
+namespace bloodpress
+
+priv fn record_field(move attrs: Val) -> Val { typed_field("object").spec("properties",attrs) }
+priv fn list_field(move item: Val) -> Val { typed_field("array").spec("items",item) }
+priv fn choices(values: str) -> Val { typed_field("string").spec("enum",strings(values.split(" "))) }
+
+priv fn view_layout(layout: str) -> Val {
+    let fields=object()
+    fields.put("density",choices("compact balanced comfortable"))
+    if layout=="" || layout=="grid" || layout=="pickerGrid" {
+        fields.put("badgeFields",list_field(typed_field("string")))
+        fields.put("previewSize",typed_field("number"))
+    }
+    if layout=="" || layout=="table" || layout=="pickerTable" {
+        let styles=object()
+        for (key,desc) in [("width","width"),("minWidth","minimum width"),("maxWidth","maximum width")] {
+            styles.put(key,schema_field("string|number","The $desc of the column."))
+        }
+        let align=schema_field("string","The horizontal alignment of the column content.")
+        styles.put("align",align.spec("enum",strings(["start","center","end"])))
+        let columns=schema_field("object","Column styles keyed by field id, for the columns listed in the view fields. The primary column (title, media, and description fields) ignores these styles; in the table layout it takes the width left over by the other columns, or the last column does when there is no primary column.")
+        fields.put("styles",columns.spec("additionalProperties",record_field(styles)))
+        fields.put("enableMoving",typed_field("boolean"))
+    }
+    record_field(fields)
+}
+
+priv fn view_defaults(layout: str) -> Val {
+    let f=object()
+    if layout.is_empty() { f.put("type",typed_field("string")) }
+    for key in ["titleField","mediaField","descriptionField"] { f.put(key,typed_field("string")) }
+    for key in ["showTitle","showMedia","showDescription","showLevels","infiniteScrollEnabled"] { f.put(key,typed_field("boolean")) }
+    f.put("perPage",typed_field("integer"))
+    f.put("fields",list_field(typed_field("string")))
+    f.put("layout",view_layout(layout))
+    let order=obj([("field",typed_field("string")),("direction",choices("asc desc"))])
+    f.put("sort",record_field(order.clone()))
+    f.put("groupBy",record_field(order.spec("showLabel",typed_field("boolean").spec("default",boolean(true)))))
+    let op=choices("is isNot isAny isNone isAll isNotAll lessThan greaterThan lessThanOrEqual greaterThanOrEqual before after")
+    let conditions=obj([("field",typed_field("string")),("operator",op),("value",array()),("isLocked",typed_field("boolean"))])
+    f.put("filters",list_field(record_field(conditions)))
+    f
+}
+
+priv fn form_layout() -> Val {
+    let variants=array()
+    let regular=obj([("type",choices("regular")),("labelPosition",choices("top side none"))])
+    variants.push(record_field(regular.clone()))
+    let panel=regular
+    panel.put("type",choices("panel"))
+    panel.put("editVisibility",choices("always on-hover"))
+    panel.put("showPlaceholderIfEmpty",typed_field("boolean"))
+    let popup=record_field(obj([("type",choices("dropdown modal")),("applyLabel",typed_field("string")),("cancelLabel",typed_field("string"))]))
+    panel.put("openAs",obj([("oneOf",arr([choices("dropdown modal"),popup]))]))
+    panel.put("summary",obj([("oneOf",arr([typed_field("string"),list_field(typed_field("string"))]))]))
+    variants.push(record_field(panel))
+    let card=obj([("type",choices("card"))])
+    for key in ["isCollapsible","isOpened","withHeader"] { card.put(key,typed_field("boolean")) }
+    let summary=record_field(obj([("id",typed_field("string")),("visibility",choices("always when-collapsed"))]))
+    let items=obj([("oneOf",arr([typed_field("string"),summary]))])
+    card.put("summary",obj([("oneOf",arr([typed_field("string"),list_field(items)]))]))
+    variants.push(record_field(card))
+    let flex=obj([("type",strings(["string","number"]))])
+    let styles=typed_field("object").spec("additionalProperties",record_field(obj([("flex",flex)])))
+    variants.push(record_field(obj([("type",choices("row")),("alignment",choices("start center end")),("styles",styles)])))
+    variants.push(record_field(obj([("type",choices("details")),("summary",typed_field("string"))])))
+    obj([("oneOf",variants)])
+}
+
+pub fn view_properties(mut f: Val) {
+    f.put("version",schema_field("integer","The schema version of the configuration.","",true))
+    let view=view_defaults("")
+    f.put("default_view",schema_field("object","Default view configuration.","",true).spec("properties",view.clone()))
+    let layouts=object()
+    for layout in ["table","list","grid","activity","pickerGrid","pickerTable"] {
+        layouts.put(layout,record_field(view_defaults(layout)))
+    }
+    f.put("default_layouts",schema_field("object","Default layout configurations.","",true).spec("properties",layouts))
+    let entry=record_field(obj([("title",typed_field("string")),("slug",typed_field("string")),("view",record_field(view))]))
+    f.put("view_list",schema_field("array","List of default views.","",true).spec("items",entry))
+    let layout=form_layout()
+    let child=obj([("oneOf",arr([typed_field("string"),typed_field("object")]))])
+    let attrs=obj([("layout",layout.clone()),("children",list_field(child))])
+    for key in ["id","label","description"] { attrs.put(key,typed_field("string")) }
+    let elements=list_field(obj([("oneOf",arr([typed_field("string"),record_field(attrs)]))]))
+    let form=obj([("layout",layout),("fields",elements)])
+    f.put("form",schema_field("object","Default form configuration.","",true).spec("properties",form))
+}

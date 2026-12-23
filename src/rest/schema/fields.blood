@@ -114,7 +114,7 @@ pub fn write_parameters(fields: Val, creating: bool) -> Val {
         let key=fields.keys[i]
         field.drop_key("context")
         field.drop_key("readonly")
-        if !creating { field.drop_key("default") }
+        if !creating || field.get("default").kind is .Null { field.drop_key("default") }
         field.put("required",boolean(creating && field.get("required").truth()))
         args.put(key,field)
     }

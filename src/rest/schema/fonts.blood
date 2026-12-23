@@ -1,0 +1,93 @@
+namespace bloodpress
+
+priv fn font_version() -> Val {
+    let version=schema_field("integer","Version of the theme.json schema used for the typography settings.")
+    version.spec("default",uint(3)).spec("minimum",uint(2)).spec("maximum",uint(3))
+}
+
+priv fn font_settings(face: bool) -> Val {
+    let props=object()
+    let name=if face { "face" } else { "family" }
+    props.put("preview",schema_field("string","URL to a preview image of the font $name.").spec("format",text("uri")).spec("default",text("")))
+    let family=schema_field("string","CSS font-family value.")
+    if face {
+        props.put("fontFamily",family.spec("default",text("")))
+        props.put("fontWeight",schema_field("string|integer","List of available font weights, separated by a space.").spec("default",text("400")))
+        props.put("fontStyle",schema_field("string","CSS font-style value.").spec("default",text("normal")))
+        let display=schema_field("string","CSS font-display value.").spec("default",text("fallback"))
+        props.put("fontDisplay",display.spec("enum",strings(["auto","block","fallback","swap","optional"])))
+        for (key,css) in [
+            ("fontStretch","font-stretch"),("fontVariant","font-variant"),("fontFeatureSettings","font-feature-settings"),
+            ("fontVariationSettings","font-variation-settings"),("ascentOverride","ascent-override"),
+            ("descentOverride","descent-override"),("lineGapOverride","line-gap-override"),
+            ("unicodeRange","unicode-range"),("sizeAdjust","size-adjust")
+        ] { props.put(key,schema_field("string","CSS $css value.")) }
+        let src=arr([typed_field("string"),typed_field("array").spec("items",typed_field("string"))])
+        props.put("src",schema_field("","Paths or URLs to the font files.").spec("anyOf",src).spec("default",array()))
+    } else {
+        props.put("fontFamily",family)
+        props.put("name",schema_field("string","Name of the font family preset, translatable."))
+        props.put("slug",schema_field("string","Kebab-case unique identifier for the font family preset."))
+    }
+    let noun=if face { "declaration" } else { "definition" }
+    let settings=schema_field("object","font-face $noun in theme.json format.","view edit embed")
+    let keys=if face { strings(["fontFamily","src"]) } else { strings(["name","slug","fontFamily"]) }
+    settings.spec("properties",props).spec("additionalProperties",boolean(false)).spec("required",keys)
+}
+
+pub fn font_properties(base: str, path: str) -> Val {
+    let f=object()
+    let all="view edit embed"
+    if base=="font-collections" {
+        f.put("slug",schema_field("string","Unique identifier for the font collection.",all,true))
+        for attr in ["name","description"] { f.put(attr,schema_field("string","The $attr for the font collection.",all)) }
+        f.put("font_families",schema_field("array","The font families for the font collection.",all))
+        f.put("categories",schema_field("array","The categories for the font collection.",all))
+        return f
+    }
+    f.put("id",schema_field("integer","Unique identifier for the post.",all,true))
+    f.put("theme_json_version",font_version().spec("context",strings(all.split(" "))))
+    if path.contains("/font-faces") {
+        f.put("parent",schema_field("integer","The ID for the parent font family of the font face.",all))
+        f.put("font_face_settings",font_settings(true))
+    } else {
+        f.put("font_faces",schema_field("array","The IDs of the child font faces in the font family.",all).spec("items",typed_field("integer")))
+        f.put("font_family_settings",font_settings(false))
+    }
+    f
+}
+
+pub fn font_arguments(base: str, path: str, group: str) -> Val {
+    let args=object()
+    if group=="GET" { args.put("context",context_arg()) }
+    if base=="font-collections" {
+        if !path.contains("(?P<slug>") { page_args(mut args,10,false) }
+        return args
+    }
+    let face=path.contains("/font-faces")
+    let item=path.contains("(?P<id>")
+    if face {
+        let family=schema_arg("integer","The ID for the parent font family of the font face.")
+        args.put("font_family_id",family.spec("required",boolean(true)))
+    }
+    if item {
+        let name=if face { "font face" } else { "post" }
+        args.put("id",schema_arg("integer","Unique identifier for the $name.").spec("required",boolean(face)))
+    }
+    if group=="DELETE" { args.put("force",force_arg()) }
+    else if group=="GET" {
+        if !item {
+            page_args(mut args,10,false)
+            id_filters(mut args)
+            args.put("search_semantics",schema_enum("How to interpret the search input.",["exact"]))
+            ordering_args(mut args,"post",["id","include"],"id","desc")
+            if !face { args.put("slug",schema_list("string","Limit result set to posts with one or more specific slugs.")) }
+        }
+    } else {
+        args.put("theme_json_version",font_version().spec("required",boolean(false)))
+        let name=if face { "face" } else { "family" }
+        let settings=schema_arg("string","font-$name declaration in theme.json format, encoded as a string.")
+        args.put("font_${name}_settings",settings.spec("required",boolean(true)))
+    }
+    args
+}
