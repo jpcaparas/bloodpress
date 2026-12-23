@@ -30,7 +30,7 @@ priv fn Machine.export_node(vm: Machine, value: Val, mut path: Vec<str>, mut bud
     result
 }
 
-priv fn Machine.as_rest(vm: Machine, value: Val, allow: str) -> Rest {
+pub fn Machine.as_rest(vm: Machine, value: Val, allow: str) -> Rest {
     let out = Rest {allow:allow.clone()}
     if vm.is_a(value,"WP_Error") {
         let error = vm.deref(value)
@@ -96,12 +96,19 @@ pub fn Machine.custom_rest(mut vm: Machine, reg: Registry, route: str) -> Option
 pub fn Machine.rest_response(mut vm: Machine, reg: Registry, route: str) -> Rest needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { DbError, PhpError } {
     let server = vm.instance("WP_REST_Server",object())
     let _ = vm.apply("rest_api_init",arr([server.clone()]),false)?
-    let req = vm.request_object(route,array(),array())
+    let url=array()
+    let parts=route.split("/")
+    if parts.len()==5 && digits(parts[4]) { url.put("id",text(parts[4])) }
+    let req = vm.request_object(route,url,array())
     let before = vm.apply("rest_pre_dispatch",arr([null(),server.clone(),req.clone()]),true)?
     let result = if !(before.kind is .Null) { vm.as_rest(before,"") }
         else if vm.custom_rest(reg,route)? is .Some(response) { response }
         else if extension_route(route) && !(vm.req.method is .Options) && reg.lookup(route).is_some() { vm.extension_rest(route)? }
-        else { api_request(reg,vm.site,vm.req,route)? }
+        else {
+            let reply=api_request(reg,vm.site,vm.req,route)?
+            vm.extra_fields(route,req,mut reply)?
+            reply
+        }
     if !vm.has_hook("rest_post_dispatch",null()).truth() { return result }
     let headers = array()
     for (key,value) in result.headers { headers.put(key,text(value)) }

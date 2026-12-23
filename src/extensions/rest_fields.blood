@@ -1,0 +1,133 @@
+namespace bloodpress
+
+pub fn Machine.rest_field(mut vm: Machine, name: str, args: Val) -> Val {
+    let types=args.at(0).php_array()
+    let field=args.at(1).php_string()
+    if field.is_empty() { return null() }
+    for item in types.items {
+        let kind=item.php_string()
+        let fields=vm.get_global("wp_rest_additional_fields").get(kind).php_array()
+        if name=="unregister_rest_field" { fields.drop_key(field) }
+        else {
+            let defaults=obj([("get_callback",null()),("update_callback",null()),("schema",null())]).php_array()
+            fields.put(field,parse_args(args.at(2),defaults))
+        }
+        vm.register_global("wp_rest_additional_fields",kind,fields)
+    }
+    null()
+}
+
+priv fn field_type(route: str) -> str {
+    let path=std.text.trim_matches(route,"/").split("/")
+    if path.len()<3 || path.len()>4 || path[0]!="wp" || path[1]!="v2" { return "" }
+    match path[2] {
+        "posts" => "post"
+        "pages" => "page"
+        "media" => "attachment"
+        "navigation" => "wp_navigation"
+        "blocks" => "wp_block"
+        "users" => "user"
+        "comments" => "comment"
+        "categories" => "category"
+        "tags" => "post_tag"
+        "wp_pattern_category" => "wp_pattern_category"
+        _ => ""
+    }
+}
+
+priv fn Machine.field_subject(mut vm: Machine, kind: str, id: u64) -> Val needs { Db } fails { DbError } {
+    match kind {
+        "user" => {
+            let user=get_user(id)? ?? return null()
+            vm.instance("WP_User",user.php_fields())
+        }
+        "comment" => {
+            let item=get_comment(id)? ?? return null()
+            vm.instance("WP_Comment",item.php_fields())
+        }
+        "category" | "post_tag" | "wp_pattern_category" => {
+            let item=lookup_term(kind,id,"")? ?? return null()
+            vm.instance("WP_Term",item.php_fields())
+        }
+        _ => {
+            let post=get_post(id)? ?? return null()
+            vm.instance("WP_Post",post.php_fields())
+        }
+    }
+}
+
+/// Additional fields run only for objects returned by a successful native
+/// resource handler, after the resource's capability and input checks.
+priv fn Machine.decorate_resource(mut vm: Machine, kind: str, request: Val, fields: Val, mut document: Val) -> Option<Val> needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { DbError, PhpError } {
+    let id=number(document.str_at("id"))
+    if id==0 { return .None }
+    if !vm.req.is_read() {
+        let payload=vm.deref(request).get("params")
+        let subject=null()
+        for i in 0..fields.keys.len() {
+            let key=fields.keys[i]
+            let cb=fields.items[i].get("update_callback")
+            if !cb.truth() || !payload.has(key) { continue }
+            if !subject.truth() { subject=vm.field_subject(kind,id)? }
+            if !subject.truth() { continue }
+            let result=vm.invoke(cb,arr([payload.get(key),subject.clone(),text(key),request.clone(),text(kind)]))?
+            if vm.is_a(result,"WP_Error") { return .Some(result) }
+        }
+    }
+    let context=vm.req.param("context","view")
+    for i in 0..fields.keys.len() {
+        let key=fields.keys[i]
+        let spec=fields.items[i]
+        let cb=spec.get("get_callback")
+        if !cb.truth() || !vm.req.wants(key) { continue }
+        let contexts=spec.get("schema").string_list("context")
+        if !contexts.is_empty() && !contexts.contains(context) { continue }
+        let result=vm.invoke(cb,arr([document.associative(),text(key),request.clone(),text(kind)]))?
+        document.put(key,vm.export_value(result))
+    }
+    .None
+}
+
+pub fn Machine.extra_fields(mut vm: Machine, route: str, request: Val, mut reply: Rest) needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { DbError, PhpError } {
+    if reply.status<200 || reply.status>=300 || vm.req.method is .Delete { return }
+    let kind=field_type(route)
+    if kind.is_empty() { return }
+    let fields=vm.get_global("wp_rest_additional_fields").get(kind)
+    if !fields.truth() { return }
+    if vm.req.method is .Options {
+        let schema=reply.data.get("schema")
+        let props=schema.get("properties")
+        for i in 0..fields.keys.len() {
+            let spec=fields.items[i].get("schema")
+            if spec.kind is .Array | .Object { props.put(fields.keys[i],vm.export_value(spec)) }
+        }
+        schema.put("properties",props)
+        reply.data.put("schema",schema)
+        return
+    }
+    if reply.data.kind is .Array {
+        for i in 0..reply.data.items.len() {
+            if vm.decorate_resource(kind,request,fields,mut reply.data.items[i])? is .Some(e) { reply=vm.as_rest(e,reply.allow); break }
+        }
+    } else if vm.decorate_resource(kind,request,fields,mut reply.data)? is .Some(e) { reply=vm.as_rest(e,reply.allow) }
+}
+
+test "native REST resources include requested registered fields after successful dispatch" {
+    provide { std.sys.Host, NoSite } {
+        let vm=Machine.new()
+        let _=vm.run_source(r#"<?php
+            register_rest_field(['post','page'],'caption',['get_callback'=>function($item,$key,$req,$kind){
+                return $kind.':'.$item['id'].':'.$req->get_route();
+            }]);
+        "#,"fields.php")?
+        let route="/wp/v2/posts"
+        let request=vm.request_object(route,array(),array())
+        let reply=rest_ok(arr([obj([("id",uint(1))]),obj([("id",uint(2))])]))
+        vm.extra_fields(route,request,mut reply)?
+        assert reply.data.at(1).str_at("caption")=="post:2:/wp/v2/posts"
+        vm.req.params=[("_fields","id")]
+        let single=rest_ok(obj([("id",uint(1))]))
+        vm.extra_fields(route,request,mut single)?
+        assert !single.data.has("caption")
+    }
+}

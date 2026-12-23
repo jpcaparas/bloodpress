@@ -10,6 +10,7 @@ pub fn native_class(name: str) -> bool {
 /// Keep in sync with the native PHP and site dispatchers.
 pub fn intrinsic(name: str) -> bool {
     match name {
+        "register_rest_field" | "unregister_rest_field" | "network_home_url" | "network_site_url" => true
         "get_available_languages" | "is_locale_switched" | "switch_to_locale" | "restore_previous_locale" => true
         "restore_current_locale" => true
         "get_posts" | "get_children" | "get_pages" | "wp_reset_postdata" => true

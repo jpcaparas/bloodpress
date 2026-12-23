@@ -50,6 +50,7 @@ priv fn Machine.register_endpoint(mut vm: Machine, args: Val) -> bool {
 
 pub fn Machine.rest_api(mut vm: Machine, name: str, args: Val) -> Option<Val> {
     let result = match name {
+        "register_rest_field" | "unregister_rest_field" => vm.rest_field(name,args)
         "register_rest_route" => boolean(vm.register_endpoint(args))
         "rest_ensure_response" => {
             let value = args.at(0)
