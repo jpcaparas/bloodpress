@@ -25,7 +25,7 @@ pub fn Machine.post_arg(vm: Machine, value: Val) -> Post needs { Db } fails { Ph
     found ?? Post {kind:""}
 }
 
-pub fn Machine.prepare_loop(mut vm: Machine) needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+pub fn Machine.prepare_loop(mut vm: Machine) {
     let posts = array()
     for p in vm.archive.posts { posts.push(vm.instance("WP_Post",p.php_fields())) }
     vm.store_global("posts",posts.clone())

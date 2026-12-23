@@ -1,6 +1,6 @@
 namespace bloodpress
 
-pub fn Archive.templates(a: Archive, front_page: bool, searching: bool) -> Vec<str> {
+priv fn Archive.templates(a: Archive, front_page: bool, searching: bool) -> Vec<str> {
     let names: Vec<str> = []
     if a.missing { names.push("404.php") }
     else if searching { names.push("search.php") }

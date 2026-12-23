@@ -5,7 +5,7 @@ pub struct Arguments {
     references: Vec<u64> = []
 }
 
-pub fn Machine.declare_function(mut vm: Machine, id: u64, owner: str) -> Val needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+pub fn Machine.declare_function(mut vm: Machine, id: u64, owner: str) -> Val fails { PhpError } {
     let ins = vm.program.code[id].clone()
     let closure = ins.data.is_empty()
     let name = if closure {

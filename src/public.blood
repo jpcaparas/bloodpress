@@ -83,7 +83,7 @@ pub fn front(req: Request, site: Site, mut vm: Machine) -> http.Response needs {
     if extensions {
         vm.archive = a.clone()
         if a.missing { vm.response_status = 404 }
-        vm.prepare_loop()?
+        vm.prepare_loop()
         vm.action("wp")?
         vm.action("template_redirect")?
         if vm.flow is .Exit { return vm.web_response() }

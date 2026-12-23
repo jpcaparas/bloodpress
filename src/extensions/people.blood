@@ -48,7 +48,7 @@ pub fn Term.php_fields(t: Term) -> Val {
         ("description",text(t.description)),("parent",uint(t.parent)),("count",uint(t.count)),("filter",text("raw"))])
 }
 
-pub fn Machine.term_api(mut vm: Machine, name: str, args: Val) -> Option<Val> needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+pub fn Machine.term_api(mut vm: Machine, name: str, args: Val) -> Option<Val> needs { Db } fails { PhpError } {
     let a = args.at(0)
     let b = args.at(1)
     let result = match name {

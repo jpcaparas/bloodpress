@@ -19,7 +19,7 @@ pub fn Machine.construct_native(mut vm: Machine, name: str, args: Val) -> Option
     .Some(vm.instance(name,props))
 }
 
-pub fn Machine.native_method(mut vm: Machine, receiver: Val, class: str, method: str, args: Val) -> Val needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+pub fn Machine.native_method(mut vm: Machine, receiver: Val, class: str, method: str, args: Val) -> Val fails { PhpError } {
     let object = vm.deref(receiver)
     let key = std.text.lower(method)
     match key {
