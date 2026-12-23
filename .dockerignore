@@ -1,0 +1,16 @@
+**
+!Makefile
+!package.blood
+!package.lock
+!workspace.blood
+!LICENSE
+!NOTICE.md
+!parity/
+!parity/package.blood
+!parity/*.blood
+!src/
+!src/**/*.blood
+!vendor/
+!vendor/**
+!assets/
+!assets/**

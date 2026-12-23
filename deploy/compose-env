@@ -1,0 +1,24 @@
+#!/bin/sh
+# Use file-backed secrets so Compose can mount them in a read-only app.
+set -euC
+umask 077
+dir=${1:-deploy/.secrets}
+if [ -d "$dir" ]; then
+    for name in db_password db_root session; do
+        if [ ! -s "$dir/$name" ]; then
+            echo "Restore the missing $dir/$name from backup before you continue." >&2
+            exit 1
+        fi
+    done
+    echo "Keeping $dir"
+else
+    mkdir -m 0700 "$dir"
+    openssl rand -hex 24 > "$dir/db_password"
+    openssl rand -hex 32 > "$dir/db_root"
+    openssl rand -hex 48 > "$dir/session"
+    echo "Created $dir. Keep this folder private."
+fi
+# Host access is restricted by the parent. Only the selected files are
+# mounted inside each container, where the service accounts have other UIDs.
+chmod 0700 "$dir"
+chmod 0444 "$dir/db_password" "$dir/db_root" "$dir/session"

@@ -1,0 +1,55 @@
+#!/usr/bin/env bash
+# Run a read-only WordPress copy in a separate Compose project.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+export BP_PORT=${BP_PORT:-8090}
+export BP_URL="http://127.0.0.1:$BP_PORT"
+export BP_SECRETS_DIR=../data/preview/.secrets
+dir=data/preview
+mkdir -p "$dir/wp-content/uploads"
+deploy/compose-env "$dir/.secrets"
+preview_compose() {
+    docker compose --project-name bloodpress-preview \
+        -f deploy/compose.yaml -f deploy/preview.yaml "$@"
+}
+preview_sql() {
+    preview_compose exec -T database sh -c '
+        export MYSQL_PWD="$(cat /run/secrets/db_password)"
+        exec mariadb --user=bloodpress --database=bloodpress "$@"
+    ' sh "$@"
+}
+preview_volume() {
+    docker compose --project-name bloodpress-preview -f deploy/compose.yaml \
+        run --rm --no-deps -T --entrypoint /bin/sh app -ec "$1"
+}
+case "${1:-start}" in
+    stop) preview_compose stop; exit ;;
+    start) ;;
+    *) echo "Use deploy/preview or deploy/preview stop." >&2; exit 1 ;;
+esac
+if [ ! -s "$dir/site.sql" ]; then
+    echo "Put a plain SQL export of your site in $dir/site.sql first." >&2
+    exit 1
+fi
+if ! docker image inspect bloodpress:local >/dev/null 2>&1; then
+    preview_compose build app
+fi
+preview_compose up -d --wait database
+count=$(preview_sql -Nse 'SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE()')
+if [ "$count" = 0 ]; then
+    echo "Loading the export in the preview database."
+    preview_sql < "$dir/site.sql"
+else
+    echo "Using the existing preview database. The export will not be imported again."
+fi
+# The serving container mounts this volume read-only. Stage just the media
+# through a separate one-off process so private host files keep their modes.
+if ! preview_volume 'test -f .uploads-copied'; then
+    echo "Copying uploads into the preview volume."
+    COPYFILE_DISABLE=1 tar -C "$dir/wp-content" -cf - uploads | \
+        preview_volume 'mkdir -p content && tar --no-same-owner -C content -xf -'
+    preview_volume 'touch .uploads-copied'
+fi
+preview_compose run --rm --no-deps app doctor
+preview_compose up -d --no-build --wait app
+echo "Open $BP_URL/ to read your copy. Run deploy/preview stop to stop it."

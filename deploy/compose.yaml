@@ -1,0 +1,72 @@
+services:
+  database:
+    image: mariadb:11.4
+    restart: unless-stopped
+    environment:
+      MARIADB_DATABASE: bloodpress
+      MARIADB_USER: bloodpress
+      MARIADB_PASSWORD_FILE: /run/secrets/db_password
+      MARIADB_ROOT_PASSWORD_FILE: /run/secrets/db_root
+      MARIADB_ROOT_HOST: localhost
+    secrets:
+      - db_password
+      - db_root
+    volumes:
+      - database:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 5s
+      timeout: 5s
+      retries: 24
+      start_period: 15s
+    networks: [storage]
+  app:
+    image: bloodpress:local
+    pull_policy: never
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    command: ["serve"]
+    restart: unless-stopped
+    stop_grace_period: 45s
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    depends_on:
+      database:
+        condition: service_healthy
+    environment:
+      BP_DB_HOST: database
+      BP_DB_NAME: bloodpress
+      BP_DB_USER: bloodpress
+      BP_DB_PASSWORD_FILE: /run/secrets/db_password
+      BP_SESSION_SECRET_FILE: /run/secrets/session
+      BP_WRITE: "1"
+      BP_URL: "${BP_URL:-http://127.0.0.1:${BP_PORT:-8080}}"
+      BP_TRUSTED_PROXY: "${BP_TRUSTED_PROXY:-}"
+      BP_CONTENT: /var/lib/bloodpress/content
+      BP_MAIL_DIR: /var/lib/bloodpress/mail
+      BP_SMTP_HOST: "${BP_SMTP_HOST:-}"
+      BP_SMTP_PORT: "${BP_SMTP_PORT:-25}"
+      BP_MAIL_FROM: "${BP_MAIL_FROM:-}"
+    ports:
+      - "127.0.0.1:${BP_PORT:-8080}:8080"
+    secrets:
+      - db_password
+      - session
+    volumes:
+      - content:/var/lib/bloodpress
+    networks: [default, storage]
+volumes:
+  database:
+  content:
+networks:
+  storage:
+    internal: true
+secrets:
+  db_password:
+    file: "${BP_SECRETS_DIR:-./.secrets}/db_password"
+  db_root:
+    file: "${BP_SECRETS_DIR:-./.secrets}/db_root"
+  session:
+    file: "${BP_SECRETS_DIR:-./.secrets}/session"

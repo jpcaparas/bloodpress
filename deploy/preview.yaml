@@ -1,0 +1,12 @@
+services:
+  app:
+    environment:
+      BP_WRITE: "0"
+      BP_TABLE_PREFIX: "${BP_TABLE_PREFIX:-wp_}"
+      BP_TRUSTED_PROXY: ""
+      BP_SKIP_PLUGINS: "1"
+      BP_SKIP_THEMES: "1"
+      BP_SMTP_HOST: ""
+      BP_MAIL_DIR: ""
+    volumes:
+      - content:/var/lib/bloodpress:ro
