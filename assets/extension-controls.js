@@ -30,6 +30,137 @@
     const date=new Date(parts.y<100 ? 2000+parts.y : parts.y,parts.m-1,parts.d);
     return date.getDate()===parts.d && date.getMonth()+1===parts.m ? date : null;
   }
+  const sortables=new WeakMap();
+  function sortable(list,settings) {
+    const old=sortables.get(list);
+    if (old) { Object.assign(old.options,settings); old.refresh(); return; }
+    const options={items:"> *",cancel:"input,textarea,button,select,option",...settings};
+    const events=new AbortController(), signal=events.signal;
+    const collection=()=>$(list).find(options.items).filter((i,el)=>el.parentElement===list && !el.classList.contains("ui-sortable-placeholder"));
+    const assigned=new Set();
+    function refresh(){
+      for (const row of collection()) {
+        const handle=options.handle ? row.querySelector(options.handle) : row;
+        if (!handle || handle.hasAttribute("tabindex")) continue;
+        handle.tabIndex=0;
+        assigned.add(handle);
+      }
+    }
+    function identify(event) {
+      const target=event.target;
+      if (options.disabled || options.cancel && target.closest(options.cancel)) return;
+      if (options.handle && !target.closest(options.handle)) return;
+      return [...collection()].find(row=>row.contains(target));
+    }
+    function signalSort(kind,event,item,placeholder,helper){
+      const detail={item:$(item),placeholder:$(placeholder),helper:$(helper||item),sender:null};
+      const proceed=options[kind]?.call(list,event,detail)!==false;
+      $(list).trigger(kind==="sort" ? "sort" : "sort"+kind,[detail]);
+      return proceed;
+    }
+    function keyboard(event) {
+      if (!event.altKey || !/^Arrow(Up|Down|Left|Right)$/.test(event.key)) return;
+      const item=identify(event);
+      if (!item) return;
+      const rows=collection(),delta=/Up|Left/.test(event.key)?-1:1;
+      const next=rows[rows.indexOf(item)+delta];
+      if (!next) return;
+      event.preventDefault();
+      if (!signalSort("start",event,item)) return;
+      if (delta===1) next.after(item); else next.before(item);
+      event.target.focus();
+      signalSort("update",event,item);
+      signalSort("stop",event,item);
+    }
+    let cancel;
+    function press(event) {
+      if (event.button!==0 || cancel) return;
+      const item=identify(event);
+      if (!item) return;
+      const origin=item.getBoundingClientRect(), initial=item.nextSibling;
+      const moving=new AbortController();
+      const marker=document.createElement(item.localName);
+      marker.className="ui-sortable-placeholder "+(options.placeholder||"");
+      marker.style.height=origin.height+"px";
+      const hidden=item.hidden;
+      let helper;
+      function release(e,abort) {
+        moving.abort();
+        cancel=null;
+        if (!helper) return;
+        helper.remove();
+        if (!abort) marker.before(item);
+        item.hidden=hidden;
+        marker.remove();
+        if (item.nextSibling!==initial) signalSort("update",e,item);
+        signalSort("stop",e,item);
+      }
+      function move(e) {
+        if (e.pointerId!==event.pointerId) return;
+        if (!helper) {
+          if (Math.hypot(e.clientX-event.clientX,e.clientY-event.clientY)<4) return;
+          const custom=typeof options.helper==="function" && options.helper.call(list,event,$(item));
+          helper=custom && custom[0]!==item && custom[0] || item.cloneNode(true);
+          helper.classList.add("ui-sortable-helper");
+          helper.inert=true;
+          Object.assign(helper.style,{position:"fixed",width:origin.width+"px",height:origin.height+"px",
+            zIndex:options.zIndex||9999,pointerEvents:"none",margin:"0"});
+          document.body.append(helper);
+          item.before(marker);
+          if (!signalSort("start",event,item,marker,helper)) { release(e,true); return; }
+          item.hidden=true;
+        }
+        e.preventDefault();
+        helper.style.left=origin.left+e.clientX-event.clientX+"px";
+        helper.style.top=origin.top+e.clientY-event.clientY+"px";
+        const hover=document.elementFromPoint(e.clientX,e.clientY);
+        if (hover && !marker.contains(hover)) {
+          const target=[...collection()].find(el=>el!==item && el.contains(hover));
+          if (target) {
+            const box=target.getBoundingClientRect();
+            if (options.axis==="x" ? e.clientX>box.x+box.width/2 : e.clientY>box.y+box.height/2) target.after(marker);
+            else target.before(marker);
+          }
+        }
+        signalSort("sort",e,item,marker,helper);
+      }
+      cancel=()=>release(event,true);
+      const opts={signal:moving.signal};
+      document.addEventListener("pointermove",move,opts);
+      document.addEventListener("pointerup",e=>release(e,false),opts);
+      document.addEventListener("pointercancel",cancel,opts);
+      document.addEventListener("keydown",e=>{ if (e.key==="Escape") cancel?.(); },opts);
+    }
+    const state={options,refresh,collection,cancel:()=>cancel?.(),destroy(){
+      cancel?.();
+      events.abort();
+      for (const el of assigned) el.removeAttribute("tabindex");
+      sortables.delete(list);
+      $(list).removeClass("ui-sortable").removeData("ui-sortable");
+    }};
+    sortables.set(list,state);
+    $(list).addClass("ui-sortable").data("ui-sortable",state);
+    list.addEventListener("pointerdown",press,{signal});
+    list.addEventListener("keydown",keyboard,{signal});
+    refresh();
+  }
+  $.fn.sortable=function(method,...args) {
+    if (typeof method!=="string") return this.each(function(){sortable(this,method);});
+    const state=sortables.get(this[0]);
+    if (method==="instance") return state;
+    if (method==="toArray") return Array.from(state?.collection()||[],row=>row.getAttribute(args[0]?.attribute||"id")||"");
+    if (method==="option" && args.length===1 && typeof args[0]==="string") return state?.options[args[0]];
+    return this.each(function(){
+      const control=sortables.get(this);
+      if (!control) return;
+      if (method==="enable" || method==="disable") control.options.disabled=method==="disable";
+      else if (method==="option") {
+        if (typeof args[0]==="object") Object.assign(control.options,args[0]); else control.options[args[0]]=args[1];
+        control.refresh();
+      } else if (["cancel","refresh","destroy"].includes(method)) control[method]();
+    });
+  };
+
   const dates=new WeakMap();
   function calendar(el,settings) {
     if (dates.has(el)) {

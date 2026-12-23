@@ -50,6 +50,19 @@ jQuery(async $=>{
   const color=$("<input>").appendTo(panel).val("#cc6644").wpColorPicker();
   color.next().val("#116600").trigger("input");
   check(color.val()==="#116600","Native colour input updates field");
+  let typed;
+  fields.first().on("input",{section:"title"},event=>{typed=[event.originalEvent.data,event.data.section];});
+  fields.first()[0].dispatchEvent(new InputEvent("input",{data:"Þ"}));
+  check(typed.join()==="Þ,title","Keep native InputEvent data separate from handler options");
+  const rows=$("<ol><li id='aa'>A</li><li id='bb'>B</li><li id='cc'>C</li></ol>").appendTo(panel);
+  check(rows.children().first().nextUntil("#cc").text()==="B" &&
+    rows.children().last().prevUntil("#aa").text()==="B","Sibling ranges");
+  const sorted=[];
+  rows.sortable({update(e,ui){sorted.push(ui.item.attr("id"));}});
+  rows.children()[1].dispatchEvent(new KeyboardEvent("keydown",{bubbles:true,key:"ArrowUp",altKey:true}));
+  check(sorted.join()==="bb" && rows.sortable("toArray").join()==="bb,aa,cc","Reorder list and notify listeners");
+  rows.sortable("destroy");
+  check(!rows.hasClass("ui-sortable"),"Release sortable controls");
   const d=$.Deferred();
   let value;
   d.resolve(7).done(v=>{value=v;});

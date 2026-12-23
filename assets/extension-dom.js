@@ -68,6 +68,8 @@
     next(query) { return this.traverse(el=>el.nextElementSibling,query); }
     prev(query) { return this.traverse(el=>el.previousElementSibling,query); }
     nextAll(query) { return this.traverse(el=>along(el,"nextElementSibling"),query); }
+    nextUntil(stop,query) { return this.traverse(el=>along(el,"nextElementSibling",stop),query); }
+    prevUntil(stop,query) { return this.traverse(el=>along(el,"previousElementSibling",stop),query); }
     prevAll(query) { return this.traverse(el=>along(el,"previousElementSibling"),query); }
     addClass(names) { return classes(this,names,"add"); }
     removeClass(names) { return names===undefined ? this.attr("class","") : classes(this,names,"remove"); }
@@ -294,6 +296,7 @@
       if (name==="delegateTarget") return root;
       if (name==="data") return data;
       if (name==="originalEvent") return target;
+      if (name==="isDefaultPrevented") return ()=>target.defaultPrevented;
       const value=Reflect.get(target,name,target);
       return typeof value==="function" ? value.bind(target) : value;
     }});
@@ -329,10 +332,7 @@
             if (!el || el===root) return;
           }
           if (once) item.remove();
-          event.data=data;
-          event.delegateTarget=root;
-          event.isDefaultPrevented=()=>event.defaultPrevented;
-          const argument=selector ? delegated(event,el,root,data) : event;
+          const argument=delegated(event,el,root,data);
           const result=fn===false ? false : fn.call(el,argument,...(event.bpArgs ?? []));
           if (result===false) { event.preventDefault(); event.stopPropagation(); }
           if (result!==undefined) event.result=result;

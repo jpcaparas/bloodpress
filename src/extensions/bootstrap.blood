@@ -87,7 +87,7 @@ pub fn Machine.for_site(site: Site, req: Request, cfg: Config) -> Machine {
         vm.register_item("scripts",name,arr([text(""),strings(["react"]),null()]))
     }
     vm.register_item("scripts","jquery-ui-core",arr([text("/bp-assets/extension-controls.js"),strings(["jquery"]),null()]))
-    for name in ["jquery-ui-datepicker","jquery-ui-widget","jquery-ui-slider","wp-color-picker","iris"] {
+    for name in ["jquery-ui-datepicker","jquery-ui-widget","jquery-ui-slider","jquery-ui-sortable","jquery-ui-mouse","wp-color-picker","iris"] {
         vm.register_item("scripts",name,arr([text(""),strings(["jquery-ui-core"]),null()]))
     }
     vm.register_item("scripts","lodash",arr([text("/bp-assets/collections.js"),array(),null()]))
