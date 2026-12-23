@@ -76,6 +76,14 @@ pub fn admin_settings(site: Site, req: Request, keys: SigningKeys, mut vm: Machi
     out.push("<button class=\"button primary\" type=\"submit\">Save settings</button></form>")
     out.push(access_preferences(site,req,keys))
     if !vm.content.is_empty() { out.push(vm.plugin_preferences(group)?) }
+    if group=="privacy" {
+        let suggestions=vm.data.get("privacy_text")
+        for name in suggestions.keys {
+            out.push("<h2 class=\"policy-heading\">${esc(name)}</h2><section class=\"preferences\">")
+            for sample in suggestions.get(name).items { out.push(sample.php_string()) }
+            out.push("</section>")
+        }
+    }
     desk_finish(out)
 }
 

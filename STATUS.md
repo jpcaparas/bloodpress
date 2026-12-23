@@ -158,8 +158,12 @@ PHP handles error callbacks, shutdown actions and output filtering.
 The memory counters report Linux process RSS and the high-water mark.
 The PHP environment is per request and does not inherit server secrets.
 Eight of the ten extensions in the plugin checks activated and started on
-SQLite from the CLI. The first browser check found six usable activations. Akismet's registered widget rendered a saved count. The widget
+SQLite from the CLI. A browser check also reached eight active plugins with
+working native desk screens. Several plugin-specific screens still fail. Akismet's registered widget rendered a saved count. The widget
 factory supports numbered sidebar settings and PHP rendering callbacks.
+The desk supports registered collection links, meta boxes, dashboard
+widgets and suggested privacy policy content. PHP can include supported
+libraries under `wp-admin/includes` and `wp-includes` through native services.
 Contact Form 7 created its initial form, displayed field errors and accepted
 a browser submission. PHP mail uses the local outbox. No delivery takes
 place outside that directory. The form list and spam checking still need work.

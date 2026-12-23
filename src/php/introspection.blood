@@ -17,6 +17,8 @@ pub fn native_class(name: str) -> bool {
 /// Keep in sync with the native PHP and site dispatchers.
 pub fn intrinsic(name: str) -> bool {
     match name {
+        "add_meta_box" | "remove_meta_box" | "do_meta_boxes" | "wp_add_dashboard_widget" => true
+        "wp_dashboard" | "wp_dashboard_cached_rss_widget" | "wp_add_privacy_policy_content" | "wp_mime_type_icon" => true
         "get_num_queries" => true
         "wp_admin_bar_render" => true
         "wp_mail" => true

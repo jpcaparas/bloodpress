@@ -1,0 +1,152 @@
+namespace bloodpress
+
+priv fn Machine.box_screen(vm: Machine, value: Val) -> str {
+    if !value.truth() { return vm.deref(vm.get_global("current_screen")).str_at("id") }
+    if value.kind is .Object | .Handle { return vm.deref(value).str_at("id") }
+    value.php_string()
+}
+
+/// Use the shared PHP registry so a plugin can inspect or move a box
+/// registered earlier on the same screen.
+priv fn Machine.change_box(mut vm: Machine, screen: Val, context: str, requested: str, box: Val, remove: bool) {
+    if screen.kind is .Array {
+        for item in screen.items { vm.change_box(item,context,requested,box,remove) }
+        return
+    }
+    let page=vm.box_screen(screen)
+    let id=box.str_at("id")
+    if page.is_empty() || id.is_empty() { return }
+    let all=vm.get_global("wp_meta_boxes")
+    let groups=all.get(page)
+    let priority=if requested.is_empty() { "default" } else { requested.clone() }
+    for group in groups.keys.clone() {
+        if remove && group!=context { continue }
+        let buckets=groups.get(group)
+        for order in buckets.keys.clone() {
+            let list=buckets.get(order)
+            if list.has(id) {
+                if priority=="core" && !list.get(id).truth() { return }
+                list.drop_key(id)
+                buckets.put(order,list)
+            }
+        }
+        groups.put(group,buckets)
+    }
+    let buckets=groups.get(context)
+    if remove {
+        for rank in ["high","core","default","low"] {
+            let list=buckets.get(rank)
+            list.put(id,boolean(false))
+            buckets.put(rank,list)
+        }
+    } else {
+        let list=buckets.get(priority)
+        list.put(id,box.clone())
+        buckets.put(priority,list)
+    }
+    groups.put(context,buckets)
+    all.put(page,groups)
+    vm.store_global("wp_meta_boxes",all)
+}
+
+pub fn Machine.show_boxes(mut vm: Machine, screen: Val, context: str, subject: Val) -> u64 needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+    let page=vm.box_screen(screen)
+    let groups=vm.get_global("wp_meta_boxes").get(page).get(context)
+    let total=0u64
+    if groups.items.is_empty() { return total }
+    vm.write("<div id=\"${esc(context)}-sortables\" class=\"meta-box-sortables\">")?
+    for priority in ["high","sorted","core","default","low"] {
+        let boxes=groups.get(priority)
+        for box in boxes.items {
+            if !box.truth() || !box.get("callback").truth() { continue }
+            let id=box.str_at("id")
+            let classes=vm.apply("postbox_classes_${page}_$id",arr([array()]),true)?
+            let names="postbox"
+            for name in classes.items { names.push(" ${esc(name.php_string())}") }
+            vm.write("<section class=\"$names\" id=\"${esc(id)}\"><h2 class=\"hndle\">${box.str_at("title")}</h2><div class=\"inside\">")?
+            let _=vm.invoke(box.get("callback"),arr([subject.clone(),box.clone()]))?
+            vm.write("</div></section>")?
+            total+=1
+            if !(vm.flow is .Normal) { return total }
+        }
+    }
+    vm.write("</div>")?
+    total
+}
+
+pub fn Machine.dashboard_boxes(mut vm: Machine) needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+    let screen=vm.get_global("current_screen")
+    for context in ["normal","side","column3","column4"] {
+        let _=vm.show_boxes(screen,context,null())?
+    }
+}
+
+pub fn Machine.meta_box_api(mut vm: Machine, name: str, args: Val) -> Option<Val> needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+    match name {
+        "wp_add_dashboard_widget" | "add_meta_box" => {
+            let widget=name=="wp_add_dashboard_widget"
+            let screen=if widget { null() } else { args.at(3) }
+            let position=args.at(if widget { 5 } else { 4 }).php_string()
+            let context=if !position.is_empty() { position } else if widget { "normal" } else { "advanced" }
+            let priority=args.at(if widget { 6 } else { 5 }).php_string()
+            if widget && args.at(3).truth() { vm.register_global("wp_dashboard_control_callbacks",args.at(0).data,args.at(3)) }
+            let options=args.at(if widget { 4 } else { 6 })
+            let box=obj([("id",args.at(0)),("title",args.at(1)),("callback",args.at(2)),("args",options)]).php_array()
+            vm.change_box(screen,context,priority,box,false)
+        }
+        "remove_meta_box" => vm.change_box(args.at(1),args.at(2).data,"",obj([("id",args.at(0))]),true)
+        "do_meta_boxes" => return .Some(uint(vm.show_boxes(args.at(0),args.at(1).php_string(),args.at(2))?))
+        "wp_dashboard" => vm.dashboard_boxes()?
+        "wp_dashboard_cached_rss_widget" => {
+            // Do not make a blocking network request for an uncached feed
+            // while building the desk. Offer the publisher's URL instead.
+            let sources=args.at(2)
+            let ready=!sources.items.is_empty()
+            for source in sources.items {
+                let url=if source.kind is .Text { source.data.clone() } else { source.str_at("url") }
+                let token="feed_${std.enc.hex_str(std.crypto.md5(url))}"
+                let cached=vm.transient_api("get_transient",arr([text(token)]))? ?? null()
+                if !cached.truth() { ready=false }
+            }
+            if ready && args.at(1).data!="wp_dashboard_primary_output" {
+                let _=vm.invoke(args.at(1),arr([args.at(0),sources,args.at(3)]))?
+            } else {
+                for source in sources.items {
+                    let url=clean_link(if source.kind is .Text { source.data.clone() } else if source.has("link") { source.str_at("link") } else { source.str_at("url") })
+                    if url.is_empty() { continue }
+                    let title=if source.has("title") { source.str_at("title") } else { url.clone() }
+                    vm.write("<p><a href=\"${esc(url)}\">${esc(title)}</a></p>")?
+                }
+            }
+            return .Some(boolean(ready))
+        }
+        "wp_add_privacy_policy_content" => {
+            let label=args.at(0).php_string()
+            let entries=vm.data.get("privacy_text").get(label).php_array()
+            for item in entries.items { if item.data==args.at(1).data { return .Some(null()) } }
+            entries.push(args.at(1))
+            vm.register_item("privacy_text",label,entries)
+        }
+        _ => return .None
+    }
+    .Some(null())
+}
+
+test "Meta boxes follow screen, context, priority, replacement and removal" {
+    provide { std.sys.Host, NoSite } {
+        let vm=Machine.for_site(Site {},Request {},Config {})
+        let count=vm.run_source(r#"<?php
+            set_current_screen('post.php');
+            $render = function($item,$box){echo $box['args']['mark'] . $item;};
+            add_meta_box('ab','Both',$render,['post','page'],'side','low',['mark'=>'A']);
+            add_meta_box('cd','Priority',$render,'post','side','high',['mark'=>'B']);
+            add_meta_box('cd','New title',$render,'post','side','high',['mark'=>'C']);
+            remove_meta_box('ab','page','side');
+            return [do_meta_boxes(get_current_screen(),'side',42),do_meta_boxes('page','side',42)];
+        "#,"editor.php")?
+        let html=vm.drain()
+        assert count.json()=="[2,0]"
+        assert html.contains("New title") && !html.contains("Priority")
+        assert html.find("C42")? < html.find("A42")?
+    }
+}

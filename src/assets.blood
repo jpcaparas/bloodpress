@@ -23,7 +23,7 @@ pub fn static_asset(path: str, dir: str) -> Option<http.Response> needs { std.sy
         "desk.js" | "extension-dom.js" | "i18n.js" | "editor.js" | "classic-editor.js" | "block-codec.js" | "media-picker.js" => "text/javascript; charset=UTF-8"
         "brand/bloodpress-logo-light.svg" | "brand/bloodpress-logo-dark.svg" |
         "brand/bloodpress-mark-light.svg" | "brand/bloodpress-mark-dark.svg" |
-        "brand/favicon.svg" => "image/svg+xml"
+        "file-types.svg" | "brand/favicon.svg" => "image/svg+xml"
         _ => return .Some(http.Response.status(404))
     }
     let data = std.sys.Fs.read_text("$dir/$name") ?? return .Some(http.Response.status(404))

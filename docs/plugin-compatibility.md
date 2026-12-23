@@ -10,7 +10,7 @@ own check against the running site.
 | Plugin | Version | Activate | Next CLI request | Workflow tested or next gap |
 | --- | --- | --- | --- | --- |
 | Advanced Custom Fields | 6.8.13.1 | Pass | Pass | Registered local text, number and true/false fields. Saved all three and verified get_field, get_fields and the_field in a second process. With a site-defined REST-visible group, signed writes, individual and collection reads, field selection, zero and false values passed. Anonymous mutation denied. The group editor remains untested. |
-| Akismet | 5.7.2 | Pass | Pass | PHP rendered its registered widget with the configured title and saved count. Comment classification is untested. The desk needs meta boxes. |
+| Akismet | 5.7.2 | Pass | Pass | PHP rendered its registered widget with the configured title and saved count. Comment classification is untested. Native desk screens load with its meta box and privacy policy registrations. The key setup screen still needs the HTTP client. |
 | Contact Form 7 | 6.2.6 | Pass | Pass | Activation created the first form and upload directory. Its shortcode rendered on a published page. The schema exposed field rules. Missing and malformed fields returned separate errors without writing mail. Browser submission and direct multipart submission both saved messages. Checked the recipient, reply address, subject, body and private file mode. The desk needs list tables. |
 | Duplicate Post | 4.7 | Pass | Pass | Signed Clone created a new draft with matching title, content, excerpt, two categories, tag, and custom metadata. Source unchanged. Missing nonce returned 403 without a copy. Rewrite and republish untested. |
 | Hello Dolly | 1.7.2 | Pass | Pass | Six signed-in views of the overview and post list each showed a single styled, visible notice. Text varied. No notice on the public home page. |
@@ -35,6 +35,13 @@ desk startup. Contact Form 7 and Yoast requested core include files.
 WP Super Cache requested the HTTP client. Some Advanced Custom Fields
 menu links went to the wrong address. These are separate checks from
 CLI startup.
+
+After the include, menu and widget changes, Akismet and Contact Form 7
+also reached an active row through the browser. The form editor and
+integrations screen opened. The contact list, dashboard and Akismet
+settings still hit missing calls. Field Groups, Post Types and Taxonomies
+now open distinct registered collections. The options preview loads.
+Tools and the interactive settings application need more work.
 
 Desk recovery was exercised with Akismet's startup error and a local
 test plugin that failed in admin initialization, the footer or the

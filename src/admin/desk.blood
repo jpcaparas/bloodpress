@@ -37,11 +37,11 @@ pub fn desk_finish(move out: str) -> http.Response {
     html(200,out)
 }
 
-priv fn list_selection(req: Request, kind: str) -> Selection {
+priv fn list_selection(req: Request, kind: str, others: str = "") -> Selection {
     let sel = Selection { order: "p.post_modified DESC,p.ID DESC", limit: 20 }
     sel.filter("p.post_type=?",kind)
     sel.add("p.post_status NOT IN ('auto-draft','inherit')")
-    if !req.can(if kind == "post" { "edit_others_posts" } else { "edit_others_pages" }) { sel.add("p.post_author=${req.user_id}") }
+    if !req.can(if !others.is_empty() { others.clone() } else if kind=="page" { "edit_others_pages" } else { "edit_others_posts" }) { sel.add("p.post_author=${req.user_id}") }
     sel
 }
 
@@ -116,17 +116,38 @@ priv fn dashboard(site: Site, req: Request, mut vm: Machine) -> http.Response ne
         sel.limit = 6
         out.push(entry_table(sel.posts()?,site,req,mut vm)?)
     } else { out.push("<p><a href=\"${esc(site.home)}/\">Visit the site</a></p>") }
+    if !vm.content.is_empty() {
+        vm.action("wp_dashboard_setup")?
+        vm.dashboard_boxes()?
+        out.push(vm.drain())
+    }
     desk_finish(out)
 }
 
 priv fn admin_entries(site: Site, req: Request, mut vm: Machine) -> http.Response needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { DbError, PhpError } {
-    let page = req.get("post_type") == "page"
-    let kind = if page { "page" } else { "post" }
-    let title = if page { "Pages" } else { "Posts" }
-    if !req.can("edit_${kind}s") { return html(403,"You can’t open this collection.") }
+    let kind=req.param("post_type","post")
+    let title=if kind=="page" { "Pages" } else { "Posts" }
+    let create="Add $kind"
+    let others=""
+    let can_add=false
+    if kind=="page" || kind=="post" {
+        if !req.can("edit_${kind}s") { return html(403,"You can’t open this collection.") }
+        can_add=true
+    } else {
+        if vm.content.is_empty() || kind!=sanitize_key(kind) { return html(404,"Unknown collection.") }
+        let type=vm.deref(vm.get_global("wp_post_types").get(kind))
+        if !type.get("show_ui").truth() || type.get("_builtin").truth() { return html(404,"Unknown collection.") }
+        let caps=vm.deref(type.get("cap"))
+        if !vm.allowed(arr([caps.get("edit_posts")]))? { return html(403,"You can’t open this collection.") }
+        others=caps.str_at("edit_others_posts")
+        can_add=vm.allowed(arr([caps.get("create_posts")]))?
+        let labels=vm.deref(type.get("labels"))
+        title=strip_tags(labels.str_at("name"))
+        if labels.has("add_new_item") { create=strip_tags(labels.str_at("add_new_item")) }
+    }
     let out = desk_start(site,req,"${kind}s",title)?
     let status = req.get("post_status")
-    let sel = list_selection(req,kind)
+    let sel = list_selection(req,kind,others)
     if status.is_empty() || status == "all" { sel.add("p.post_status!='trash'") }
     else { sel.filter("p.post_status=?",status) }
     let q = req.get("s")
@@ -135,14 +156,16 @@ priv fn admin_entries(site: Site, req: Request, mut vm: Machine) -> http.Respons
     sel.offset = (index - 1) * sel.limit
     let base = "${esc(site.base)}/wp-admin"
     let url = "$base/edit.php?post_type=$kind"
-    out.push("<div class=\"row\"><h1>$title</h1><a class=\"button primary\" href=\"$base/post-new.php?post_type=$kind\">${icon("plus")} Add $kind</a></div>")
+    out.push("<div class=\"row\"><h1>${esc(title)}</h1>")
+    if can_add { out.push("<a class=\"button primary\" href=\"$base/post-new.php?post_type=$kind\">${icon("plus")} ${esc(create)}</a>") }
+    out.push("</div>")
     out.push("<div class=\"tools\"><nav class=\"filters\">")
     for (key,label) in [("all","All"),("publish","Published"),("draft","Drafts"),("trash","Trash")] {
         let attr = if status == key || (status.is_empty() && key == "all") { " aria-current=\"page\"" } else { "" }
         out.push("<a href=\"$url&amp;post_status=$key\"$attr>$label</a>")
     }
     out.push("</nav><form class=\"find\" role=\"search\"><input type=\"hidden\" name=\"post_type\" value=\"$kind\"><input type=\"hidden\" name=\"post_status\" value=\"${esc(status)}\">")
-    out.push("<input type=\"search\" name=\"s\" aria-label=\"Search $title\" placeholder=\"Search ${kind}s\" value=\"${esc(q)}\"><button aria-label=\"Search\">${icon("search")}</button></form></div>")
+    out.push("<input type=\"search\" name=\"s\" aria-label=\"Search ${esc(title)}\" placeholder=\"Search ${esc(title)}\" value=\"${esc(q)}\"><button aria-label=\"Search\">${icon("search")}</button></form></div>")
     out.push(entry_table(sel.posts()?,site,req,mut vm)?)
     let pages = (sel.count()? + sel.limit - 1) / sel.limit
     if pages > 1 {

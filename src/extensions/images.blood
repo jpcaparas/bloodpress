@@ -49,6 +49,21 @@ pub fn Machine.images_api(mut vm: Machine, name: str, args: Val) -> Option<Val> 
             let leaf=std.path.file_name(path) ?? ""
             text(if args.at(1).truth() { std.text.strip_suffix(leaf,args.at(1).data) ?? leaf.clone() } else { leaf.clone() })
         }
+        "wp_mime_type_icon" => {
+            let mime=args.at(0).php_string()
+            if number(mime)>0 {
+                let post=vm.post_arg(args.at(0))?
+                mime=post.mime.clone()
+            }
+            let family=match mime.split("/")[0] {
+                "image" => "image"
+                "video" => "video"
+                "audio" => "audio"
+                _ => "file"
+            }
+            let link=text("${vm.site.base}/bp-assets/file-types.svg#$family")
+            vm.apply("wp_mime_type_icon",arr([link,text(mime),args.at(0)]),true)?
+        }
         "wp_get_mime_types" | "get_allowed_mime_types" => {
             let types=vm.apply("mime_types",arr([upload_types()]),true)?
             if name=="get_allowed_mime_types" { vm.apply("upload_mimes",arr([types,args.at(0)]),true)? } else { types }

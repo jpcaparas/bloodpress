@@ -33,6 +33,18 @@ priv fn page_hook(slug: str, parent: str) -> str {
     "${section}_page_$name"
 }
 
+/// Plugins also register direct links to existing screens. Keep their
+/// query string separate from a callback page slug.
+priv fn native_desk_link(slug: str) -> bool {
+    match slug.split("?")[0] {
+        "index.php" | "edit.php" | "edit-tags.php" | "edit-comments.php" | "post.php" | "post-new.php" |
+        "profile.php" | "user-new.php" | "user-edit.php" | "users.php" | "upload.php" | "media-new.php" |
+        "options-general.php" | "options-reading.php" | "options-writing.php" | "options-discussion.php" |
+        "options-privacy.php" | "plugins.php" | "themes.php" => true
+        _ => false
+    }
+}
+
 priv fn Machine.menu_link(vm: Machine, slug: str, parent: str) -> str {
     let file=if parent.ends_with(".php") || parent.starts_with("edit.php?post_type=") { parent.clone() } else { "admin.php" }
     let sep=if file.contains("?") { "&" } else { "?" }
@@ -52,7 +64,8 @@ pub fn Machine.add_desk_page(mut vm: Machine, name: str, args: Val) -> Val needs
     if !extension_path(slug) || !vm.allowed(arr([text(cap)]))? { return boolean(false) }
     let hook=page_hook(slug,parent)
     if callback.truth() { vm.add_hook(hook,callback,10,0) }
-    let link=vm.menu_link(slug,parent)
+    let link=if !callback.truth() && native_desk_link(slug) { "${vm.site.base}/wp-admin/$slug" }
+        else { vm.menu_link(slug,parent) }
     let fields=obj([("title",text(title)),("label",text(label)),("cap",text(cap)),("slug",text(slug)),
         ("hook",text(hook)),("url",text(link)),("parent",text(parent))])
     vm.register_item("desk_pages",slug,fields)
@@ -118,7 +131,8 @@ pub fn Machine.desk_menu(vm: Machine) -> str {
     for page in pages.items {
         let slug=page.str_at("slug")
         if hidden.has(slug) || page.str_at("label").is_empty() { continue }
-        let attr=if current==slug { " aria-current=\"page\"" } else { "" }
+        let direct=current.is_empty() && vm.req.path=="/wp-admin/edit.php" && slug=="edit.php?post_type=${vm.req.get("post_type")}"
+        let attr=if current==slug || direct { " aria-current=\"page\"" } else { "" }
         out.push("<a href=\"${esc(page.str_at("url"))}\"$attr>${icon("plugins")}${esc(strip_tags(page.str_at("label")))}</a>")
     }
     out
@@ -160,5 +174,23 @@ test "Desk page registration checks capabilities and selects a load hook from th
         assert !nav.contains("secret")
         vm.action("tools_page_files")?
         assert vm.drain()=="files"
+    }
+}
+
+test "Existing admin screens retain query arguments on callback-free menu links" {
+    provide { std.sys.Host, NoSite } {
+        let site=Site {base:"https://example.test/site"}
+        let req=Request {user_id:4,path:"/wp-admin/edit.php",caps:["read"],params:[("post_type","book")]}
+        let vm=Machine.for_site(site,req,Config {})
+        let _=vm.run_source(r#"<?php
+            add_menu_page('Books','Books','read','edit.php?post_type=book');
+            add_submenu_page('edit.php?post_type=book','Genres','Genres','read','edit-tags.php?taxonomy=genre&post_type=book');
+            add_submenu_page('edit.php?post_type=book','Print','Print','read','press',function(){ echo 'ready'; });
+        "#,"navigation.php")?
+        let menu=vm.desk_menu()
+        assert menu.contains("/site/wp-admin/edit.php?post_type=book\" aria-current=\"page\"")
+        assert menu.contains("/wp-admin/edit-tags.php?taxonomy=genre&amp;post_type=book")
+        assert menu.contains("/wp-admin/edit.php?post_type=book&amp;page=press")
+        assert !menu.contains("page=edit.php")
     }
 }
