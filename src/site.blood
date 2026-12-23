@@ -62,6 +62,7 @@ pub struct Request {
     headers: Val = Val {}
     user_agent: str = ""
     referer: str = ""
+    cookies: str = ""
     query_string: str = ""
     params: Vec<(str, str)> = []
     method: http.Method = .Get
@@ -99,7 +100,7 @@ pub fn request(raw: http.Request, site: Site) -> Request fails { std.Malformed }
     let params = http.Form.parse(query_string)
     let req = Request { path: site.local(path), original_path:path, query_string, params, method: raw.method(),
         origin: raw.header("Origin") ?? "", accept:raw.header("Accept") ?? "", content_type:raw.header("Content-Type") ?? "",
-        user_agent:raw.header("User-Agent") ?? "", referer:raw.header("Referer") ?? "" }
+        cookies:raw.header("Cookie") ?? "", user_agent:raw.header("User-Agent") ?? "", referer:raw.header("Referer") ?? "" }
     if !site.content_dir.is_empty() && req.route().is_some() {
         let span=raw.head.headers
         let start=span.off.to_u64()

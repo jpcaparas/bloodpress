@@ -118,10 +118,21 @@ pub fn Machine.admin_api(mut vm: Machine, name: str, args: Val) -> Option<Val> n
             let locale=if id>0 { user_meta(id,"locale") ?? fail vm.error("Unable to load user language") } else { "" }
             text(if locale.is_empty() { vm.bloginfo("language").replace("-","_") } else { locale })
         }
+        "wp_get_admin_notice" | "wp_admin_notice" => {
+            if name=="wp_admin_notice" { let _=vm.apply("wp_admin_notice",args,false)? }
+            let html=vm.notice_markup(args.at(0).php_string(),args.at(1))?
+            if name=="wp_admin_notice" { vm.echo_text(html)? } else { text(html) }
+        }
+        "includes_url" => {
+            let path=args.at(0)
+            let url=url_join("${vm.site.base}/wp-includes/",path.php_string())
+            vm.apply("includes_url",arr([text(url),path,args.at(1)]),true)?
+        }
         "wptexturize" => text(texturize(args.at(0).php_string()))
         "wpautop" => text(paragraphs(args.at(0).php_string()))
         "get_admin_url" => text(url_join("${vm.site.base}/wp-admin/",args.at(1).data))
-        "network_admin_url" | "self_admin_url" | "user_admin_url" => text(url_join("${vm.site.base}/wp-admin/",args.at(0).data))
+        "user_admin_url" => text(url_join("${vm.site.base}/wp-admin/user/",args.at(0).data))
+        "network_admin_url" | "self_admin_url" => text(url_join("${vm.site.base}/wp-admin/",args.at(0).data))
         "wp_admin_bar_render" => { vm.show_toolbar()?; null() }
         "is_admin_bar_showing" => {
             let shown=vm.data.get("show_admin_bar")
@@ -188,5 +199,45 @@ pub fn Machine.screen_method(mut vm: Machine, screen: Val, method: str, args: Va
         "set_help_sidebar" => { vm.cells[id].put("help_sidebar",text(key)); null() }
         "get_help_sidebar" => text(state.str_at("help_sidebar"))
         _ => fail vm.error("Unknown screen method $method")
+    }
+}
+
+/// Notice arguments are filtered before rendering. Keep the HTML message
+/// separate from attribute values so extensions can include ordinary links.
+priv fn Machine.notice_markup(mut vm: Machine, message: str, options: Val) -> str needs { PhpHost } fails { PhpError } {
+    let defaults=obj([("type",text("")),("dismissible",boolean(false)),("id",text("")),("additional_classes",array()),
+        ("attributes",array()),("paragraph_wrap",boolean(true))]).php_array()
+    let args=vm.apply("wp_admin_notice_args",arr([parse_args(options,defaults),text(message)]),true)?
+    let classes="notice"
+    let kind=sanitize_key(args.str_at("type"))
+    if !kind.is_empty() { classes.push(" notice-$kind") }
+    if args.get("dismissible").truth() { classes.push(" is-dismissible") }
+    for item in args.get("additional_classes").items {
+        let name=sanitize_key(item.php_string())
+        if !name.is_empty() { classes.push(" $name") }
+    }
+    let html="<div"
+    let attributes=args.get("attributes")
+    if args.get("id").truth() { attributes.put("id",args.get("id")) }
+    attributes.put("class",text(classes))
+    for key in attributes.keys {
+        if !(key=="id" || key=="role" || key=="class" || key=="title" || key.starts_with("aria-") || key.starts_with("data-")) { continue }
+        if key!=sanitize_key(key) { continue }
+        html.push(" $key=\"${esc(attributes.str_at(key))}\"")
+    }
+    let body=if args.get("paragraph_wrap").truth() { "<p>$message</p>" } else { message.clone() }
+    html.push(">$body</div>")
+    vm.apply("wp_admin_notice_markup",arr([text(html),args,text(message)]),true)?.php_string()
+}
+
+test "Site include URLs and filtered dashboard notice markup use the mounted site" {
+    provide { std.sys.Host, NoSite } {
+        let vm=Machine.for_site(Site {base:"https://example.test/news"},Request {},Config {})
+        let result=vm.run_source(r#"<?php
+            add_filter("wp_admin_notice_args",function($a){ $a["dismissible"]=true; return $a; });
+            return [includes_url("js/editor.js"),wp_get_admin_notice("Hello",["type"=>"warning"])];
+        "#,"notice.php")?
+        assert result.at(0).data=="https://example.test/news/wp-includes/js/editor.js"
+        assert result.at(1).data==r#"<div class="notice notice-warning is-dismissible"><p>Hello</p></div>"#
     }
 }

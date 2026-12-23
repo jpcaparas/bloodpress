@@ -1,5 +1,18 @@
 namespace bloodpress
 
+priv fn php_cookies(raw: str) -> Val {
+    let cookies=array()
+    if raw.is_empty() { return cookies }
+    for piece in raw.split(";") {
+        let pair=piece.trim()
+        let pos=pair.find("=") ?? continue
+        let key=pair[0..pos].trim().replace(".","_").replace(" ","_")
+        if key.is_empty() || cookies.has(key) { continue }
+        cookies.put(key,php_url_decode(text(pair[pos+1..].clone()),false))
+    }
+    cookies
+}
+
 pub fn Machine.for_site(site: Site, req: Request, cfg: Config) -> Machine {
     let vm = Machine.new()
     vm.site = site.clone()
@@ -79,7 +92,7 @@ pub fn Machine.for_site(site: Site, req: Request, cfg: Config) -> Machine {
     vm.store_global("_REQUEST",merge_arrays(arr([get.clone(),post.clone()]),true))
     vm.store_global("_GET",get)
     vm.store_global("_POST",post)
-    vm.store_global("_COOKIE",array())
+    vm.store_global("_COOKIE",php_cookies(req.cookies))
     vm.store_global("_FILES",array())
     let server = array()
     let uri=if req.original_path.is_empty() { req.path.clone() } else { req.original_path.clone() }
@@ -90,6 +103,7 @@ pub fn Machine.for_site(site: Site, req: Request, cfg: Config) -> Machine {
     vm.store_global("timestart",server.get("REQUEST_TIME_FLOAT"))
     server.put("REQUEST_URI",text(uri))
     server.put("QUERY_STRING",text(req.query_string))
+    if !req.cookies.is_empty() { server.put("HTTP_COOKIE",text(req.cookies)) }
     for (header,value) in [("CONTENT_TYPE",req.content_type.clone()),("HTTP_ACCEPT",req.accept.clone()),("HTTP_USER_AGENT",req.user_agent.clone()),("HTTP_REFERER",req.referer.clone())] {
         if !value.is_empty() { server.put(header,text(value)) }
     }
@@ -106,6 +120,7 @@ pub fn Machine.for_site(site: Site, req: Request, cfg: Config) -> Machine {
 
 pub fn Machine.load_extensions(mut vm: Machine) needs { PhpHost } fails { PhpError } {
     if !vm.skip_plugins { vm.load_site_config()? }
+    if vm.flow is .Exit { return }
     if vm.req.admin() && vm.req.user_id!=0 { let _=vm.role_objects() }
     let dir = "${vm.content}/mu-plugins"
     for mu in php_files(dir,false) {
@@ -121,6 +136,10 @@ pub fn Machine.load_extensions(mut vm: Machine) needs { PhpHost } fails { PhpErr
         if !(std.sys.Fs.exists(path) ?? false) { continue }
         let _ = vm.run_file(path,true)?
         let _ = vm.apply("plugin_loaded",arr([text(path)]),false)?
+    }
+    if vm.constants.get("WP_CACHE").truth() && vm.functions.contains("wp_cache_postload") {
+        let _=vm.invoke(text("wp_cache_postload"),array())?
+        if vm.flow is .Exit { return }
     }
     vm.action("plugins_loaded")?
     vm.action("setup_theme")?
@@ -217,4 +236,26 @@ pub fn web_machine(site: Site, req: Request, cfg: Config, keys: Option<SigningKe
     vm.constants.put("PHP_SAPI",text("cli-server"))
     vm.load_extensions()?
     vm
+}
+
+test "The cache postload callback sees request cookies before plugins_loaded" {
+    provide { std.sys.Host, NoSite } {
+        let tmp=std.r#test.TempDir.with_prefix("bp-dropin")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let root=tmp.path()
+        std.sys.write_text("$root/.bloodpress-config","<?php define('WP_CACHE',true);\n")?
+        std.sys.write_text("$root/advanced-cache.php",r#"<?php
+            function wp_cache_postload(){
+                global $cache_test;
+                $cache_test=[did_action("muplugins_loaded"),did_action("plugins_loaded"),
+                    $_COOKIE["pref"], $_COOKIE["site_token"],wp_make_link_relative("//news.test/story?q=a#b")];
+            }
+        "#)?
+        let vm=Machine.for_site(Site {},Request {cookies:"pref=teal%20blue; pref=other; site.token=abc+def"},Config {content:root.clone()})
+        vm.load_extensions()?
+        assert vm.get_global("cache_test").json()==r#"[1,0,"teal blue","abc+def","/story?q=a#b"]"#
+        let recovery=Machine.for_site(Site {},Request {},Config {content:root.clone(),skip_plugins:true})
+        recovery.load_extensions()?
+        assert !recovery.constants.has("WP_CACHE")
+    }
 }

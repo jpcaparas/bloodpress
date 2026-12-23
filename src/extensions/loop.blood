@@ -132,7 +132,30 @@ pub fn Machine.loop_api(mut vm: Machine, name: str, args: Val) -> Option<Val> ne
         "is_date" => boolean(vm.archive.kind == "date" && !vm.archive.missing)
         "is_paged" => boolean(vm.archive.page > 1)
         "is_preview" => boolean(vm.req.has("preview") && vm.req.user_id > 0)
-        "is_feed" => boolean(vm.req.path.ends_with("/feed/") || vm.req.has("feed"))
+        "is_feed" | "is_comment_feed" => {
+            let path=no_slash(vm.req.path)
+            let feed=vm.req.has("feed") || path.ends_with("/feed") || path.contains("/feed/")
+            let comments=path.contains("/comments/") || vm.req.get("feed").starts_with("comments-") || vm.req.has("withcomments")
+            let typ=if vm.req.has("feed") { vm.req.get("feed") } else { std.path.file_name(path) ?? "" }
+            let matches=!a.truth() || a.data==typ
+            for kind in a.items { if kind.data==typ { matches=true } }
+            boolean(feed && (name!="is_comment_feed" || comments) && matches)
+        }
+        "is_robots" => boolean(vm.req.path=="/robots.txt" || vm.req.has("robots"))
+        "is_favicon" => boolean(vm.req.path=="/favicon.ico" || vm.req.has("favicon"))
+        "is_trackback" => boolean(vm.req.has("tb") || no_slash(vm.req.path).ends_with("/trackback"))
+        "is_embed" => boolean(vm.req.get("embed")=="true" || no_slash(vm.req.path).ends_with("/embed"))
+        "is_tax" => {
+            let matches=vm.archive.kind=="taxonomy" || vm.req.has("taxonomy")
+            boolean(matches && (!a.truth() || vm.req.get("taxonomy")==a.data) && (!b.truth() || b.data==vm.archive.slug || b.data==vm.req.get("term")))
+        }
+        "is_post_type_archive" => boolean(vm.archive.kind=="post_type" && (!a.truth() || a.data==vm.archive.slug))
+        "is_time" => boolean(vm.req.has("hour") || vm.req.has("minute") || vm.req.has("second"))
+        "is_day" | "is_month" | "is_year" => {
+            let parts=year_parts(std.text.trim_matches(vm.req.path,"/"))
+            let depth=if vm.req.has("day") { 3u64 } else if vm.req.has("monthnum") { 2u64 } else if vm.req.has("year") { 1u64 } else { parts.len() }
+            boolean(vm.archive.kind=="date" && !vm.archive.missing && depth==if name=="is_day" { 3u64 } else if name=="is_month" { 2u64 } else { 1u64 })
+        }
         "is_main_query" => {
             let q = vm.slot(0,"wp_query")
             let main = vm.slot(0,"wp_the_query")

@@ -1,5 +1,15 @@
 namespace bloodpress
 
+priv fn link_path(input: str) -> str {
+    let start=if input.starts_with("//") { 2u64 }
+        else if (try input.find("://")) is .Ok(i) { i+3 } else { return input.clone() }
+    for i in start..input.len() {
+        let b=input.byte(i)
+        if b==47 || b==63 || b==35 { return input[i..].clone() }
+    }
+    ""
+}
+
 pub fn url_join(base: str, path: str) -> str {
     if path.is_empty() { return base.clone() }
     "${no_slash(base)}/${std.text.strip_prefix(path,"/") ?? path.clone()}"
@@ -84,6 +94,16 @@ pub fn Machine.cms_api(mut vm: Machine, name: str, args: Val) -> Val needs { Php
         "get_stylesheet_directory_uri" => text(vm.bloginfo("stylesheet_directory"))
         "get_template_directory_uri" => text(vm.bloginfo("template_directory"))
         "home_url" | "network_home_url" => text(url_join(vm.site.home,key))
+        "wp_make_link_relative" => text(link_path(key))
+        "set_url_scheme" => {
+            let scheme=if b.data=="http" || b.data=="https" || b.data=="relative" { b.data.clone() }
+                else if vm.site.secure() { "https" } else { "http" }
+            let result=if scheme=="relative" { link_path(key) }
+                else if key.starts_with("//") { "$scheme:$key" }
+                else if (try key.find("://")) is .Ok(pos) { "$scheme${key[pos..]}" }
+                else { key.clone() }
+            vm.apply("set_url_scheme",arr([text(result),text(scheme),b]),true)?
+        }
         "site_url" | "network_site_url" => text(url_join(vm.site.base,key))
         "get_home_url" => text(url_join(vm.site.home,b.data))
         "get_site_url" => text(url_join(vm.site.base,b.data))

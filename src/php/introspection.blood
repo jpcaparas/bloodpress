@@ -18,6 +18,11 @@ pub fn native_class(name: str) -> bool {
 /// Keep in sync with the native PHP and site dispatchers.
 pub fn intrinsic(name: str) -> bool {
     match name {
+        "is_robots" | "is_favicon" | "is_trackback" | "is_embed" => true
+        "is_comment_feed" | "is_tax" | "is_post_type_archive" | "is_time" => true
+        "is_day" | "is_month" | "is_year" => true
+        "wp_make_link_relative" | "set_url_scheme" => true
+        "wp_get_admin_notice" | "wp_admin_notice" | "includes_url" => true
         "print_r" | "var_export" => true
         "tempnam" | "crc32" | "wp_rand" => true
         "get_home_path" | "insert_with_markers" | "extract_from_markers" => true

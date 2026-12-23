@@ -26,8 +26,49 @@
     hasClass(name) { return this.some(el=>el.classList.contains(name)); }
     before(nodes) { return this.each(function(){ this.before(...select(nodes)); }); }
     after(nodes) { return this.each(function(){ this.after(...select(nodes)); }); }
-    hide() { return this.each(function(){ this.hidden = true; }); }
-    show() { return this.each(function(){ this.hidden = false; }); }
+    css(name, value) {
+      if (Array.isArray(name)) return Object.fromEntries(name.map(key=>[key,this.css(key)]));
+      if (typeof name==="string" && arguments.length===1) {
+        const style=this[0] && getComputedStyle(this[0]);
+        return style && (style.getPropertyValue(name) || style[name]);
+      }
+      const changes=typeof name==="string" ? {[name]:value} : name;
+      return this.each(function(i) {
+        for (const [property, raw] of Object.entries(changes)) {
+          const key=property.replace(/[A-Z]/g,c=>"-"+c.toLowerCase());
+          let next=typeof raw==="function" ? raw.call(this,i,select(this).css(key)) : raw;
+          if (typeof next==="number" && !/^(opacity|z-index|font-weight|flex|order|line-height|zoom)$/.test(key)) next+="px";
+          this.style.setProperty(key,next ?? "");
+        }
+      });
+    }
+    width(value) { return value===undefined ? dimension(this[0],"width") : this.css("width",value); }
+    height(value) { return value===undefined ? dimension(this[0],"height") : this.css("height",value); }
+    outerWidth(margin) { return dimension(this[0],"width",true,margin); }
+    outerHeight(margin) { return dimension(this[0],"height",true,margin); }
+    offset() {
+      const rect=this[0]?.getBoundingClientRect();
+      return rect && {left:rect.left+scrollX,top:rect.top+scrollY};
+    }
+    hide() {
+      return this.each(function(){
+        if (this.style.display!=="none") displays.set(this,this.style.display);
+        this.style.display="none";
+      });
+    }
+    show() {
+      return this.each(function(){
+        this.hidden=false;
+        this.style.display=displays.get(this) ?? "";
+        if (getComputedStyle(this).display==="none") this.style.display="block";
+      });
+    }
+    toggle(show) {
+      return this.each(function(){
+        const visible=show ?? (getComputedStyle(this).display==="none" || this.hidden);
+        if (visible) select(this).show(); else select(this).hide();
+      });
+    }
     val(value) {
       if (arguments.length === 0) return this[0]?.value;
       return this.each(function(){ this.value = value; });
@@ -49,6 +90,20 @@
         for (const name of events.split(/\s+/)) this.addEventListener(name.split(".")[0],listener);
       });
     }
+  }
+  const displays=new WeakMap();
+  function dimension(el,name,outer=false,margin=false) {
+    if (!el) return;
+    const axis=name==="width" ? "Width" : "Height";
+    if (el===window) return document.documentElement["client"+axis];
+    if (el===document) return Math.max(document.body["scroll"+axis], document.documentElement["scroll"+axis]);
+    const style=getComputedStyle(el);
+    let size=el.getBoundingClientRect()[name];
+    for (const side of (axis==="Width" ? ["Left","Right"] : ["Top","Bottom"])) {
+      if (outer && margin) size+=parseFloat(style["margin"+side])||0;
+      if (!outer) size-=(parseFloat(style["padding"+side])||0)+(parseFloat(style["border"+side+"Width"])||0);
+    }
+    return Math.max(0,size);
   }
   function select(selector,root=document) {
     if (typeof selector === "function") return new Nodes(document).ready(selector);
