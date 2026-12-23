@@ -110,7 +110,6 @@ pub fn Machine.cms_api(mut vm: Machine, name: str, args: Val) -> Val needs { Db,
         "esc_url" => text(esc(clean_link(key)))
         "esc_url_raw" | "sanitize_url" => text(clean_link(key))
         "sanitize_title" => text(slugify(key))
-        "sanitize_text_field" => text(strip_tags(key).replace("\n"," ").replace("\r"," ").trim())
         "wp_kses_post" => text(limited_post_html(key))
         "wp_strip_all_tags" => text(strip_tags(key).trim())
         "wp_json_encode" => text(vm.export_value(a).json())
@@ -132,6 +131,7 @@ pub fn Machine.cms_api(mut vm: Machine, name: str, args: Val) -> Val needs { Db,
             if vm.images_api(name,args)? is .Some(value) { return value }
             if vm.image_write_api(name,args)? is .Some(value) { return value }
             if vm.schedule_api(name,args)? is .Some(value) { return value }
+            if vm.sanitize_api(name,args)? is .Some(value) { return value }
             if vm.block_api(name,args)? is .Some(value) { return value }
             if vm.preference_api(name,args)? is .Some(value) { return value }
             if vm.theme_setup_api(name,args) is .Some(value) { return value }

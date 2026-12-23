@@ -12,7 +12,7 @@ pub fn tag_attributes(inside: str) -> Val {
         if i==start { break }
         let key = std.text.lower(inside[start..i])
         while i<inside.len() && inside.byte(i)<=32 { i+=1 }
-        if i>=inside.len() || inside.byte(i)!=61 { continue }
+        if i>=inside.len() || inside.byte(i)!=61 { if !fields.has(key) { fields.put(key,boolean(true)) }; continue }
         i+=1
         while i<inside.len() && inside.byte(i)<=32 { i+=1 }
         if i>=inside.len() { break }

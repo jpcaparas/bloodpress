@@ -1,0 +1,184 @@
+namespace bloodpress
+
+priv fn kses_names(context: str) -> Val {
+    let rules=array()
+    if context=="strip" { return rules }
+    let names="a abbr acronym b blockquote br cite code del em i kbd q s strong sub sup"
+    if context=="post" {
+        names.push(" address article aside audio bdi bdo caption col colgroup dd details div dl dt figcaption figure footer h1 h2 h3 h4 h5 h6 header hr img ins li main mark nav ol p pre section small span summary table tbody td tfoot th thead time tr u ul video")
+    }
+    for name in names.split(" ") {
+        let attrs=array()
+        for key in ["title","class","id","role","aria-label","aria-hidden","aria-describedby","data-*","lang","dir"] { attrs.put(key,boolean(true)) }
+        let extra=match name {
+            "a" => "href hreflang rel target type"
+            "img" => "src alt width height loading decoding"
+            "q" | "blockquote" => "cite"
+            "th" | "td" => "rowspan colspan scope"
+            "time" | "ins" | "del" => "datetime"
+            "audio" | "video" => "src controls loop muted preload"
+            _ => ""
+        }
+        for key in extra.split(" ") { if !key.is_empty() { attrs.put(key,boolean(true)) } }
+        rules.put(name,attrs)
+    }
+    rules
+}
+
+priv fn kses_valid_token(field: str) -> bool {
+    if field.is_empty() { return false }
+    for i in 0..field.len() {
+        let b=field.byte(i)
+        if !(std.text.is_ascii_alnum(b) || b==45 || b==95) { return false }
+    }
+    true
+}
+
+priv fn kses_uri(value: str, protocols: Val) -> bool {
+    let url=html_string("html_entity_decode",arr([text(value)])).data.trim()
+    if url.contains("\\") { return false }
+    for c in url.chars() { if c<32 || c==127 { return false } }
+    let colon=url.find(":") ?? return true
+    let prefix=std.text.lower(url[0..colon])
+    if prefix.contains("/") || prefix.contains("?") || prefix.contains("#") { return true }
+    if clean_link(url).is_empty() { return false }
+    for protocol in protocols.items { if protocol.data==prefix { return true } }
+    false
+}
+
+priv fn allowed_tag(input: str, rules: Val, protocols: Val) -> str {
+    let close=input.starts_with("/")
+    let body=std.text.trim_matches(input,"/").replace("\n"," ").replace("\r"," ").replace("\t"," ")
+    let name=std.text.lower(body.split(" ")[0])
+    if !rules.has(name) || !kses_valid_token(name) { return "" }
+    match name {
+        "script" | "style" | "iframe" | "object" | "embed" | "base" | "meta" | "link" | "svg" | "math" => return ""
+        _ => {}
+    }
+    if close { return "</$name>" }
+    let allowed=rules.get(name)
+    let attributes=tag_attributes(body)
+    let out="<$name"
+    for key in attributes.keys {
+        if !kses_valid_token(key) || key.starts_with("on") || key=="style" || key=="srcdoc" || key=="srcset" { continue }
+        if !allowed.has(key) && !(key.starts_with("data-") && allowed.has("data-*")) { continue }
+        let value=attributes.get(key)
+        if value.kind is .Bool { out.push(" $key"); continue }
+        match key {
+            "src" | "href" | "cite" | "poster" | "action" | "formaction" | "background" | "longdesc" => {
+                if !kses_uri(value.data,protocols) { continue }
+            }
+            _ => {}
+        }
+        out.push(" $key=\"${esc(value.data)}\"")
+    }
+    if input.ends_with("/") { out.push(" /") }
+    out.push(">")
+    out
+}
+
+priv fn kses_text(data: str) -> str {
+    html_string("htmlspecialchars",arr([text(data),uint(0),text("UTF-8"),boolean(false)])).data
+}
+
+pub fn filtered_markup(source: str, rules: Val, protocols: Val) -> str {
+    let out=""
+    let i: u64=0
+    while i<source.len() {
+        let left=source.find_from("<",i) ?? source.len()
+        out.push(kses_text(source[i..left]))
+        if left==source.len() { break }
+        let j=left+1
+        let quote: u8=0
+        while j<source.len() {
+            let ch=source.byte(j)
+            if quote!=0 { if quote==ch { quote=0 } }
+            else if ch==34 || ch==39 { quote=ch }
+            else if ch==62 { break }
+            j+=1
+        }
+        if j==source.len() { out.push(kses_text(source[left..source.len()])); break }
+        out.push(allowed_tag(source[left+1..j].trim(),rules,protocols))
+        i=j+1
+    }
+    out
+}
+
+pub fn Machine.sanitize_api(mut vm: Machine, name: str, args: Val) -> Option<Val> needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+    match name {
+        "sanitize_text_field" | "sanitize_textarea_field" => {
+            let value=args.at(0)
+            let clean=if value.kind is .Array | .Handle | .Object { "" } else { strip_tags(value.php_string()).replace("\u{0}","").trim().clone() }
+            if name=="sanitize_text_field" {
+                let words: Vec<str>=[]
+                for word in clean.replace("\t"," ").replace("\r"," ").replace("\n"," ").split(" ") {
+                    if !word.is_empty() { words.push(word.clone()) }
+                }
+                clean=std.text.join(words," ")
+            }
+            return .Some(vm.apply(name,arr([text(clean),value]),true)?)
+        }
+        "sanitize_option" => {
+            let key=args.at(0).php_string()
+            return .Some(vm.apply("sanitize_option_$key",arr([args.at(1),text(key),args.at(1)]),true)?)
+        }
+        "sanitize_title_with_dashes" => return .Some(text(slugify(args.at(0).data)))
+        "sanitize_html_class" | "sanitize_file_name" => {
+            let raw=args.at(0).php_string()
+            let candidate=if name=="sanitize_file_name" { std.path.file_name(raw) ?? "" } else { raw.clone() }
+            let key=""
+            for c in candidate.chars() {
+                if (c>=48 && c<=57) || (c>=65 && c<=90) || (c>=97 && c<=122) || c==45 || c==95 || (name=="sanitize_file_name" && (c==46 || c>127)) {
+                    key.push(std.text.from_scalar(c))
+                } else if name=="sanitize_file_name" && c==32 && !key.ends_with("-") { key.push("-") }
+            }
+            if name=="sanitize_file_name" { key=php_trim(key,".-_",true,true) }
+            if key.is_empty() && name=="sanitize_html_class" { key=sanitize_key(args.at(1).data) }
+            return .Some(vm.apply(name,arr([text(key),text(raw),args.at(1)]),true)?)
+        }
+        "is_email" | "sanitize_email" => {
+            let raw=args.at(0).php_string()
+            let email=if name=="is_email" { raw.clone() } else { raw.trim().replace(" ","") }
+            let value=if clean_email(email) { text(email) } else if name=="is_email" { boolean(false) } else { text("") }
+            return .Some(vm.apply(name,arr([value,text(raw),null()]),true)?)
+        }
+        "wp_specialchars_decode" => return .Some(html_string("htmlspecialchars_decode",arr([args.at(0),if args.items.len()>1 { args.at(1) } else { uint(0) }])))
+        "wp_kses_no_null" => return .Some(text(args.at(0).php_string().replace("\u{0}","")))
+        "wp_kses_normalize_entities" => return .Some(text(kses_text(args.at(0).php_string())))
+        "esc_sql" => {
+            let value=args.at(0)
+            if !(value.kind is .Array) { return .Some(text(sql_escape(value.php_string()))) }
+            let list=array()
+            for key in value.keys { list.put(key,text(sql_escape(value.get(key).php_string()))) }
+            return .Some(list)
+        }
+        _ => {}
+    }
+    if name!="wp_kses" && name!="wp_kses_allowed_html" && name!="wp_kses_data" && name!="wp_allowed_protocols" { return .None }
+    let mode=if name=="wp_kses_allowed_html" { args.at(0) } else { args.at(1) }
+    let context=if mode.kind is .Array { "explicit" } else if mode.truth() { mode.data.clone() } else { "data" }
+    let allowed=if mode.kind is .Array { mode.clone() } else { kses_names(context) }
+    let rules=vm.apply("wp_kses_allowed_html",arr([allowed,text(context)]),true)?
+    if name=="wp_kses_allowed_html" { return .Some(rules) }
+    let protocols=args.at(2)
+    if protocols.items.is_empty() {
+        let standard=strings(["http","https","mailto","ftp","ftps","news","feed","tel","sms","webcal","irc","ircs"])
+        protocols=vm.apply("kses_allowed_protocols",arr([standard]),true)?
+    }
+    if name=="wp_allowed_protocols" { return .Some(protocols) }
+    let data=args.at(0).php_string().replace("\u{0}","")
+    let input=vm.apply("pre_kses",arr([text(data),mode,protocols.clone()]),true)?
+    .Some(text(filtered_markup(input.php_string(),rules,protocols)))
+}
+
+test "PHP markup policy handles stripped URLs and form attributes" {
+    provide { std.sys.Host, NoSite } {
+        let vm=Machine.new()
+        let result=vm.run_source(r#"<?php
+            $allowed=['label'=>['for'=>true],'input'=>['name'=>true,'disabled'=>true]];
+            $form=wp_kses('<label for="book">Book</label><input name="book" disabled title="skip">',$allowed);
+            return [$form,wp_kses('<b>/catalog</b>?open=1&list=4','strip'),wp_kses('Book &amp; sky',[])];
+        "#,"forms.php")?
+        assert result.json()==r#"["<label for=\"book\">Book</label><input name=\"book\" disabled>","/catalog?open=1&amp;list=4","Book &amp; sky"]"#
+    }
+}
