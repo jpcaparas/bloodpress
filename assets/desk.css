@@ -220,3 +220,18 @@ tbody tr:hover {background:#fff7f2}
 @media(max-width:660px) {
   .preference {grid-template-columns:minmax(0,1fr); gap:.75rem}
 }
+
+/* Terms */
+.taxonomy {display:grid; grid-template-columns:minmax(235px, 2fr) minmax(0, 3fr); align-items:start; gap:clamp(2rem,5vw,5.5rem); margin-top:2.5rem}
+.stack {display:grid; gap:1.15rem; margin-top:1.25rem}
+.stack label {display:grid; gap:.4rem; font-size:.92rem; font-weight:600}
+.stack label input,.stack label select,.stack textarea {font-size:1rem; font-weight:400; min-width:0; resize:vertical}
+.stack .actions {align-items:center}
+.actions .primary,.actions .primary:hover {color:white}
+.term-list {padding:0; list-style:none; border-top:1px solid var(--rule); margin:1.25rem 0}
+.term-list li {display:flex; justify-content:space-between; align-items:baseline; gap:.7rem 1.4rem; flex-wrap:wrap; padding:18px 0; border-bottom:1px solid var(--rule); overflow-wrap:anywhere}
+.term-list strong {font-weight:610}
+.term-list .source {margin:2px 0 0}
+@media(max-width:950px) {
+  .taxonomy {grid-template-columns:minmax(0,1fr)}
+}

@@ -1,0 +1,83 @@
+namespace bloodpress
+
+priv fn term_form(site: Site, term: Term) -> str needs { Db } fails { DbError } {
+    let category = term.taxonomy == "category"
+    let label = if category { "category" } else { "tag" }
+    let editing = term.id > 0
+    let url = "${esc(site.base)}/wp-admin/edit-tags.php?taxonomy=${term.taxonomy}"
+    let title = if editing { "Edit $label" } else { "New $label" }
+    let submit = if editing { "Save changes" } else { "Add $label" }
+    let api = tax_route(term.taxonomy)
+    if editing { api.push("/${term.id}") }
+    let out = "<section><h2>$title</h2><form class=\"stack\" method=\"post\" data-rest=\"$api\" data-return=\"$url\">"
+    out.push("<label>Name<input required maxlength=\"191\" name=\"name\" value=\"${esc(term.name)}\"></label>")
+    out.push("<label>Slug<input name=\"slug\" placeholder=\"From the name\" value=\"${esc(term.slug)}\"></label>")
+    if category {
+        let selected = "${term.parent}"
+        let excluded = if editing { category_branch(term.id)? } else { [] }
+        let options = option_html("0","No parent",selected)
+        let t = Db.prefix()
+        let rows = query("SELECT tm.term_id,tm.name FROM ${t}terms tm JOIN ${t}term_taxonomy tt ON tt.term_id=tm.term_id WHERE tt.taxonomy='category' ORDER BY tm.name",[])?
+        for row in rows {
+            if !excluded.contains(row[0]) { options.push(option_html(row[0],row[1],selected)) }
+        }
+        out.push("<label>Parent category<select name=\"parent\">$options</select></label>")
+    }
+    out.push("<label>Description<textarea name=\"description\" rows=\"4\">${esc(term.description)}</textarea></label>")
+    out.push("<div class=\"actions\"><button class=\"button primary\" type=\"submit\">$submit</button>")
+    if editing { out.push("<a class=\"button\" href=\"$url\">Cancel</a>") }
+    out.push("</div></form></section>")
+    out
+}
+
+pub fn admin_terms(site: Site, req: Request) -> http.Response needs { Db } fails { DbError } {
+    let tax = req.param("taxonomy","category")
+    if tax != "category" && tax != "post_tag" { return html(404,"Unknown taxonomy.") }
+    if !req.can_terms(tax) { return html(403,"You can’t manage these terms.") }
+    let key = number(req.get("tag_ID"))
+    let edit = Term {id:0,name:"",slug:"",taxonomy:tax.clone(),description:"",parent:0,count:0}
+    if key > 0 { edit = lookup_term(tax,key,"")? ?? return html(404,"This term no longer exists.") }
+    let title = if tax == "category" { "Categories" } else { "Tags" }
+    let out = desk_start(site,req,"terms",title)?
+    let base = "${esc(site.base)}/wp-admin"
+    let url = "$base/edit-tags.php?taxonomy=$tax"
+    let search = req.get("s")
+    let index = std.num.clamp(number(req.get("paged")),1,1000000)
+    let request = Request {params:[("per_page","15"),("page","$index")]}
+    if !search.is_empty() { request.params.push(("search",search.clone())) }
+    let page = find_terms(request,tax,.None)?
+    out.push("<div class=\"row\"><h1>${esc(title)}</h1></div><div class=\"tools\"><nav class=\"filters\">")
+    for (kind,label) in [("category","Categories"),("post_tag","Tags")] {
+        let here = if tax == kind { " aria-current=\"page\"" } else { "" }
+        out.push("<a href=\"$base/edit-tags.php?taxonomy=$kind\"$here>$label</a>")
+    }
+    out.push("</nav><form class=\"find\" role=\"search\" action=\"$base/edit-tags.php\"><input type=\"hidden\" name=\"taxonomy\" value=\"$tax\">")
+    out.push("<input type=\"search\" name=\"s\" aria-label=\"Search terms\" value=\"${esc(search)}\" placeholder=\"Search\"><button aria-label=\"Search\">${icon("search")}</button></form></div>")
+    out.push("<div class=\"taxonomy\">${term_form(site,edit)?}<section><h2>${page.total} in total</h2><ul class=\"term-list\">")
+    for row in page.rows {
+        let item = Term.from_row(row)?
+        let link = "$base/term.php?taxonomy=$tax&amp;tag_ID=${item.id}"
+        let api = "${tax_route(tax)}/${item.id}?force=true"
+        let default_item = tax=="category" && item.id==number(site.option("default_category"))
+        out.push("<li><div><strong><a href=\"$link\">${esc(item.name)}</a></strong><p class=\"source\">${esc(item.slug)} · Posts ${item.count}</p></div>")
+        out.push("<div class=\"actions\"><a href=\"${esc(item.link(site)?)}\">View</a><a href=\"$link\">Edit</a>")
+        if default_item { out.push("<span class=\"source\">Default</span>") }
+        else {
+            out.push("<form method=\"post\" data-rest=\"$api\" data-method=\"DELETE\" data-return=\"$url\"><button data-confirm=\"Remove this term permanently? Posts will be kept.\">Delete</button></form>")
+        }
+        out.push("</div></li>")
+    }
+    if page.rows.is_empty() { out.push("<li>No terms found.</li>") }
+    out.push("</ul>")
+    let total = (page.total + 14) / 15
+    if total > 1 {
+        let path = "$url&amp;s=${encode(search)}&amp;paged="
+        out.push("<nav class=\"row\">")
+        if index > 1 { out.push("<a href=\"$path${index-1}\">Previous</a>") }
+        out.push("<span>Page $index of $total</span>")
+        if index < total { out.push("<a href=\"$path${index+1}\">Next</a>") }
+        out.push("</nav>")
+    }
+    out.push("</section></div>")
+    desk_finish(out)
+}
