@@ -150,6 +150,28 @@ pub fn Machine.links_api(mut vm: Machine, name: str, args: Val) -> Option<Val> n
             if name=="_draft_or_post_title" { text(if p.title.is_empty() { "Untitled" } else { p.title.clone() }) }
             else if p.id==0 { boolean(false) } else { uint(p.parent) }
         }
+        "get_sample_permalink" => {
+            let p=vm.post_arg(args.at(0))?
+            if p.id==0 { return .Some(strings(["",""])) }
+            let original=vm.instance("WP_Post",p.php_fields())
+            let title=args.at(1)
+            let name=args.at(2)
+            if title.truth() { p.title=title.php_string() }
+            if name.truth() { p.slug=slugify(name.php_string()) }
+            else if p.status=="auto-draft" { p.slug="" }
+            p.status="publish"
+            let slug=unique_slug(p,p.slug) ?? fail vm.error("Could not select a post slug")
+            let display=vm.apply("editable_slug",arr([text(slug),original.clone()]),true)?
+            p.slug=if p.kind=="page" { "%pagename%" } else { "%postname%" }
+            let sample=arr([text(p.link(vm.site)),display])
+            vm.apply("get_sample_permalink",arr([sample,uint(p.id),title,name,original]),true)?
+        }
+        "wp_unique_post_slug" => {
+            let input=args.at(0).php_string()
+            let post=Post {id:number(args.at(1).data),status:args.at(2).php_string(),kind:args.at(3).php_string(),parent:number(args.at(4).data)}
+            let slug=unique_slug(post,input) ?? fail vm.error("Could not select a post slug")
+            vm.apply("wp_unique_post_slug",arr([text(slug),args.at(1),args.at(2),args.at(3),args.at(4),text(input)]),true)?
+        }
         "get_preview_post_link" => {
             let post=vm.post_arg(args.at(0))?
             if post.id==0 { null() }
@@ -177,5 +199,22 @@ test "editing query arguments retains fragments, nested values and supplied esca
                 add_query_arg('count',0,'?ids%5B0%5D=4#data'), add_query_arg('open','','/desk')];
         "#,"links.php")?
         assert result.json()==r#"["/desk?field=a+b&n=a%2Bb","/list#posts","?ids%5B0%5D=4&count=0#data","/desk?open"]"#
+    }
+}
+
+test "sample permalinks separate placeholders from a unique editable slug" {
+    provide { std.sys.Host } {
+        let tmp=std.r#test.TempDir.with_prefix("bp-sample")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let cfg=Config {sqlite:"${tmp.path()}/site.sqlite",prefix:"press_",writable:true,demo_password:"example for tests",url:"http://journal.test"}
+        prepare_demo(cfg)?
+        provide { PluginTransport.Offline, SQLite(cfg) } {
+            let vm=Machine.for_site(Site.load(cfg)?,Request {},cfg)
+            let result=vm.run_source(r#"<?php
+                return [get_sample_permalink(1,'Changed'),get_sample_permalink(1,null,'New Ferry'),
+                    wp_unique_post_slug('before-the-ferry',0,'publish','post',0),get_sample_permalink(91235)];
+            "#,"permalink.php")?
+            assert result.json()==r#"[["http://journal.test/%postname%/","before-the-ferry"],["http://journal.test/%postname%/","new-ferry"],"before-the-ferry-2",["",""]]"#
+        }
     }
 }
