@@ -53,6 +53,8 @@ pub struct Request {
     origin: str = ""
     json: Val = Val {}
     bad_body: bool = false
+    user_id: u64 = 0
+    caps: Vec<str> = []
 }
 
 pub fn Request.get(req: Request, key: str) -> str {

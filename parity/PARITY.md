@@ -1,6 +1,6 @@
 # Bloodpress parity
 
-**73 passed, 51 failed** across 124 paired requests.
+**99 passed, 25 failed** across 124 paired requests.
 
 Both servers receive the same method, path, query, supplied headers and body. Redirects stay visible. Each row compares status, Content-Type and Location. Transport ends there. Title compares the HTML title, with a content marker when indicated. Exact compares the UTF-8 body. REST checks Allow, pagination, robots, nosniff, Link, Vary and CORS headers. JSON compares the entire decoded body, including error messages, ignoring object order. HEAD checks for empty bodies. Differences show reference first and the first divergent JSON path where applicable.
 
@@ -96,34 +96,34 @@ These rows are a sample. They do not certify complete route or schema coverage, 
 | pass | `GET /wp-json/wp/v2/users/1` | REST JSON |  |
 | pass | `GET /wp-json/wp/v2/users/me` | REST JSON |  |
 | pass | `GET /wp-json/wp/v2/users/1/application-passwords` | REST JSON |  |
-| FAIL | `GET /wp-json/wp/v2/types` | REST JSON | HTTP 200 vs 404, Allow, body.post missing |
-| FAIL | `GET /wp-json/wp/v2/types/post` | REST JSON | HTTP 200 vs 404, Allow, body.description missing |
-| FAIL | `GET /wp-json/wp/v2/types/page` | REST JSON | HTTP 200 vs 404, Allow, body.description missing |
-| FAIL | `GET /wp-json/wp/v2/statuses` | REST JSON | HTTP 200 vs 404, Allow, body.publish missing |
-| FAIL | `GET /wp-json/wp/v2/statuses/publish` | REST JSON | HTTP 200 vs 404, Allow, body.name missing |
-| FAIL | `GET /wp-json/wp/v2/taxonomies` | REST JSON | HTTP 200 vs 404, Allow, body.category missing |
-| FAIL | `GET /wp-json/wp/v2/taxonomies/category` | REST JSON | HTTP 200 vs 404, Allow, body.name missing |
-| FAIL | `GET /wp-json/wp/v2/settings` | REST JSON | HTTP 401 vs 404, body.code value |
-| FAIL | `GET /wp-json/wp/v2/plugins` | REST JSON | HTTP 401 vs 404, body.code value |
-| FAIL | `GET /wp-json/wp/v2/themes` | REST JSON | HTTP 401 vs 404, body.code value |
-| FAIL | `GET /wp-json/wp/v2/widgets` | REST JSON | HTTP 401 vs 404, body.code value |
-| FAIL | `GET /wp-json/wp/v2/sidebars` | REST JSON | HTTP 401 vs 404, body.code value |
-| FAIL | `GET /wp-json/wp/v2/menus` | REST JSON | HTTP 401 vs 404, body.code value |
-| FAIL | `GET /wp-json/wp/v2/menu-items` | REST JSON | HTTP 401 vs 404, body.code value |
-| FAIL | `GET /wp-json/wp/v2/menu-locations` | REST JSON | HTTP 401 vs 404, body.code value |
+| FAIL | `GET /wp-json/wp/v2/types` | REST JSON | body.wp_template.description value |
+| pass | `GET /wp-json/wp/v2/types/post` | REST JSON |  |
+| pass | `GET /wp-json/wp/v2/types/page` | REST JSON |  |
+| pass | `GET /wp-json/wp/v2/statuses` | REST JSON |  |
+| pass | `GET /wp-json/wp/v2/statuses/publish` | REST JSON |  |
+| pass | `GET /wp-json/wp/v2/taxonomies` | REST JSON |  |
+| pass | `GET /wp-json/wp/v2/taxonomies/category` | REST JSON |  |
+| pass | `GET /wp-json/wp/v2/settings` | REST JSON |  |
+| pass | `GET /wp-json/wp/v2/plugins` | REST JSON |  |
+| pass | `GET /wp-json/wp/v2/themes` | REST JSON |  |
+| pass | `GET /wp-json/wp/v2/widgets` | REST JSON |  |
+| pass | `GET /wp-json/wp/v2/sidebars` | REST JSON |  |
+| pass | `GET /wp-json/wp/v2/menus` | REST JSON |  |
+| pass | `GET /wp-json/wp/v2/menu-items` | REST JSON |  |
+| pass | `GET /wp-json/wp/v2/menu-locations` | REST JSON |  |
 | FAIL | `GET /wp-json/wp/v2/navigation` | REST JSON | HTTP 200 vs 404, Allow, X-WP-Total, X-WP-TotalPages, body type |
-| FAIL | `GET /wp-json/wp/v2/templates` | REST JSON | HTTP 401 vs 404, body.code value |
-| FAIL | `GET /wp-json/wp/v2/template-parts` | REST JSON | HTTP 401 vs 404, body.code value |
-| FAIL | `GET /wp-json/wp/v2/blocks` | REST JSON | HTTP 200 vs 404, Allow, X-WP-Total, X-WP-TotalPages, body type |
-| FAIL | `GET /wp-json/wp/v2/block-types` | REST JSON | HTTP 401 vs 404, body.code value |
-| FAIL | `GET /wp-json/wp/v2/block-renderer/core/archives` | REST JSON | HTTP 400 vs 404, body.code value |
-| FAIL | `GET /wp-json/wp/v2/block-patterns/patterns` | REST JSON | HTTP 401 vs 404, body.code value |
-| FAIL | `GET /wp-json/wp/v2/font-families` | REST JSON | HTTP 401 vs 404, body.code value |
-| FAIL | `GET /wp-json/wp/v2/icons` | REST JSON | HTTP 401 vs 404, body.code value |
-| FAIL | `GET /wp-json/wp/v2/icon-collections` | REST JSON | HTTP 401 vs 404, body.code value |
-| FAIL | `GET /wp-json/wp/v2/view-config` | REST JSON | HTTP 400 vs 404, body.code value |
-| FAIL | `GET /wp-json/wp/v2/entity-actions` | REST JSON | HTTP 400 vs 404, body.code value |
-| FAIL | `GET /wp-json/wp/v2/entity-fields` | REST JSON | HTTP 400 vs 404, body.code value |
+| pass | `GET /wp-json/wp/v2/templates` | REST JSON |  |
+| pass | `GET /wp-json/wp/v2/template-parts` | REST JSON |  |
+| pass | `GET /wp-json/wp/v2/blocks` | REST JSON |  |
+| pass | `GET /wp-json/wp/v2/block-types` | REST JSON |  |
+| pass | `GET /wp-json/wp/v2/block-renderer/core/archives` | REST JSON |  |
+| pass | `GET /wp-json/wp/v2/block-patterns/patterns` | REST JSON |  |
+| pass | `GET /wp-json/wp/v2/font-families` | REST JSON |  |
+| pass | `GET /wp-json/wp/v2/icons` | REST JSON |  |
+| pass | `GET /wp-json/wp/v2/icon-collections` | REST JSON |  |
+| pass | `GET /wp-json/wp/v2/view-config` | REST JSON |  |
+| pass | `GET /wp-json/wp/v2/entity-actions` | REST JSON |  |
+| pass | `GET /wp-json/wp/v2/entity-fields` | REST JSON |  |
 | FAIL | `OPTIONS /wp-json/wp/v2/posts` | REST JSON | HTTP 200 vs 404, Allow, body.namespace missing |
 | FAIL | `OPTIONS /wp-json/wp/v2/posts/1` | REST JSON | HTTP 200 vs 404, Allow, body.namespace missing |
 | FAIL | `OPTIONS /wp-json/wp/v2/pages` | REST JSON | HTTP 200 vs 404, Allow, body.namespace missing |

@@ -1,0 +1,99 @@
+namespace bloodpress
+
+pub struct Resource {
+    slug: str
+    name: str
+    base: str
+    description: str = ""
+    icon: str = ""
+    hierarchical: bool = false
+    related: Vec<str> = []
+}
+
+pub fn core_types() -> Vec<Resource> {
+    [
+        Resource { slug: "post", name: "Posts", base: "posts", icon: "dashicons-admin-post", related: ["category","post_tag"] },
+        Resource { slug: "page", name: "Pages", base: "pages", icon: "dashicons-admin-page", hierarchical: true },
+        Resource { slug: "attachment", name: "Media", base: "media", icon: "dashicons-admin-media" },
+        Resource { slug: "nav_menu_item", name: "Navigation Menu Items", base: "menu-items", related: ["nav_menu"] },
+        Resource { slug: "wp_block", name: "Patterns", base: "blocks", related: ["wp_pattern_category"] },
+        Resource { slug: "wp_template", name: "Templates", base: "templates", description: "Page layouts for the active theme." },
+        Resource { slug: "wp_template_part", name: "Template Parts", base: "template-parts", description: "Reusable areas of a layout." },
+        Resource { slug: "wp_global_styles", name: "Global Styles", base: "global-styles", description: "Site-wide design settings." },
+        Resource { slug: "wp_navigation", name: "Navigation Menus", base: "navigation", description: "Groups of links used in navigation blocks." },
+        Resource { slug: "wp_font_family", name: "Font Families", base: "font-families" },
+        Resource { slug: "wp_font_face", name: "Font Faces", base: r"font-families/(?P<font_family_id>[\d]+)/font-faces" }
+    ]
+}
+
+pub fn core_taxonomies() -> Vec<Resource> {
+    [
+        Resource { slug: "category", name: "Categories", base: "categories", hierarchical: true, related: ["post"] },
+        Resource { slug: "post_tag", name: "Tags", base: "tags", related: ["post"] },
+        Resource { slug: "nav_menu", name: "Navigation Menus", base: "menus", related: ["nav_menu_item"] },
+        Resource { slug: "wp_pattern_category", name: "Pattern Categories", base: "wp_pattern_category", related: ["wp_block"] }
+    ]
+}
+
+priv fn resource_document(entry: Resource, site: Site, family: str, embed: bool) -> Val {
+    let api = "${site.api()}/wp/v2"
+    let data = obj([("slug",text(entry.slug)), ("name",text(entry.name)), ("rest_base",text(entry.base)), ("rest_namespace",text("wp/v2"))])
+    let is_type = family == "types"
+    if !embed {
+        data.put("description",text(entry.description))
+        data.put("hierarchical",boolean(entry.hierarchical))
+        data.put(if is_type { "taxonomies" } else { "types" },strings(entry.related))
+    }
+    if is_type {
+        if !embed { data.put("has_archive",boolean(false)) }
+        data.put("template",array())
+        data.put("template_lock",boolean(false))
+        data.put("icon",if entry.icon.is_empty() { null() } else { text(entry.icon) })
+    }
+    let links = obj([("collection",arr([rest_link("$api/$family")])),
+        ("wp:items",arr([rest_link("$api/${entry.base}")])),("curies",curies())])
+    data.put("_links",links)
+    data
+}
+
+priv fn statuses(site: Site, req: Request, key: str) -> Rest {
+    if req.get("context") == "edit" { return rest_error(401,"rest_cannot_view","Sorry, you are not allowed to manage post statuses.") }
+    if !key.is_empty() && key != "publish" {
+        let private_statuses: Vec<str> = ["future","draft","pending","private","trash","auto-draft","inherit"]
+        if private_statuses.contains(key) { return rest_error(401,"rest_cannot_read_status","Cannot view status.") }
+        return rest_error(404,"rest_status_invalid","Invalid status.")
+    }
+    let data = obj([("name", text("Published")),("slug",text("publish"))])
+    if !req.is_embed() {
+        data.put("public",boolean(true))
+        data.put("queryable",boolean(true))
+        data.put("date_floating",boolean(false))
+    }
+    data.put("_links",obj([("archives",arr([rest_link("${site.api()}/wp/v2/posts")]))]))
+    if key.is_empty() { return rest_ok(obj([("publish",data)])) }
+    rest_ok(data)
+}
+
+pub fn catalog(site: Site, req: Request, family: str, key: str) -> Rest {
+    let issues = common_issues(req,false)
+    if issues.any() { return issues.response() }
+    if family == "statuses" { return statuses(site,req,key) }
+    let is_type = family == "types"
+    let entries = if is_type { core_types() } else { core_taxonomies() }
+    let data = object()
+    for entry in entries {
+        if !key.is_empty() && entry.slug != key { continue }
+        if !is_type && req.has("type") && !entry.related.contains(req.get("type")) { continue }
+        if req.get("context") == "edit" {
+            let message = if is_type { "Sorry, you are not allowed to edit posts in this post type." } else { "Sorry, you are not allowed to manage terms in this taxonomy." }
+            if key.is_empty() { return rest_error(401,"rest_cannot_view",message) }
+            return rest_error(401,"rest_forbidden_context",message).allowed("GET")
+        }
+        let doc = resource_document(entry,site,family,req.is_embed())
+        if !key.is_empty() { return rest_ok(doc) }
+        data.put(entry.slug, doc)
+    }
+    if key.is_empty() { return rest_ok(data) }
+    if is_type { return rest_error(404,"rest_type_invalid","Invalid post type.").allowed("GET") }
+    rest_error(404,"rest_taxonomy_invalid","Invalid taxonomy.").allowed("GET")
+}

@@ -1,0 +1,91 @@
+namespace bloodpress
+
+pub fn missing_args(names: Vec<str>) -> Rest {
+    let result = rest_error(400,"rest_missing_callback_param","Missing parameter(s): ${std.text.join(names,", ")}")
+    result.data.put("data",obj([("status",uint(400)), ("params",strings(names))]))
+    result
+}
+
+pub fn Request.missing(req: Request, names: Vec<str>) -> Option<Rest> {
+    let absent: Vec<str> = []
+    for name in names {
+        if !req.has(name) && !req.json.has(name) { absent.push(name.clone()) }
+    }
+    if absent.is_empty() { return .None }
+    .Some(missing_args(absent))
+}
+
+pub fn Request.can(req: Request, capability: str) -> bool {
+    req.user_id > 0 && (req.caps.contains(capability) || req.caps.contains("manage_network"))
+}
+
+priv fn denied(req: Request, cap: str, code: str, action: str) -> Option<Rest> {
+    if req.can(cap) { return .None }
+    let status: u16 = if req.user_id == 0 { 401 } else { 403 }
+    .Some(rest_error(status,code,"Sorry, you are not allowed to $action."))
+}
+
+/// Shared capability checks for editorial resources. The handler receives
+/// authorized requests only. Unregistered resources still fall through.
+pub fn editorial_permission(path: Vec<str>, req: Request) -> Option<Rest> {
+    if path.len() < 3 { return .None }
+    let name = path[2].clone()
+    let item = path.len() > 3
+    if path[0] == "wp-site-health" && path[1] == "v1" {
+        return denied(req,"view_site_health_checks","rest_forbidden","do that")
+    }
+    if path[0] == "wp-abilities" && path[1] == "v1" {
+        return denied(req,"read","rest_forbidden","do that")
+    }
+    if path[0] == "wp-block-editor" && path[1] == "v1" {
+        if name == "export" { return denied(req,"edit_theme_options","rest_cannot_export_templates","export templates and template parts") }
+        if name == "url-details" {
+            if req.missing(["url"]) is .Some(e) { return .Some(e) }
+            return denied(req,"edit_posts","rest_cannot_view","make proxied link queries")
+        }
+    }
+    if path[0] != "wp" || path[1] != "v2" { return .None }
+    match name {
+        "settings" => denied(req,"manage_options","rest_forbidden","do that")
+        "plugins" => denied(req,"activate_plugins",if item { "rest_cannot_view_plugin" } else { "rest_cannot_view_plugins" },"manage plugins for this site")
+        "themes" => denied(req,"switch_themes","rest_cannot_view_themes","view themes")
+        "widgets" | "widget-types" | "sidebars" => denied(req,"edit_theme_options","rest_cannot_manage_widgets","manage widgets on this site")
+        "menus" if !item => denied(req,"edit_theme_options","rest_cannot_view","view menus")
+        "menu-locations" => denied(req,"edit_theme_options","rest_cannot_view","view menu locations")
+        "menu-items" if !item => denied(req,"edit_theme_options","rest_cannot_view","view menu items")
+        "templates" | "template-parts" => denied(req,"edit_theme_options","rest_cannot_manage_templates","access the templates on this site")
+        "global-styles" if item && path[3] == "themes" => denied(req,"edit_theme_options","rest_cannot_read_global_styles","access the global styles on this site")
+        "block-types" => denied(req,"edit_posts","rest_block_type_cannot_view","manage block types")
+        "block-patterns" if item => {
+            let kind = if path[3] == "patterns" { "patterns" } else { "pattern categories" }
+            denied(req,"edit_posts","rest_cannot_view","view the registered block $kind")
+        }
+        "font-families" => denied(req,"edit_theme_options","rest_cannot_read","access font families")
+        "font-collections" => denied(req,"edit_theme_options","rest_cannot_read","access font collections")
+        "icons" => denied(req,"edit_posts","rest_cannot_view","view the registered icons")
+        "icon-collections" => denied(req,"edit_posts","rest_cannot_view","view the registered icon collections")
+        "view-config" | "entity-actions" | "entity-fields" => {
+            if req.missing(["kind","name"]) is .Some(e) { return .Some(e) }
+            let what = match name {
+                "view-config" => "view config"
+                "entity-actions" => "the actions of this entity"
+                _ => "the fields of this entity"
+            }
+            denied(req,"edit_posts","rest_cannot_read","read $what")
+        }
+        "block-renderer" if path.len() == 5 => {
+            if req.get("context") != "edit" {
+                let issues = Issues {}
+                issues.add("context","rest_not_in_enum","context is not edit.",null())
+                return .Some(issues.response().allowed(""))
+            }
+            denied(req,"edit_posts","block_cannot_read","read blocks as this user")
+        }
+        "block-directory" if item => {
+            if req.missing(["term"]) is .Some(e) { return .Some(e) }
+            denied(req,"install_plugins","rest_block_directory_cannot_view","browse the block directory")
+        }
+        "pattern-directory" if item => denied(req,"edit_posts","rest_pattern_directory_cannot_view","browse the local block pattern directory")
+        _ => .None
+    }
+}

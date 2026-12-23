@@ -1,17 +1,20 @@
 namespace bloodpress
 
 pub fn Request.route(req: Request) -> Option<str> {
+    let clean = if req.path.starts_with("/index.php/") { std.text.strip_prefix(req.path, "/index.php") ?? req.path.clone() } else { req.path.clone() }
     let path = if req.has("rest_route") { req.get("rest_route") }
-        else if req.path == "/wp-json" { "/" }
-        else if req.path.starts_with("/wp-json/") { std.text.strip_prefix(req.path, "/wp-json") ?? return .None }
+        else if clean == "/wp-json" { "/" }
+        else if clean.starts_with("/wp-json/") { std.text.strip_prefix(clean, "/wp-json") ?? return .None }
         else { return .None }
     .Some("/${std.text.trim_matches(path,"/")}")
 }
 
 pub fn api_request(site: Site, req: Request, route: str) -> Rest needs { Db } fails { DbError } {
     let path = std.text.trim_matches(route,"/").split("/")
+    if req.is_read() && editorial_permission(path,req) is .Some(denial) { return denial }
     if path.len() >= 3 && path[0] == "wp" && path[1] == "v2" {
         let id: Option<u64> = if path.len() == 4 && digits(path[3]) { .Some(number(path[3])) } else { .None }
+        if path.len() <= 4 && req.is_read() && (path[2] == "taxonomies" || path[2] == "types" || path[2] == "statuses") { return catalog(site,req,path[2],path.get_cloned(3) ?? "") }
         if path.len() == 4 && path[2] == "users" && path[3] == "me" { return rest_error(401,"rest_not_logged_in","You are not currently logged in.").allowed("GET") }
         if path.len() == 5 && path[2] == "users" && path[4] == "application-passwords" { return rest_error(501,"application_passwords_disabled","Application passwords are not available.") }
         if path.len() == 5 && (path[2] == "posts" || path[2] == "pages") && digits(path[3]) && (path[4] == "revisions" || path[4] == "autosaves") {
@@ -23,6 +26,8 @@ pub fn api_request(site: Site, req: Request, route: str) -> Rest needs { Db } fa
                 "posts" => return rest_posts(req,site,"post",id)?
                 "pages" => return rest_posts(req,site,"page",id)?
                 "media" => return rest_posts(req,site,"attachment",id)?
+                "blocks" => return rest_posts(req,site,"wp_block",id)?
+                "wp_pattern_category" if req.is_read() => return rest_terms(req,site,"wp_pattern_category",id)?
                 "users" if req.is_read() => return rest_users(req,site,id)?
                 "search" if req.is_read() && id.is_none() => return rest_search(req,site)?
                 "comments" if req.is_read() => return rest_comments(req,site,id)?
