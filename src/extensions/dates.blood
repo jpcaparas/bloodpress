@@ -122,3 +122,91 @@ test "PHP display dates use the site offset and calendar without process locale"
     assert date_text(sql,"Y-m-d\\TH:i:sP",0) == "2026-02-01T15:02:07+00:00"
     assert date_text("1970-01-01 00:00:00","U",0) == "0"
 }
+
+pub fn Machine.date_instance(mut vm: Machine, class: str, stamp: i64, offset: i64) -> Val {
+    let local=stamp.checked_add(offset*60) ?? return boolean(false)
+    let civil=civil_sql(local) ?? return boolean(false)
+    vm.instance(class,obj([("timestamp",integer(stamp)),("offset",integer(offset)),("date",text(civil))]))
+}
+
+pub fn Machine.parse_datetime(mut vm: Machine, class: str, args: Val) -> Val needs { std.sys.Clock } {
+    let zone=vm.deref(args.at(1))
+    let offset=zone.get("offset").int()
+    let source=if args.at(0).kind is .Null { "now" } else { args.at(0).php_string() }
+    let now=std.sys.Clock.wall().ns/1000000000
+    if source.starts_with("@") { offset=0 }
+    let stamp=php_timestamp(source,now+offset*60) ?? return boolean(false)
+    vm.date_instance(class,stamp.checked_sub(offset*60) ?? return boolean(false),offset)
+}
+
+pub fn Machine.datetime_method(mut vm: Machine, receiver: Val, class: str, key: str, args: Val) -> Val fails { PhpError } {
+    let date=vm.deref(receiver)
+    let stamp=date.get("timestamp").int()
+    let offset=date.get("offset").int()
+    let civil=date.str_at("date")
+    let a=args.at(0)
+    match key {
+        "format" => text(date_text(civil,a.php_string(),offset))
+        "gettimestamp" => integer(stamp)
+        "getoffset" => integer(offset*60)
+        "gettimezone" => vm.instance("DateTimeZone",obj([("offset",integer(offset)),("name",text(date_text(civil,"e",offset)))]))
+        "getname" if class.eq_ignore_ascii_case("DateTimeZone") => date.get("name")
+        "modify" | "settimezone" | "settimestamp" => {
+            if key=="modify" {
+                let seconds=php_timestamp(a.php_string(),stamp+offset*60) ?? return boolean(false)
+                stamp=seconds.checked_sub(offset*60) ?? return boolean(false)
+            } else if key=="settimestamp" { stamp=a.int() }
+            else { offset=vm.deref(a).get("offset").int() }
+            let result=vm.date_instance(class,stamp,offset)
+            if !result.truth() || !class.eq_ignore_ascii_case("DateTime") { return result }
+            vm.cells[number(receiver.data)]=vm.deref(result)
+            receiver.clone()
+        }
+        _ => fail vm.error("Unknown date method $class::$key")
+    }
+}
+
+pub fn Machine.datetime_api(mut vm: Machine, name: str, args: Val) -> Option<Val> needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+    let result=match name {
+        "current_datetime" => vm.date_instance("DateTimeImmutable",std.sys.Clock.wall().ns/1000000000,date_offset(vm.site))
+        "date_create" | "date_create_immutable" => vm.parse_datetime(if name=="date_create" { "DateTime" } else { "DateTimeImmutable" },args)
+        "date_timestamp_get" | "date_format" => vm.datetime_method(args.at(0),"DateTime",if name=="date_format" { "format" } else { "gettimestamp" },args.tail(1))?
+        "get_post_datetime" | "get_post_timestamp" | "get_post_time" | "get_post_modified_time" => {
+            let format=name=="get_post_time" || name=="get_post_modified_time"
+            let modified=if format { name=="get_post_modified_time" } else { args.at(1).data=="modified" }
+            let gmt=if format { args.at(1).truth() } else { args.at(2).data=="gmt" }
+            let p=vm.post_arg(args.at(if format { 2 } else { 0 }))?
+            let sql=if modified { if gmt { p.modified_gmt.clone() } else { p.modified.clone() } }
+                else if gmt { p.gmt.clone() } else { p.date.clone() }
+            let seconds=php_timestamp(sql,0) ?? return .Some(boolean(false))
+            let offset=date_offset(vm.site)
+            let stamp=seconds-if gmt { 0i64 } else { offset*60 }
+            if name=="get_post_datetime" { vm.date_instance("DateTimeImmutable",stamp,offset) }
+            else if !format { integer(stamp) }
+            else {
+                let pattern=if args.items.is_empty() { "U" } else { args.at(0).php_string() }
+                let value=if pattern=="U" || pattern=="G" { integer(seconds) } else { text(date_text(sql,pattern,if gmt { 0 } else { offset })) }
+                vm.apply(name,arr([value,text(pattern),boolean(gmt)]),true)?
+            }
+        }
+        _ => return .None
+    }
+    .Some(result)
+}
+
+test "Post datetime values preserve the instant and local offset under immutable edits" {
+    provide { std.sys.Host, NoSite } {
+        let site=Site {}
+        site.options.insert("gmt_offset","5.5")
+        let vm=Machine.for_site(site,Request {},Config {})
+        vm.post=Post {id:5,date:"2026-09-01 06:15:00",gmt:"2026-09-01 00:45:00"}
+        let result=vm.run_source(r#"<?php
+            $date=get_post_datetime(5);
+            $copy=$date->modify('+1 day');
+            return [$date->format('Y/m/d g:i a P'),$copy->format('d'),
+                get_post_timestamp(5)==get_post_datetime(5,'date','gmt')->getTimestamp(),
+                date_format(date_create_immutable('@0'),'Y-m-d')];
+        "#,"dates.php")?
+        assert result.json()==r#"["2026/09/01 6:15 am +05:30","02",true,"1970-01-01"]"#
+    }
+}

@@ -9,6 +9,7 @@ pub fn intrinsic_interface(name: str) -> bool {
 
 pub fn native_class(name: str) -> bool {
     match std.text.lower(name) {
+        "datetime" | "datetimeimmutable" | "datetimezone" => true
         "arrayiterator" | "arrayobject" | "wpdb" | "closure" | "generator" | "stdclass" | "exception" | "runtimeexception" | "wp_error" | "wp_role" | "wp_roles" | "wp_post_type" | "wp_taxonomy" | "wp_screen" | "wp_block_type" | "wp_filesystem_base" | "wp_filesystem_direct" | "wp_query" | "wp_user" | "wp_post" | "wp_term" | "wp_comment" | "wp_image_editor" | "wp_rest_controller" | "wp_rest_response" | "wp_rest_server" | "wp_rest_request" | "wp_admin_bar" | "wp_widget" | "wp_widget_factory" | "wp_http" | "wp_http_response" => true
         _ => intrinsic_interface(name) || !exception_parent(name).is_empty()
     }
@@ -17,6 +18,10 @@ pub fn native_class(name: str) -> bool {
 /// Keep in sync with the native PHP and site dispatchers.
 pub fn intrinsic(name: str) -> bool {
     match name {
+        "get_post_datetime" | "get_post_timestamp" | "get_post_time" | "get_post_modified_time" => true
+        "date_create" | "date_create_immutable" | "date_format" | "date_timestamp_get" => true
+        "current_datetime" | "get_plugin_updates" | "get_plugins" | "get_mu_plugins" => true
+        "get_plugin_data" => true
         "add_meta_box" | "remove_meta_box" | "do_meta_boxes" | "wp_add_dashboard_widget" => true
         "wp_dashboard" | "wp_dashboard_cached_rss_widget" | "wp_add_privacy_policy_content" | "wp_mime_type_icon" => true
         "get_num_queries" => true

@@ -1,0 +1,283 @@
+namespace bloodpress
+
+/// WP_List_Table subclasses supply the query and the column callbacks.
+/// Keep table state on the PHP object so overrides can replace any stage.
+pub fn list_method_name(method: str) -> bool {
+    match std.text.lower(method) {
+        "__construct" | "get_column_info" | "get_primary_column_name" | "get_default_primary_column_name" |
+        "get_column_count" | "get_pagenum" | "get_items_per_page" | "set_pagination_args" | "get_pagination_arg" |
+        "has_items" | "search_box" | "display" | "display_rows" | "display_rows_or_placeholder" | "single_row" |
+        "single_row_columns" | "row_actions" | "current_action" | "get_bulk_actions" | "get_sortable_columns" |
+        "get_views" | "views" | "print_column_headers" | "display_tablenav" | "extra_tablenav" | "no_items" |
+        "column_default" | "handle_row_actions" | "bulk_actions" | "pagination" | "get_table_classes" => true
+        _ => false
+    }
+}
+
+pub fn Machine.list_constructor(mut vm: Machine, table: Val, input: Val) {
+    let options=parse_args(input,obj([("singular",text("")),("plural",text("")),("ajax",boolean(false))]).php_array())
+    let screen=if options.get("screen").kind is .Handle { options.get("screen") } else { vm.get_global("current_screen") }
+    if !options.get("plural").truth() { options.put("plural",vm.deref(screen).get("base")) }
+    let id=number(table.data)
+    vm.cells[id].put("_args",options)
+    vm.cells[id].put("screen",screen)
+    vm.cells[id].put("_pagination_args",array())
+    if !vm.cells[id].has("items") { vm.cells[id].put("items",array()) }
+}
+
+priv fn Machine.list_call(mut vm: Machine, table: Val, key: str, args: Val) -> Val needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+    vm.invoke(arr([table.clone(),text(key)]),args)?
+}
+
+priv fn Machine.table_columns(mut vm: Machine, table: Val) -> Val needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+    let id=number(table.data)
+    let columns=vm.cells[id].get("_column_headers")
+    if columns.items.len()>=4 { return columns }
+    let screen=vm.cells[id].get("screen")
+    let view=vm.deref(screen).str_at("id")
+    if columns.items.len()<3 {
+        let titles=vm.list_call(table,"get_columns",array())?
+        titles=vm.apply("manage_${view}_columns",arr([titles]),true)?
+        let hidden=vm.apply("hidden_columns",arr([array(),screen,boolean(true)]),true)?
+        let sorting=vm.list_call(table,"get_sortable_columns",array())?
+        sorting=vm.apply("manage_${view}_sortable_columns",arr([sorting]),true)?
+        columns=arr([titles,hidden,sorting])
+    }
+    let primary=""
+    for name in columns.at(0).keys {
+        if name!="cb" { primary=name.clone(); break }
+    }
+    let key=vm.method_name(vm.class_name(table),"get_default_primary_column_name")
+    if vm.functions.contains(key) { primary=vm.list_call(table,"get_default_primary_column_name",array())?.data }
+    let selected=vm.apply("list_table_primary_column",arr([text(primary),text(view)]),true)?
+    columns.push(if columns.at(0).has(selected.data) { selected } else { text(primary) })
+    vm.cells[id].put("_column_headers",columns.clone())
+    columns
+}
+
+priv fn Machine.list_heading(mut vm: Machine, table: Val) needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+    let info=vm.list_call(table,"get_column_info",array())?
+    let columns=info.at(0)
+    let sorting=info.at(2)
+    for name in columns.keys {
+        let classes="manage-column column-${esc(name)}"
+        if name=="cb" { classes.push(" check-column") }
+        if info.at(3).data==name { classes.push(" column-primary") }
+        for hidden in info.at(1).items { if hidden.data==name { classes.push(" hidden") } }
+        let title=columns.str_at(name)
+        let sort=sorting.get(name)
+        if sort.truth() {
+            let key=if sort.kind is .Array { sort.at(0).php_string() } else { sort.php_string() }
+            let desc=if vm.req.get("orderby")==key { std.text.lower(vm.req.get("order"))!="desc" } else { sort.at(1).truth() }
+            let url=query_link(vm.req.uri(),obj([("orderby",text(encode(key))),("order",text(if desc { "desc" } else { "asc" })),("paged",boolean(false))]))
+            title="<a href=\"${esc(url)}\">$title</a>"
+        }
+        vm.write("<th class=\"$classes\" scope=\"col\">$title</th>")?
+    }
+}
+
+priv fn Machine.list_cells(mut vm: Machine, table: Val, item: Val) needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+    let info=vm.list_call(table,"get_column_info",array())?
+    let columns=info.at(0)
+    let primary=info.at(3)
+    let class=vm.class_name(table)
+    for key in columns.keys {
+        let tag=if key=="cb" { "th" } else { "td" }
+        let style=if key=="cb" { "check-column" } else { "${esc(key)} column-${esc(key)}" }
+        if key==primary.data { style.push(" column-primary") }
+        for hidden in info.at(1).items { if hidden.data==key { style.push(" hidden") } }
+        let heading=esc(strip_tags(columns.str_at(key)))
+        vm.write("<$tag class=\"$style\" data-colname=\"$heading\">")?
+        let cell=if vm.functions.contains(vm.method_name(class,"column_$key")) {
+            vm.list_call(table,"column_$key",arr([item.clone()]))?
+        } else { vm.list_call(table,"column_default",arr([item.clone(),text(key)]))? }
+        vm.write(cell.php_string())?
+        if key!="cb" {
+            let links=vm.list_call(table,"handle_row_actions",arr([item.clone(),text(key),primary.clone()]))?
+            vm.write(links.php_string())?
+        }
+        vm.write("</$tag>")?
+    }
+}
+
+priv fn Machine.list_actions(mut vm: Machine, table: Val, which: str) needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+    let screen=vm.deref(vm.cells[number(table.data)].get("screen")).str_at("id")
+    let options=vm.list_call(table,"get_bulk_actions",array())?
+    options=vm.apply("bulk_actions-$screen",arr([options]),true)?
+    if options.items.is_empty() { return }
+    let key=if which=="bottom" { "action2" } else { "action" }
+    vm.write("<select name=\"$key\" aria-label=\"Action for selected rows\"><option value=\"-1\">Choose an action</option>")?
+    for name in options.keys {
+        vm.write("<option value=\"${esc(name)}\">${esc(options.str_at(name))}</option>")?
+    }
+    vm.write("</select><button type=\"submit\" class=\"button\">Apply</button>")?
+}
+
+priv fn Machine.table_pager(mut vm: Machine, table: Val) fails { PhpError } {
+    let settings=vm.cells[number(table.data)].get("_pagination_args")
+    let pages=number(settings.str_at("total_pages"))
+    if pages<2 { return }
+    let page=std.num.clamp(number(vm.req.get("paged")),1,pages)
+    vm.write("<nav class=\"tablenav-pages\">")?
+    if page>1 {
+        let previous=query_link(vm.req.uri(),obj([("paged",uint(page-1))]))
+        vm.write("<a href=\"${esc(previous)}\">Previous</a> ")?
+    }
+    vm.write("$page of $pages")?
+    if page<pages {
+        let next=query_link(vm.req.uri(),obj([("paged",uint(page+1))]))
+        vm.write(" <a href=\"${esc(next)}\">Next</a>")?
+    }
+    vm.write("</nav>")?
+}
+
+priv fn Machine.show_table(mut vm: Machine, table: Val) needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+    let _=vm.list_call(table,"display_tablenav",arr([text("top")]))?
+    let classes=vm.list_call(table,"get_table_classes",array())?
+    let names: Vec<str>=[]
+    for name in classes.items { names.push(name.php_string()) }
+    vm.write("<div class=\"listing\"><table class=\"${esc(std.text.join(names," "))}\"><thead><tr>")?
+    let _=vm.list_call(table,"print_column_headers",array())?
+    vm.write("</tr></thead><tbody id=\"the-list\">")?
+    let _=vm.list_call(table,"display_rows_or_placeholder",array())?
+    vm.write("</tbody></table></div>")?
+    let _=vm.list_call(table,"display_tablenav",arr([text("bottom")]))?
+}
+
+pub fn Machine.list_method(mut vm: Machine, table: Val, key: str, args: Val) -> Val needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+    if !(table.kind is .Handle) { fail vm.error("List tables require an instance") }
+    let id=number(table.data)
+    let a=args.at(0)
+    match key {
+        "__construct" => vm.list_constructor(table,a)
+        "get_column_info" => return vm.table_columns(table)?
+        "get_primary_column_name" | "get_default_primary_column_name" => return vm.table_columns(table)?.at(3)
+        "get_column_count" => return uint(vm.table_columns(table)?.at(0).items.len())
+        "get_pagenum" => {
+            let max=number(vm.cells[id].get("_pagination_args").str_at("total_pages"))
+            let page=std.num.max(1u64,number(vm.req.get("paged")))
+            return uint(if max>0 { std.num.min(page,max) } else { page })
+        }
+        "get_items_per_page" => {
+            let saved=if vm.req.user_id==0 { "" } else { user_meta(vm.req.user_id,a.data) ?? fail vm.error("Cannot load list preferences") }
+            let per_page=if number(saved)>0 { number(saved) } else if args.at(1).truth() { number(args.at(1).data) } else { 20u64 }
+            return vm.apply(a.php_string(),arr([uint(per_page)]),true)?
+        }
+        "set_pagination_args" => {
+            let settings=a.php_array()
+            let per_page=number(settings.str_at("per_page"))
+            let total=number(settings.str_at("total_items"))
+            if per_page>0 && !settings.get("total_pages").truth() {
+                settings.put("total_pages",uint(total/per_page+if total%per_page>0 { 1u64 } else { 0u64 }))
+            }
+            vm.cells[id].put("_pagination_args",settings)
+        }
+        "get_pagination_arg" => {
+            if a.data=="page" { return vm.list_call(table,"get_pagenum",array())? }
+            return vm.cells[id].get("_pagination_args").get(a.data)
+        }
+        "has_items" => return boolean(!vm.cells[id].get("items").items.is_empty())
+        "search_box" => {
+            let search=vm.req.get("s")
+            if search.is_empty() && !vm.list_call(table,"has_items",array())?.truth() { return null() }
+            let name=esc(args.at(1).php_string())
+            let label=esc(a.php_string())
+            vm.write("<p class=\"search-box\"><input type=\"search\" name=\"s\" id=\"$name-search-input\" aria-label=\"$label\" value=\"${esc(search)}\"><button class=\"button\" type=\"submit\">$label</button></p>")?
+        }
+        "get_views" | "get_bulk_actions" | "get_sortable_columns" => return array()
+        "views" => {
+            let screen=vm.deref(vm.cells[id].get("screen")).str_at("id")
+            let views=vm.list_call(table,"get_views",array())?
+            let options=vm.apply("views_$screen",arr([views]),true)?
+            if options.items.is_empty() { return null() }
+            vm.write("<nav class=\"filters\">")?
+            for value in options.items { vm.write(value.php_string())? }
+            vm.write("</nav>")?
+        }
+        "get_table_classes" => return strings(["wp-list-table","widefat",vm.cells[id].get("_args").str_at("plural")])
+        "current_action" => {
+            for field in ["action","action2"] {
+                let action=vm.req.get(field)
+                if !action.is_empty() && action!="-1" { return text(action) }
+            }
+            return boolean(false)
+        }
+        "row_actions" => {
+            if a.items.is_empty() { return text("") }
+            let out="<div class=\"row-actions\">"
+            for name in a.keys { out.push("<span class=\"${esc(name)}\">${a.str_at(name)}</span>") }
+            out.push("</div>")
+            return text(out)
+        }
+        "display" => vm.show_table(table)?
+        "print_column_headers" => vm.list_heading(table)?
+        "display_rows" => {
+            let items=vm.cells[id].get("items")
+            for item in items.items { let _=vm.list_call(table,"single_row",arr([item.clone()]))? }
+        }
+        "display_rows_or_placeholder" => {
+            if vm.list_call(table,"has_items",array())?.truth() {
+                let _=vm.list_call(table,"display_rows",array())?
+            } else {
+                let count=vm.list_call(table,"get_column_count",array())?
+                vm.write("<tr class=\"no-items\"><td colspan=\"${number(count.data)}\">")?
+                let _=vm.list_call(table,"no_items",array())?
+                vm.write("</td></tr>")?
+            }
+        }
+        "single_row" => {
+            vm.write("<tr>")?
+            let _=vm.list_call(table,"single_row_columns",args)?
+            vm.write("</tr>")?
+        }
+        "single_row_columns" => vm.list_cells(table,a)?
+        "no_items" => vm.write("No matching records.")?
+        "column_default" => return text(esc(vm.deref(a).str_at(args.at(1).data)))
+        "handle_row_actions" | "extra_tablenav" => return null()
+        "bulk_actions" => vm.list_actions(table,a.data)?
+        "pagination" => vm.table_pager(table)?
+        "display_tablenav" => {
+            if a.data=="top" {
+                let plural=vm.cells[id].get("_args").str_at("plural")
+                let _=vm.nonce_api("wp_nonce_field",arr([text("bulk-$plural")]))?
+            }
+            vm.write("<div class=\"tablenav ${esc(a.data)}\">")?
+            if vm.list_call(table,"has_items",array())?.truth() { let _=vm.list_call(table,"bulk_actions",args)? }
+            let _=vm.list_call(table,"extra_tablenav",args)?
+            let _=vm.list_call(table,"pagination",args)?
+            vm.write("</div>")?
+        }
+        _ => fail vm.error("Unknown list method $key")
+    }
+    null()
+}
+
+test "A PHP list table subclass owns records and overrides cells, sorting and row actions" {
+    provide { std.sys.Host, NoSite } {
+        let vm=Machine.for_site(Site {},Request {original_path:"/wp-admin/tools.php",query_string:"page=books"},Config {})
+        let result=vm.run_source(r#"<?php
+            require_once ABSPATH.'wp-admin/includes/class-wp-list-table.php';
+            class Catalogue extends WP_List_Table {
+                function __construct(){parent::__construct(['singular'=>'book','plural'=>'books']);}
+                function get_columns(){return ['title'=>'Book','year'=>'Year'];}
+                function get_sortable_columns(){return ['title'=>['title',false]];}
+                function prepare_items(){
+                    $this->items=[['title'=>'River','year'=>'1990']];
+                    $this->set_pagination_args(['total_items'=>23,'per_page'=>10]);
+                }
+                function column_title($item){echo '<em>',$item['title'],'</em>';}
+                function handle_row_actions($item,$key,$primary){
+                    if($key===$primary) return $this->row_actions(['edit'=>'Open']);
+                }
+            }
+            $books=new Catalogue();
+            $books->prepare_items();
+            $books->display();
+            return [$books->get_pagination_arg('total_pages'),$books->get_column_count(),$books->has_items()];
+        "#,"table.php")?
+        let page=vm.drain()
+        assert result.json()=="[3,2,true]"
+        assert page.contains("<em>River</em>") && page.contains(">1990</td>") && page.contains(">Open</span>")
+        assert page.contains("orderby=title") && page.contains("page=books&amp;paged=2")
+    }
+}

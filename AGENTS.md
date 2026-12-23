@@ -62,7 +62,8 @@ from loading, set `BP_SKIP_PLUGINS=1` or `BP_SKIP_THEMES=1` while recovering.
   to the CMS. Settings fields and signed submissions live in `settings_form.blood`.
   The registration tables live in `registry.blood`, shortcode handling in
   `shortcodes.blood` and desk hooks and menus in `admin.blood` and
-  `admin_menu.blood`. Update `src/php/introspection.blood` when adding a native function.
+  `admin_menu.blood`. Dashboard widgets and plugin tables use
+  `meta_boxes.blood` and `list_table.blood`. Update `src/php/introspection.blood` when adding a native function.
   Keep interpreter state scoped to a single request or CLI invocation.
 - `src/cron.blood` stores scheduled actions, including future publication.
   `src/cron_runner.blood` claims due jobs in a transaction before calling

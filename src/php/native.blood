@@ -84,6 +84,12 @@ pub fn Machine.native_method(mut vm: Machine, receiver: Val, class: str, method:
     if class.eq_ignore_ascii_case("WP_Widget_Factory") { return vm.factory_method(receiver,key,args)? }
     if class.eq_ignore_ascii_case("WP_Widget") || vm.is_a(receiver,"WP_Widget") { return vm.widget_method(receiver,key,args)? }
     if class.eq_ignore_ascii_case("WP_Admin_Bar") { return vm.bar_method(receiver,key,args)? }
+    if list_method_name(key) && (class.eq_ignore_ascii_case("WP_List_Table") || vm.is_a(receiver,"WP_List_Table")) {
+        return vm.list_method(receiver,key,args)?
+    }
+    if class.eq_ignore_ascii_case("DateTime") || class.eq_ignore_ascii_case("DateTimeImmutable") || class.eq_ignore_ascii_case("DateTimeZone") {
+        return vm.datetime_method(receiver,class,key,args)?
+    }
     if class.eq_ignore_ascii_case("Closure") {
         if key=="bind" { return vm.bind_closure(args.at(0),args.at(1),if args.items.len()>2 { args.at(2) } else { text("static") })? }
         if key=="bindto" { return vm.bind_closure(receiver,args.at(0),if args.items.len()>1 { args.at(1) } else { text("static") })? }
@@ -169,7 +175,7 @@ pub fn Machine.builtin(mut vm: Machine, name: str, args: Arguments) -> Val needs
             let class = if a.kind is .Handle { vm.class_name(a) }
                 else if a.kind is .Null { vm.frames[vm.frame()].owner.clone() } else { a.data.clone() }
             let _ = vm.load_class(class)?
-            if name=="method_exists" { return boolean(vm.functions.contains(vm.method_name(class,b.data))) }
+            if name=="method_exists" { return boolean(vm.implements_method(class,b.data)) }
             if name=="property_exists" && a.kind is .Handle && vm.deref(a).has(b.data) { return boolean(true) }
             if name=="get_parent_class" && !exception_parent(class).is_empty() {
                 let parent=exception_parent(class)

@@ -166,7 +166,9 @@ widgets and suggested privacy policy content. PHP can include supported
 libraries under `wp-admin/includes` and `wp-includes` through native services.
 Contact Form 7 created its initial form, displayed field errors and accepted
 a browser submission. PHP mail uses the local outbox. No delivery takes
-place outside that directory. The form list and spam checking still need work.
+place outside that directory. A PHP list table subclass rendered the saved form and its
+row actions. The dashboard used locally saved metadata, with links for
+uncached remote news. Spam checking still needs work.
 Query Monitor opened its database panel on signed desk and home views on
 both backends. Enabling `SAVEQUERIES` records statement timings and SQL
 templates for the current request. Bound values stay out of these records. PHP JSON supports flags and serialization callbacks.

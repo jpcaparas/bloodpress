@@ -127,3 +127,52 @@ test "read plugin file headers with CRLF, comment prefixes and colon-bearing URL
     assert plugin.slug() == "issue"
     assert !extension_path("plugins/../config.php") && !extension_path("/other/index.php")
 }
+
+priv fn Extension.php_headers(plugin: Extension) -> Val {
+    obj([("Name",text(plugin.name)),("Title",text(plugin.name)),("Author",text(plugin.author)),
+        ("AuthorName",text(strip_tags(plugin.author))),("AuthorURI",text(plugin.author_uri)),("PluginURI",text(plugin.uri)),
+        ("Description",text(plugin.description)),("Version",text(plugin.version)),("RequiresWP",text(plugin.minimum)),
+        ("RequiresPHP",text(plugin.php)),("TextDomain",text(if plugin.domain.is_empty() { plugin.slug() } else { plugin.domain.clone() })),
+        ("Network",boolean(plugin.network)),("DomainPath",text("")),("RequiresPlugins",text("")),("UpdateURI",text(""))]).php_array()
+}
+
+pub fn Machine.plugin_catalog(mut vm: Machine, name: str, args: Val) -> Val needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+    let input=args.at(0).php_string()
+    let out=array()
+    if name=="get_mu_plugins" {
+        let dir="${vm.content}/mu-plugins"
+        for file in php_files(dir,false) {
+            let code=read_php("$dir/$file") ?? continue
+            let item=extension_info(code,file,false,true) ?? Extension {key:file.clone(),name:file.clone(),active:true}
+            out.put(file,item.php_headers())
+        }
+        return out
+    }
+    if name=="get_plugin_data" {
+        let file=vm.local_path(input) ?? return out
+        let code=read_php(file) ?? return out
+        let key=std.text.strip_prefix(input,"${vm.content}/plugins/") ?? (std.path.file_name(input) ?? "")
+        let item=extension_info(code,key,false,false) ?? return out
+        return item.php_headers()
+    }
+    let updates=array()
+    if name=="get_plugin_updates" {
+        let transient=vm.transient_api("get_site_transient",arr([text("update_plugins")]))? ?? null()
+        updates=vm.deref(vm.deref(transient).get("response"))
+        if updates.items.is_empty() { return out }
+    }
+    let folder=php_trim(input,"/",true,true)
+    for plugin in plugins(vm.site,vm.content) {
+        let key=plugin.key.clone()
+        let info=plugin.php_headers()
+        if name=="get_plugin_updates" {
+            if !updates.has(key) { continue }
+            info.put("update",updates.get(key))
+            out.put(key,vm.instance("stdClass",info))
+        } else {
+            if !folder.is_empty() { key=std.text.strip_prefix(key,"$folder/") ?? continue }
+            out.put(key,info)
+        }
+    }
+    out
+}
