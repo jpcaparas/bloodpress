@@ -1,0 +1,126 @@
+namespace bloodpress
+
+pub struct PhpBuffer {
+    previous: str
+    handler: Val
+    flags: i64
+    started: bool = false
+}
+
+pub fn Machine.flush_buffer(mut vm: Machine, clean: bool, finish: bool) -> str needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+    let buf=vm.buffers.pop() ?? return ""
+    let captured=std.mem.replace(mut vm.output,buf.previous.clone())
+    let result=text(captured)
+    if buf.handler.truth() {
+        let phase=if finish { 8u64 } else if clean { 0u64 } else { 4u64 }
+        if clean { phase+=2 }
+        if !buf.started { phase+=1 }
+        result=vm.invoke(buf.handler,arr([text(captured),uint(phase)]))?
+        if result.kind is .Bool && !result.truth() { result=text(captured) }
+    }
+    if !clean { vm.write(result.php_string())? }
+    if !finish {
+        buf.previous=std.mem.replace(mut vm.output,"")
+        buf.started=true
+        vm.buffers.push(buf)
+    }
+    captured
+}
+
+pub fn Machine.completion_api(mut vm: Machine, name: str, args: Val) -> Option<Val> needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+    let result=match name {
+        "register_shutdown_function" => {
+            let cb=args.at(0)
+            if !vm.php_callable(cb)? { fail vm.error("Invalid shutdown callback") }
+            vm.shutdown.push((cb,args.tail(1)))
+            null()
+        }
+        "ob_start" => {
+            let handler=args.at(0)
+            if !(handler.kind is .Null) && !vm.php_callable(handler)? { return .Some(boolean(false)) }
+            if vm.buffers.len()>=64 { fail vm.error("Too many output buffers") }
+            let flags=if args.items.len()<3 { 112i64 } else { args.at(2).int() }
+            let previous=std.mem.replace(mut vm.output,"")
+            vm.buffers.push(PhpBuffer {previous,handler,flags})
+            boolean(true)
+        }
+        "ob_get_level" => uint(vm.buffers.len())
+        "ob_get_contents" => if vm.buffers.is_empty() { boolean(false) } else { text(vm.output) }
+        "ob_get_length" => if vm.buffers.is_empty() { boolean(false) } else { uint(vm.output.len()) }
+        "ob_get_clean" | "ob_get_flush" | "ob_end_clean" | "ob_end_flush" | "ob_flush" | "ob_clean" => {
+            if vm.buffers.is_empty() { return .Some(boolean(false)) }
+            let clean=name.ends_with("_clean")
+            let finish=name!="ob_clean" && name!="ob_flush"
+            let required=if finish { 64i64 } else if clean { 16i64 } else { 32i64 }
+            if (vm.buffers[vm.buffers.len()-1].flags & required)==0 { return .Some(boolean(false)) }
+            let captured=vm.flush_buffer(clean,finish)?
+            if name.starts_with("ob_get_") { text(captured) } else { boolean(true) }
+        }
+        _ => return .None
+    }
+    .Some(result)
+}
+
+/// The site registers its shutdown action before loading extensions. PHP
+/// callbacks registered during shutdown run after the original queue.
+pub fn Machine.complete(mut vm: Machine, site: bool) needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+    if vm.finished || vm.frames.is_empty() { return }
+    vm.finished=true
+    let previous=vm.flow
+    let value=std.mem.replace(mut vm.result,null())
+    vm.flow=.Normal
+    if site { vm.action("shutdown")? }
+    let next=0u64
+    while next<vm.shutdown.len() && vm.flow is .Normal {
+        let (cb,args)=vm.shutdown[next].clone()
+        next+=1
+        let _=vm.invoke(cb,args)?
+    }
+    if vm.flow is .Throw { fail vm.error("Uncaught exception during PHP shutdown") }
+    if vm.flow is .Exit { previous=.Exit; value=vm.result.clone(); vm.flow=.Normal }
+    while !vm.buffers.is_empty() { let _=vm.flush_buffer(false,true)? }
+    if vm.flow is .Throw { fail vm.error("Uncaught exception in output handler") }
+    if vm.flow is .Normal { vm.flow=previous; vm.result=value }
+}
+
+/// Template output may have been drained into a native page while PHP
+/// still owns an open output buffer. Give the handler the assembled HTML.
+pub fn Machine.finish_page(mut vm: Machine, move page: http.Response) -> http.Response needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+    if vm.frames.is_empty() { return page }
+    let html=page.content_type.starts_with("text/html") && page.body is .Text(_)
+    let buffered=html && !vm.buffers.is_empty()
+    if buffered {
+        if std.mem.replace(mut page.body,.Empty) is .Text(body) { vm.write(body)? }
+    }
+    let start=vm.output.len()
+    vm.complete(true)?
+    if buffered { page.body=.Text(vm.drain()) }
+    else if html && vm.output.len()>start && vm.output.is_char_boundary(start) {
+        if std.mem.replace(mut page.body,.Empty) is .Text(body) {
+            body.push(vm.output[start..])
+            page.body=.Text(body)
+        }
+    }
+    vm.with_php_headers(move page)
+}
+
+test "shutdown callbacks run after exit, observe a nested buffer and may enqueue another callback" {
+    provide { std.sys.Host, NoSite } {
+        let vm=Machine.new()
+        let _=vm.run_source(r#"<?php
+            echo "before:";
+            ob_start(function($s,$flags){return "[".strtoupper($s).":$flags]";});
+            echo 'a';
+            ob_flush();
+            echo 'b';
+            add_action("shutdown",function(){echo "c";});
+            register_shutdown_function(function($part){ echo $part; register_shutdown_function(function(){echo 'f';}); },'d');
+            register_shutdown_function(function(){echo 'e';});
+            exit(7);
+        "#,"shutdown.php")?
+        vm.complete(true)?
+        vm.complete(true)?
+        assert vm.output=="before:[A:5][BCDEF:8]"
+        assert vm.flow is .Exit && vm.result.int()==7
+    }
+}

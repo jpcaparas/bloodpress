@@ -92,7 +92,9 @@ pub fn run_cron(site: Site, cfg: Config, now: i64) -> u64 needs { Db, std.sys.Fs
     let vm=Machine.for_site(site,req,cfg)
     vm.constants.put("PHP_SAPI",text("cli-server"))
     vm.load_extensions()?
-    vm.run_due((now/1000000000).to_u64())?
+    let ran=vm.run_due((now/1000000000).to_u64())?
+    vm.complete(true)?
+    ran
 }
 
 pub fn cron_cli(site: Site, cfg: Config, action: str, flag: str) -> u8 needs { Db, std.sys.Clock, std.sys.Random, std.sys.Fs, std.sys.Stdio } fails { DbError, PhpError, std.sys.IoError } {

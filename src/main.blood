@@ -35,16 +35,24 @@ priv fn dispatch(raw: http.Request, cfg: Config, reg: Registry, keys: SigningKey
             }
         }
         let vm = web_machine(site,req,cfg,.Some(keys.clone()))?
-        if vm.flow is .Exit { return vm.web_response() }
+        if vm.flow is .Exit {
+            let early=vm.web_response()
+            return vm.finish_page(move early)?
+        }
         let reply = if vm.content.is_empty() { api_request(reg,site,req,route)? }
             else { vm.rest_response(reg,route)? }
-        let res = vm.with_php_headers(reply.response(req,site))
+        let res = vm.finish_page(reply.response(req,site))?
         if !req.app_uuid.is_empty() { return private_page(res) }
         if req.user_id != 0 { return private_page(res.with_header("X-WP-Nonce",req.rest_nonce)) }
         return res
     }
     restore_session(mut req,site,keys,cookies,!req.admin(),now)?
     let vm = web_machine(site,req,cfg,.Some(keys.clone()))?
+    let page=browser_request(raw,site,req,keys,mut vm)?
+    vm.finish_page(move page)?
+}
+
+priv fn browser_request(raw: http.Request, site: Site, req: Request, keys: SigningKeys, mut vm: Machine) -> http.Response needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { DbError, PhpError } {
     if vm.flow is .Exit { return vm.web_response() }
     if req.path == "/wp-comments-post.php" { return private_page(post_comment_form(site,req,keys)?) }
     if req.path == "/wp-login.php" {

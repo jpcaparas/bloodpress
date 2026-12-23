@@ -52,6 +52,7 @@ pub fn site_cli(cfg: Config, args: Vec<str>, start: u64) -> u8 needs { Db, std.s
                     if ext.theme { vm.switch_theme(ext)? }
                     else { vm.plugin_status(ext.key,verb == "activate")? }
                 }
+                vm.complete(true)?
                 std.sys.Stdio.write_out("${vm.output}${ext.name} ${verb}d\n")?
                 return 0
             }
@@ -66,6 +67,7 @@ pub fn site_cli(cfg: Config, args: Vec<str>, start: u64) -> u8 needs { Db, std.s
         vm.store_global("args",params)
         let _ = vm.run_file(verb,false)?
         if vm.flow is .Throw { fail vm.error("Uncaught PHP exception") }
+        vm.complete(true)?
         std.sys.Stdio.write_out(vm.output)?
         if vm.flow is .Exit && vm.result.kind is .Int { return (number(vm.result.data) & 255).to_u8() }
         return 0

@@ -193,18 +193,6 @@ pub fn Machine.builtin(mut vm: Machine, name: str, args: Arguments) -> Val needs
             for i in 1..args.items.items.len() { tail.push(args.items.at(i)) }
             vm.invoke(a,tail)?
         }
-        "ob_start" => {
-            let old = std.mem.replace(mut vm.output,"")
-            vm.buffers.push(old)
-            boolean(true)
-        }
-        "ob_get_contents" => if vm.buffers.is_empty() { boolean(false) } else { text(vm.output) }
-        "ob_get_clean" | "ob_end_clean" | "ob_end_flush" => {
-            let old = vm.buffers.pop() ?? return boolean(false)
-            let captured = std.mem.replace(mut vm.output,old)
-            if name == "ob_end_flush" { vm.write(captured)? }
-            if name == "ob_get_clean" { text(captured) } else { boolean(true) }
-        }
         _ => {
             if vm.numeric_api(name,args.items)? is .Some(out) { return out }
             if vm.variable_api(name,args)? is .Some(out) { return out }
@@ -215,6 +203,7 @@ pub fn Machine.builtin(mut vm: Machine, name: str, args: Arguments) -> Val needs
             if vm.escaping_api(name,args.items)? is .Some(out) { return out }
             if vm.url_api(name,args)? is .Some(out) { return out }
             if vm.headers_api(name,args) is .Some(out) { return out }
+            if vm.completion_api(name,args.items)? is .Some(out) { return out }
             if vm.pattern_api(name,args)? is .Some(out) { return out }
             if vm.array_api(name,args)? is .Some(out) { return out }
             if vm.byte_api(name,args.items)? is .Some(out) { return out }

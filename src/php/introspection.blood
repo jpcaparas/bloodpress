@@ -10,6 +10,8 @@ pub fn native_class(name: str) -> bool {
 /// Keep in sync with the native PHP and site dispatchers.
 pub fn intrinsic(name: str) -> bool {
     match name {
+        "register_shutdown_function" | "ob_get_level" | "ob_get_length" | "ob_get_flush" => true
+        "ob_clean" | "ob_flush" => true
         "load_textdomain" | "unload_textdomain" | "is_textdomain_loaded" => true
         "class_alias" => true
         "_n_noop" | "_nx_noop" | "translate_nooped_plural" | "translate_with_gettext_context" => true
