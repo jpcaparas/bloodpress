@@ -80,6 +80,49 @@ priv fn decode64(s: str, strict: bool) -> Val {
     php_bytes(bytes.view_of())
 }
 
+/// PHP uses four or sixteen network-order bytes. A mapped address keeps its
+/// dotted suffix, even when the input contained only hexadecimal groups.
+priv fn address_value(name: str, value: Val) -> Val {
+    if name=="long2ip" { return text(std.sys.Ipv4Addr.from_bits((value.int().to_u64() & 4294967295u64).to_u32()).text()) }
+    if name=="ip2long" {
+        let ip=std.sys.Ipv4Addr.parse(value.php_string()) ?? return boolean(false)
+        return uint(ip.bits().to_u64())
+    }
+    if name=="inet_pton" {
+        let ip=std.sys.IpAddr.parse(value.php_string()) ?? return boolean(false)
+        return match ip {
+            .V4(addr) => php_bytes(addr.octets())
+            .V6(addr) => php_bytes(addr.octets())
+        }
+    }
+    let raw=value.binary()
+    if raw.len()==4 { return text(std.sys.Ipv4Addr.from_bits(std.bytes.load_u32_be(raw.view_of(),0)).text()) }
+    if raw.len()!=16 { return boolean(false) }
+    let bytes: [u8;16]=[0u8;16]
+    for i in 0..16 { bytes[i]=raw[i] }
+    if std.bytes.load_u64_be(raw.view_of(),0)==0 {
+        let marker=std.bytes.load_u32_be(raw.view_of(),8)
+        let suffix=std.bytes.load_u32_be(raw.view_of(),12)
+        let decimal=std.sys.Ipv4Addr.from_bits(suffix).text()
+        if marker==65535 { return text("::ffff:$decimal") }
+        if marker==0 && suffix>65535 { return text("::$decimal") }
+    }
+    text(std.sys.Ipv6Addr.from_octets(bytes).text())
+}
+
+test "network addresses preserve binary octets and canonical text" {
+    provide { std.sys.Host, NoSite } {
+        let vm=Machine.new()
+        let result=vm.run_source(r#"<?php
+            $addr=inet_pton('2001:DB8:0:0:0:0:0:ff');
+            return [bin2hex(inet_pton("192.0.2.1")),strlen($addr),inet_ntop($addr),inet_ntop(inet_pton('::1')),
+                inet_ntop(inet_pton('::ffff:c000:201')),inet_ntop('abc'),inet_pton('01.0.0.1'),ip2long('127.0.0.1'),
+                long2ip(-1),ip2long('::1'),long2ip(ip2long('203.0.113.11'))];
+        "#,"network.php")?
+        assert result.json()==r#"["c0000201",16,"2001:db8::ff","::1","::ffff:192.0.2.1",false,false,2130706433,"255.255.255.255",false,"203.0.113.11"]"#
+    }
+}
+
 pub fn Machine.byte_api(vm: Machine, name: str, args: Val) -> Option<Val> needs { std.sys.Fs, std.sys.Random, std.sys.Clock } fails { PhpError } {
     let result=match name {
         "gzencode" | "gzdecode" | "gzcompress" | "gzuncompress" | "gzdeflate" | "gzinflate" | "zlib_encode" | "zlib_decode" => compression_api(name,args)
@@ -87,6 +130,7 @@ pub fn Machine.byte_api(vm: Machine, name: str, args: Val) -> Option<Val> needs 
             let raw=args.at(0).binary()
             uint(std.hash.crc32(raw.view_of()).to_u64())
         }
+        "inet_pton" | "inet_ntop" | "ip2long" | "long2ip" => address_value(name,args.at(0))
         "bin2hex" => text(args.at(0).hex())
         "hex2bin" => {
             let raw=std.enc.hex_decode_vec(args.at(0).php_string()) ?? return .Some(boolean(false))
