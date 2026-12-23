@@ -50,3 +50,8 @@ Bloodpress is under development. Use a local copy of your data.
 The [press and drop](assets/brand/README.md) use blood `#C4142F`, ink `#2A0A10`
 and bone `#FFF6F0`. Bloodpress is independent of the WordPress Foundation
 and Automattic.
+
+## Licence
+
+[GPL-2.0-or-later](LICENSE), copyright 2026 JP Caparas. See the
+[bundled software and artwork notices](NOTICE.md).
