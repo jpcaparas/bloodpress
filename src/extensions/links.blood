@@ -1,0 +1,158 @@
+namespace bloodpress
+
+pub fn Request.uri(req: Request) -> str {
+    if req.query_string.is_empty() { return req.original_path.clone() }
+    "${req.original_path}?${req.query_string}"
+}
+
+priv fn link_fields(values: Val, parent: str, encode_values: bool, mut parts: Vec<str>) {
+    for i in 0..values.items.len() {
+        let item=values.items[i]
+        let field=values.keys[i]
+        let key=if parent.is_empty() { field.clone() } else { "$parent%5B$field%5D" }
+        if item.kind is .Array { link_fields(item,key,encode_values,mut parts); continue }
+        if item.kind is .Null || (item.kind is .Bool && !item.truth()) { continue }
+        let data=if encode_values { php_url_encode(item,true) } else { item.php_string() }
+        if data.is_empty() { parts.push(key.clone()) } else { parts.push("$key=$data") }
+    }
+}
+
+/// Existing values pass through form decoding and re-encoding. Plugins
+/// supply new values in the exact spelling they want in the result.
+pub fn query_link(url: str, changes: Val) -> str {
+    let fragment=url.find("#") ?? url.len()
+    let main=url[0..fragment]
+    let start=main.find("?") ?? main.len()
+    let bare=start==main.len() && !main.contains("://") && main.contains("=")
+    let base=if bare { "" } else { main[0..start].clone() }
+    let query=if bare { main.clone() } else if start<main.len() { main[start+1..main.len()].clone() } else { "" }
+    let old=php_form(http.Form.parse(query),0)
+    let parts: Vec<str>=[]
+    for key in old.keys {
+        let fresh=changes.has(key)
+        let kv=array()
+        kv.put(key,if fresh { changes.get(key) } else { old.get(key) })
+        link_fields(kv,"",!fresh,mut parts)
+    }
+    let added=array()
+    for key in changes.keys { if !old.has(key) { added.put(key,changes.get(key)) } }
+    link_fields(added,"",false,mut parts)
+    if !parts.is_empty() {
+        if !bare { base.push("?") }
+        base.push(std.text.join(parts,"&"))
+    }
+    base.push(url[fragment..url.len()])
+    base
+}
+
+priv fn Machine.query_arg(vm: Machine, remove: bool, args: Val) -> Val {
+    let first=args.at(0)
+    let changes=array()
+    let target=args.at(1)
+    if remove {
+        for key in first.php_array().items { changes.put(key.php_string(),boolean(false)) }
+    } else if first.kind is .Array { changes=first.clone() }
+    else { changes.put(first.php_string(),target); target=args.at(2) }
+    let url=if target.kind is .Null | .Bool { vm.req.uri() } else { target.php_string() }
+    text(query_link(url,changes))
+}
+
+priv fn Machine.check_request_nonce(mut vm: Machine, tag: str, args: Val) -> Val needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+    let ajax=tag=="check_ajax_referer"
+    let key=if args.at(1).truth() { args.at(1).php_string() }
+        else if ajax && vm.req.has("_ajax_nonce") { "_ajax_nonce" } else { "_wpnonce" }
+    let action=if args.items.is_empty() { integer(-1) } else { args.at(0) }
+    let query=arr([text(vm.req.get(key)),action.clone()])
+    let result=vm.nonce_api("wp_verify_nonce",query)?
+    let _=vm.apply(tag,arr([action,result.clone()]),false)?
+    if !result.truth() && (!ajax || args.items.len()<3 || args.at(2).truth()) {
+        vm.response_status=403
+        vm.output=if ajax { "-1" } else { "This link has expired or is invalid. Return to the previous page and try again." }
+        vm.flow=.Exit
+    }
+    result
+}
+
+priv fn Machine.send_redirect(mut vm: Machine, safe: bool, args: Val) -> Val needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+    let url=clean_link(args.at(0).php_string())
+    let status=if args.items.len()<2 { uint(302) } else { args.at(1) }
+    if safe {
+        let fallback=vm.apply("wp_safe_redirect_fallback",arr([text("${vm.site.base}/wp-admin/"),status.clone()]),true)?
+        url=vm.site.redirect_target(url,fallback.php_string())
+    }
+    let to=vm.apply("wp_redirect",arr([text(url),status.clone()]),true)?
+    let code=vm.apply("wp_redirect_status",arr([status,to.clone()]),true)?.int()
+    url=clean_link(to.php_string())
+    if code<300 || code>=400 || url.is_empty() { return boolean(false) }
+    for c in url.chars() { if c<32 || c==127 { return boolean(false) } }
+    vm.response_status=code.to_u16()
+    vm.headers.push(("Location",url))
+    boolean(true)
+}
+
+pub fn Machine.links_api(mut vm: Machine, name: str, args: Val) -> Option<Val> needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+    let result=match name {
+        "add_query_arg" | "remove_query_arg" => vm.query_arg(name=="remove_query_arg",args)
+        "wp_nonce_url" => {
+            let url=args.at(0).php_string().replace("&amp;","&")
+            let key=if args.items.len()>2 { args.at(2).php_string() } else { "_wpnonce" }
+            let action=if args.items.len()>1 { args.at(1) } else { integer(-1) }
+            let changes=array()
+            changes.put(key,vm.nonce_api("wp_create_nonce",arr([action]))?)
+            text(esc(query_link(url,changes)))
+        }
+        "check_admin_referer" | "check_ajax_referer" => vm.check_request_nonce(name,args)?
+        "wp_validate_redirect" => text(vm.site.redirect_target(args.at(0).php_string(),args.at(1).php_string()))
+        "wp_redirect" | "wp_safe_redirect" => vm.send_redirect(name=="wp_safe_redirect",args)?
+        "wp_get_referer" | "wp_get_raw_referer" => {
+            let url=vm.req.param("_wp_http_referer",vm.req.referer)
+            if url.is_empty() { boolean(false) }
+            else if name=="wp_get_raw_referer" { text(url) }
+            else {
+                let safe=vm.site.redirect_target(url,"")
+                if safe.is_empty() || safe=="${vm.site.origin()}${vm.req.uri()}" { boolean(false) }
+                else { text(safe) }
+            }
+        }
+        "wp_die" => {
+            let options=args.at(2)
+            let code=if args.at(1).kind is .Int { args.at(1).int() } else if options.kind is .Int { options.int() } else { options.get("response").int() }
+            vm.response_status=if code>=100 && code<=599 { code.to_u16() } else if vm.req.path.ends_with("/admin-ajax.php") { 200 } else { 500 }
+            vm.write(args.at(0).php_string())?
+            if !options.has("exit") || options.get("exit").truth() { vm.flow=.Exit }
+            null()
+        }
+        "_draft_or_post_title" | "wp_get_post_parent_id" => {
+            let p=vm.post_arg(args.at(0))?
+            if name=="_draft_or_post_title" { text(if p.title.is_empty() { "Untitled" } else { p.title.clone() }) }
+            else if p.id==0 { boolean(false) } else { uint(p.parent) }
+        }
+        "get_preview_post_link" => {
+            let post=vm.post_arg(args.at(0))?
+            if post.id==0 { null() }
+            else {
+                let link=if args.at(2).truth() { args.at(2).php_string() } else { post.link(vm.site) }
+                let fields=args.at(1).php_array()
+                fields.put("preview",text("true"))
+                let item=vm.instance("WP_Post",post.php_fields())
+                vm.apply("preview_post_link",arr([text(query_link(link,fields)),item]),true)?
+            }
+        }
+        _ => return .None
+    }
+    .Some(result)
+}
+
+test "editing query arguments retains fragments, nested values and supplied escapes" {
+    provide { std.sys.Host, NoSite } {
+        let vm=Machine.new()
+        vm.req.original_path="/desk"
+        vm.req.query_string="field=a%20b&old=7"
+        let result=vm.run_source(r#"<?php
+            return [add_query_arg(['old'=>false,'n'=>'a%2Bb']),
+                remove_query_arg(['page','search'],'/list?page=2&search=ink#posts'),
+                add_query_arg('count',0,'?ids%5B0%5D=4#data'), add_query_arg('open','','/desk')];
+        "#,"links.php")?
+        assert result.json()==r#"["/desk?field=a+b&n=a%2Bb","/list#posts","?ids%5B0%5D=4&count=0#data","/desk?open"]"#
+    }
+}

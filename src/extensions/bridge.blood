@@ -123,6 +123,7 @@ pub fn Machine.cms_api(mut vm: Machine, name: str, args: Val) -> Val needs { Db,
             if vm.admin_menu_api(name,args)? is .Some(value) { return value }
             if vm.role_api(name,args)? is .Some(value) { return value }
             if vm.transient_api(name,args)? is .Some(value) { return value }
+            if vm.links_api(name,args)? is .Some(value) { return value }
             if vm.block_api(name,args)? is .Some(value) { return value }
             if vm.preference_api(name,args)? is .Some(value) { return value }
             if vm.theme_setup_api(name,args) is .Some(value) { return value }

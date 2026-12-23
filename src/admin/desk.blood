@@ -57,7 +57,7 @@ priv fn status_name(status: str) -> str {
     }
 }
 
-priv fn entry_table(posts: Vec<Post>, site: Site, req: Request) -> str needs { Db } fails { DbError } {
+priv fn entry_table(posts: Vec<Post>, site: Site, req: Request, mut vm: Machine) -> str needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { DbError, PhpError } {
     if posts.is_empty() { return "<p class=\"empty\">No entries to show here.</p>" }
     let out = "<div class=\"listing\"><table><thead><tr><th>Title</th><th>Status</th><th>Author</th><th>Last edited</th></tr></thead><tbody>"
     let names: Map<u64,str> = []
@@ -69,14 +69,32 @@ priv fn entry_table(posts: Vec<Post>, site: Site, req: Request) -> str needs { D
         let title = if p.title.is_empty() { "Untitled" } else { esc(p.title) }
         let href = if req.can_post("edit",p) { "${esc(site.base)}/wp-admin/post.php?post=${p.id}&amp;action=edit" } else { esc(p.link(site)) }
         let date = if p.modified.len() >= 10 && p.modified.is_ascii() { p.modified[0..10].clone() } else { "" }
-        out.push("<tr><td><a href=\"$href\">$title</a></td><td><span class=\"status ${esc(p.status)}\">${esc(status_name(p.status))}</span></td>")
+        out.push("<tr id=\"post-${p.id}\"><td><a href=\"$href\">$title</a>")
+        if req.path=="/wp-admin/edit.php" && !vm.content.is_empty() {
+            let tag=if p.kind=="page" { "page_row_actions" } else { "post_row_actions" }
+            if vm.has_hook(tag,null()).truth() {
+                let links=array()
+                if req.can_post("edit",p) { links.put("edit",text("<a href=\"$href\">Edit</a>")) }
+                if p.status=="publish" { links.put("view",text("<a href=\"${esc(p.link(site))}\">View</a>")) }
+                let post=vm.instance("WP_Post",p.php_fields())
+                let actions=vm.apply(tag,arr([links,post]),true)?
+                if !actions.items.is_empty() {
+                    out.push("<div class=\"row-actions\">")
+                    for i in 0..actions.items.len() {
+                        out.push("<span class=\"${esc(actions.keys[i])}\">${actions.items[i].php_string()}</span>")
+                    }
+                    out.push("</div>")
+                }
+            }
+        }
+        out.push("</td><td><span class=\"status ${esc(p.status)}\">${esc(status_name(p.status))}</span></td>")
         out.push("<td>${esc(names.get(p.author) ?? "")}</td><td>${esc(date)}</td></tr>")
     }
     out.push("</tbody></table></div>")
     out
 }
 
-priv fn dashboard(site: Site, req: Request) -> http.Response needs { Db } fails { DbError } {
+priv fn dashboard(site: Site, req: Request, mut vm: Machine) -> http.Response needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { DbError, PhpError } {
     let out = desk_start(site,req,"home","Overview")?
     let base = "${esc(site.base)}/wp-admin"
     out.push("<p class=\"kicker\">Workspace</p><h1>${esc(site.name)}</h1>")
@@ -96,12 +114,12 @@ priv fn dashboard(site: Site, req: Request) -> http.Response needs { Db } fails 
         let sel = list_selection(req,"post")
         sel.add("p.post_status!='trash'")
         sel.limit = 6
-        out.push(entry_table(sel.posts()?,site,req)?)
+        out.push(entry_table(sel.posts()?,site,req,mut vm)?)
     } else { out.push("<p><a href=\"${esc(site.home)}/\">Visit the site</a></p>") }
     desk_finish(out)
 }
 
-priv fn admin_entries(site: Site, req: Request) -> http.Response needs { Db } fails { DbError } {
+priv fn admin_entries(site: Site, req: Request, mut vm: Machine) -> http.Response needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { DbError, PhpError } {
     let page = req.get("post_type") == "page"
     let kind = if page { "page" } else { "post" }
     let title = if page { "Pages" } else { "Posts" }
@@ -125,7 +143,7 @@ priv fn admin_entries(site: Site, req: Request) -> http.Response needs { Db } fa
     }
     out.push("</nav><form class=\"find\" role=\"search\"><input type=\"hidden\" name=\"post_type\" value=\"$kind\"><input type=\"hidden\" name=\"post_status\" value=\"${esc(status)}\">")
     out.push("<input type=\"search\" name=\"s\" aria-label=\"Search $title\" placeholder=\"Search ${kind}s\" value=\"${esc(q)}\"><button aria-label=\"Search\">${icon("search")}</button></form></div>")
-    out.push(entry_table(sel.posts()?,site,req)?)
+    out.push(entry_table(sel.posts()?,site,req,mut vm)?)
     let pages = (sel.count()? + sel.limit - 1) / sel.limit
     if pages > 1 {
         let href = "$url&amp;post_status=${encode(status)}&amp;s=${encode(q)}&amp;paged="
@@ -141,7 +159,7 @@ priv fn admin_entries(site: Site, req: Request) -> http.Response needs { Db } fa
 pub fn admin_page(site: Site, req: Request, keys: SigningKeys, mut vm: Machine) -> http.Response needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { DbError, PhpError } {
     if !req.can("read") { return html(403,"Your account does not have access to this site.") }
     match req.path {
-        "/wp-admin" | "/wp-admin/" | "/wp-admin/index.php" => dashboard(site,req)?
+        "/wp-admin" | "/wp-admin/" | "/wp-admin/index.php" => dashboard(site,req,mut vm)?
         "/wp-admin/options-general.php" | "/wp-admin/options-reading.php" | "/wp-admin/options-writing.php" |
         "/wp-admin/options-discussion.php" | "/wp-admin/options-privacy.php" => admin_settings(site,req,keys,mut vm)?
         "/wp-admin/options.php" => vm.save_preferences(site,req,keys)?
@@ -150,7 +168,7 @@ pub fn admin_page(site: Site, req: Request, keys: SigningKeys, mut vm: Machine) 
         "/wp-admin/user-new.php" | "/wp-admin/profile.php" | "/wp-admin/user-edit.php" => admin_profile(site,req)?
         "/wp-admin/edit-tags.php" | "/wp-admin/term.php" => admin_terms(site,req)?
         "/wp-admin/edit-comments.php" => admin_comments(site,req)?
-        "/wp-admin/edit.php" => admin_entries(site,req)?
+        "/wp-admin/edit.php" => admin_entries(site,req,mut vm)?
         "/wp-admin/post.php" | "/wp-admin/post-new.php" => editor_page(site,req,mut vm)?
         _ => html(404,"This admin page is unavailable.")
     }

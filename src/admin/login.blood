@@ -6,11 +6,14 @@ pub fn Site.origin(site: Site) -> str {
 }
 
 pub fn Site.login_target(site: Site, to: str) -> str {
-    let fallback = "${site.base}/wp-admin/"
-    if to.is_empty() || to.contains("\\") || to.contains("\n") || to.contains("\r") { return fallback }
+    site.redirect_target(to,"${site.base}/wp-admin/")
+}
+
+pub fn Site.redirect_target(site: Site, to: str, fallback: str) -> str {
+    if to.is_empty() || to.contains("\\") || to.contains("\n") || to.contains("\r") { return fallback.clone() }
     let target = if to.starts_with("/") && !to.starts_with("//") { "${site.origin()}$to" } else { to.clone() }
-    let url = std.url.parse(target) ?? return fallback
-    if !url.userinfo.is_empty() || url.origin() != site.origin() { return fallback }
+    let url = std.url.parse(target) ?? return fallback.clone()
+    if !url.userinfo.is_empty() || url.origin() != site.origin() { return fallback.clone() }
     url.text.clone()
 }
 
