@@ -76,7 +76,30 @@ pub struct Table {
     inserted: u64 = 0
 }
 
+/// Timing records contain parameterized SQL only. Bound values can carry
+/// credentials or the entire contents of a private post.
+pub struct StatementTime {
+    sql: str
+    start: i64
+    elapsed: i64
+}
+
+pub fn end_profile(move output: Mutex<Vec<StatementTime>>) {
+    let _=Mutex.into_inner(move output)
+}
+
+pub fn record_statement(output: view Mutex<Vec<StatementTime>>, sql: str, start: i64) needs { std.sys.Clock } {
+    if start<=0 || sql.len()>65536 { return }
+    let elapsed=std.num.max(0i64,std.sys.Clock.wall().ns-start)
+    Mutex.with(output, { mut entries =>
+        if entries.len()<2000 { entries.push(StatementTime {sql:sql.clone(),start,elapsed}) }
+    })
+}
+
 pub service Db {
+    fn profile(enabled: bool)
+    fn statements() -> u64
+    fn take_profile() -> Vec<StatementTime>
     fn query(sql: str, params: Vec<str>) -> Table fails { DbError }
     fn prefix() -> str
     fn writable() -> bool

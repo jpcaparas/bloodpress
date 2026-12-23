@@ -166,10 +166,20 @@ priv fn mysql_execute(fd: std.os.Fd, sql: str) -> Table needs { std.sys.Net } fa
     result
 }
 
-pub layer MySQL(cfg: Config): Db needs { std.sys.Net } fails { DbError } {
+pub layer MySQL(cfg: Config): Db needs { std.sys.Net, std.sys.Clock } fails { DbError } {
     let fd: std.os.Fd = mysql_open(cfg)?
     defer mysql_close(move fd)
+    let logging: Atomic<bool> = Atomic.new(false)
+    let counter: Atomic<u64> = Atomic.new(0u64)
+    let samples: Mutex<Vec<StatementTime>> = Mutex.new<Vec<StatementTime>>([])
+    defer end_profile(move samples)
+    fn profile(enabled: bool) { Atomic.store(logging,enabled,.Relaxed) }
+    fn statements() -> u64 { Atomic.load(counter,.Relaxed) }
+    fn take_profile() -> Vec<StatementTime> { Mutex.with(samples,{ mut entries => std.mem.replace(mut entries,[]) }) }
     fn query(sql: str, params: Vec<str>) -> Table fails { DbError } {
+        let _=Atomic.fetch_add(counter,1u64,.Relaxed)
+        let start=if Atomic.load(logging,.Relaxed) { std.sys.Clock.wall().ns } else { 0i64 }
+        defer record_statement(samples,sql,start)
         if !cfg.writable && !sql.starts_with("SELECT ") { fail .ReadOnly }
         mysql_execute(fd, bind_mysql(sql, params)?)?
     }

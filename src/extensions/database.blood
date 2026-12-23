@@ -56,6 +56,23 @@ priv fn Machine.db_reset(mut vm: Machine, slot: u64) {
     vm.cells[slot].put("rows_affected",uint(0))
 }
 
+pub fn Machine.sync_queries(mut vm: Machine) needs { Db } {
+    let database=vm.get_global("wpdb")
+    if !(database.kind is .Handle) { return }
+    let slot=number(database.data)
+    vm.cells[slot].put("num_queries",uint(Db.statements()))
+    if !vm.constants.get("SAVEQUERIES").truth() && !vm.cells[slot].get("save_queries").truth() { return }
+    let entries=Db.take_profile()
+    if entries.is_empty() { return }
+    let log=vm.cells[slot].get("queries").php_array()
+    for entry in entries {
+        let seconds=entry.elapsed.to_f64()/1000000000.0
+        let start=entry.start.to_f64()/1000000000.0
+        log.push(arr([text(entry.sql),real(seconds),text("Db.query"),real(start),array()]))
+    }
+    vm.cells[slot].put("queries",log)
+}
+
 priv fn Machine.db_statement(mut vm: Machine, slot: u64, source: str) -> Val needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
     let filtered=vm.apply("query",arr([text(source)]),true)?
     let query=filtered.php_string()
@@ -65,22 +82,16 @@ priv fn Machine.db_statement(mut vm: Machine, slot: u64, source: str) -> Val nee
         vm.cells[slot].put("last_error",text("Expected one complete SQL statement."))
         return boolean(false)
     }
-    let queries=number(vm.cells[slot].str_at("num_queries"))
-    vm.cells[slot].put("num_queries",uint(queries+1))
+    if vm.cells[slot].get("save_queries").truth() { Db.profile(true) }
     let insert=sql.command=="INSERT" || sql.command=="REPLACE"
     if insert { vm.cells[slot].put("insert_id",uint(0)) }
     let found=number(vm.data.str_at("db_found"))
-    let started=std.sys.Clock.wall().ns
     let (data,count)=read_plugin_table(sql,found) ?? {
+        vm.sync_queries()
         vm.cells[slot].put("last_error",text("The database could not execute this statement."))
         return boolean(false)
     }
-    if vm.constants.get("SAVEQUERIES").truth() || vm.cells[slot].get("save_queries").truth() {
-        let log=vm.cells[slot].get("queries").php_array()
-        let seconds=(std.sys.Clock.wall().ns-started).to_f64()/1000000000.0
-        log.push(arr([text(query),real(seconds),text(""),real(started.to_f64()/1000000000.0),array()]))
-        vm.cells[slot].put("queries",log)
-    }
+    vm.sync_queries()
     if insert { vm.cells[slot].put("insert_id",uint(data.inserted)) }
     if sql.command=="CREATE" || sql.command=="DROP" || sql.command=="ALTER" || sql.command=="TRUNCATE" { return boolean(true) }
     if insert || sql.command=="UPDATE" || sql.command=="DELETE" {
@@ -106,6 +117,8 @@ pub fn Machine.database_method(mut vm: Machine, receiver: Val, key: str, args: V
     let slot=number(receiver.data)
     let input=args.at(0)
     match key {
+        // Prepared statements keep their percent signs as literal data.
+        "remove_placeholder_escape" => input
         "db_version" | "db_server_info" => {
             let value=vm.cells[slot].str_at("bp_server_version")
             if value.is_empty() {
@@ -194,6 +207,28 @@ test "wpdb preserves formatted writes, per-query state, pagination totals and re
                 return [$ok,!!$wpdb->last_error,$wpdb->get_var("select count(*) from journal_notes")];
             "#,"read.php")?
             assert state.json()==r#"[false,true,"1"]"#
+        }
+    }
+}
+
+test "database profiling combines native and PHP work without copying bound values" {
+    provide { std.sys.Host } {
+        let tmp=std.r#test.TempDir.with_prefix("bp-profiler")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let cfg=Config {sqlite:"${tmp.path()}/journal",prefix:"bp_",writable:true}
+        provide { SQLite(cfg) } {
+            let vm=Machine.for_site(Site {},Request {},cfg)
+            let _=scalar("SELECT 1",[])?
+            assert Db.statements()==1 && Db.take_profile().is_empty()
+            let _=vm.run_source("<?php define('SAVEQUERIES',true);","enable.php")?
+            let _=scalar("SELECT ? AS note",["private word"])?
+            let data=vm.run_source(r#"<?php
+                $wpdb->get_var('SELECT 3');
+                return [get_num_queries(),count($wpdb->queries),$wpdb->queries[0][0],$wpdb->queries[0][1]>=0,$wpdb->queries[1][0]];
+            "#,"stats.php")?
+            assert data.at(0).int()==3 && data.at(1).int()==2
+            assert data.at(2).data=="SELECT ? AS note" && data.at(3).truth()
+            assert data.at(4).data.starts_with("SELECT") && !data.json().contains("private word")
         }
     }
 }

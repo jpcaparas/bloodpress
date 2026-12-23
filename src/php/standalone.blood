@@ -2,6 +2,9 @@ namespace bloodpress
 
 /// Standalone PHP invocations have no CMS database connection.
 pub layer NoSite: Db {
+    fn profile(_enabled: bool) {}
+    fn statements() -> u64 { 0 }
+    fn take_profile() -> Vec<StatementTime> { [] }
     fn query(_sql: str, _params: Vec<str>) -> Table fails { DbError } { fail .Configuration }
     fn prefix() -> str { "wp_" }
     fn sqlite() -> bool { false }

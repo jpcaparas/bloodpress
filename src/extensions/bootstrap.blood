@@ -48,7 +48,7 @@ pub fn Machine.for_site(site: Site, req: Request, cfg: Config) -> Machine {
     vm.store_global("blog_id",uint(1))
     let tables=obj([("prefix",text(cfg.prefix)),("base_prefix",text(cfg.prefix)),("blogid",uint(1)),("siteid",uint(1)),
         ("insert_id",uint(0)),("last_error",text("")),("last_query",text("")),("last_result",array()),("num_rows",uint(0)),
-        ("num_queries",uint(0)),("rows_affected",uint(0)),("queries",array()),("show_errors",boolean(false)),("suppress_errors",boolean(false)),("charset",text("utf8mb4")),("collate",text(""))])
+        ("num_queries",uint(0)),("save_queries",boolean(false)),("rows_affected",uint(0)),("queries",array()),("show_errors",boolean(false)),("suppress_errors",boolean(false)),("charset",text("utf8mb4")),("collate",text(""))])
     for suffix in ["posts","postmeta","comments","commentmeta","terms","termmeta","term_relationships","term_taxonomy","links","options","users","usermeta"] {
         tables.put(suffix,text("${cfg.prefix}$suffix"))
     }
@@ -68,6 +68,9 @@ pub fn Machine.for_site(site: Site, req: Request, cfg: Config) -> Machine {
     vm.add_hook("the_content",text("shortcode_unautop"),10,1)
     vm.add_hook("the_content",text("do_shortcode"),11,1)
     vm.add_hook("enqueue_block_assets",text("wp_enqueue_registered_block_scripts_and_styles"),10,0)
+    let format=obj([("thousands_sep",text(",")),("decimal_point",text("."))]).php_array()
+    let locale=vm.instance("WP_Locale",obj([("number_format",format),("text_direction",text("ltr"))]))
+    vm.store_global("wp_locale",locale)
     vm.store_global("wp_version",text("7.2"))
     vm.constants.put("REST_API_VERSION",text("2.0"))
     let query = http.Form.parse(req.query_string)
@@ -81,6 +84,10 @@ pub fn Machine.for_site(site: Site, req: Request, cfg: Config) -> Machine {
     let server = array()
     let uri=if req.original_path.is_empty() { req.path.clone() } else { req.original_path.clone() }
     if !req.query_string.is_empty() { uri.push("?${req.query_string}") }
+    server.put("REQUEST_TIME",integer(req.now/1000000000))
+    server.put("REQUEST_TIME_FLOAT",real(req.now.to_f64()/1000000000.0))
+    server.put("SERVER_SOFTWARE",text("Bloodpress"))
+    vm.store_global("timestart",server.get("REQUEST_TIME_FLOAT"))
     server.put("REQUEST_URI",text(uri))
     server.put("QUERY_STRING",text(req.query_string))
     for (header,value) in [("CONTENT_TYPE",req.content_type.clone()),("HTTP_ACCEPT",req.accept.clone()),("HTTP_USER_AGENT",req.user_agent.clone()),("HTTP_REFERER",req.referer.clone())] {

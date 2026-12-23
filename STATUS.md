@@ -157,8 +157,10 @@ SQLite. Akismet's registered widget rendered a saved count. The widget
 factory supports numbered sidebar settings and PHP rendering callbacks.
 Contact Form 7 created its initial form, displayed field errors and accepted
 a browser submission. PHP mail uses the local outbox. No delivery takes
-place outside that directory. The form list, spam checking and monitoring
-panel still need work. PHP JSON supports flags and serialization callbacks.
+place outside that directory. The form list and spam checking still need work.
+Query Monitor opened its database panel on signed desk and home views on
+both backends. Enabling `SAVEQUERIES` records statement timings and SQL
+templates for the current request. Bound values stay out of these records. PHP JSON supports flags and serialization callbacks.
 Multibyte strings support Unicode, ASCII, Latin-1 and Windows-1252.
 Redirection 5.10.1 installed its tables on SQLite through its REST API.
 A saved redirect returned the expected 301 and recorded a hit. Its admin

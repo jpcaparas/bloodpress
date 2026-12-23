@@ -190,6 +190,7 @@ pub fn Machine.builtin(mut vm: Machine, name: str, args: Arguments) -> Val needs
         "constant" => vm.constants.get(a.data)
         "define" => {
             if vm.constants.has(a.data) { return boolean(false) }
+            if a.data=="SAVEQUERIES" { Db.profile(b.truth()) }
             vm.constants.put(a.data,b)
             boolean(true)
         }

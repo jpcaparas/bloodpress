@@ -70,7 +70,7 @@ pub fn Machine.complete(mut vm: Machine, site: bool) needs { Db, std.sys.Fs, std
     let previous=vm.flow
     let value=std.mem.replace(mut vm.result,null())
     vm.flow=.Normal
-    if site { vm.action("shutdown")? }
+    if site { vm.sync_queries(); vm.action("shutdown")? }
     let next=0u64
     while next<vm.shutdown.len() && vm.flow is .Normal {
         let (cb,args)=vm.shutdown[next].clone()

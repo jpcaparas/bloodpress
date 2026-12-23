@@ -17,6 +17,7 @@ pub fn native_class(name: str) -> bool {
 /// Keep in sync with the native PHP and site dispatchers.
 pub fn intrinsic(name: str) -> bool {
     match name {
+        "get_num_queries" => true
         "wp_admin_bar_render" => true
         "wp_mail" => true
         "wp_get_list_item_separator" => true
