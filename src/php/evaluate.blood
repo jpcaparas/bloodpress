@@ -3,7 +3,9 @@ namespace bloodpress
 pub fn Machine.eval(mut vm: Machine, id: u64) -> Val needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
     if id == 0 || !(vm.flow is .Normal) { return null() }
     vm.spend()?
-    if vm.depth >= 192 { fail vm.error("Call or expression nesting limit exceeded") }
+    // Class construction through nested factories consumes several
+    // expression nodes per PHP call. Limit call frames separately.
+    if vm.depth >= 384 { fail vm.error("Call or expression nesting limit exceeded") }
     let previous = vm.active
     vm.active = id
     vm.depth += 1
@@ -266,5 +268,22 @@ test "Fully qualified names resolve constants and reserved literals" {
             return [\false,\TRUE,\NULL,\PHP_INT_SIZE > 0, LIMIT, \Field\LIMIT];
         "#,"evaluate.php")?
         assert output.json()==r#"[false,true,null,true,3,3]"#
+    }
+}
+
+test "nested cached factories may evaluate several expressions per call" {
+    provide { std.sys.Host, NoSite } {
+        let vm=Machine.new()
+        let output=vm.run_source(r#"<?php
+            class Factory {
+                private array $services=[];
+                function make($id) {
+                    return $this->services[$id] ?? ($this->services[$id] = ($id>0 ? 1+$this->make($id-1) : 0));
+                }
+            }
+            $f=new Factory;
+            return [$f->make(48),$f->make(42)];
+        "#,"evaluate.php")?
+        assert output.json()==r#"[48,42]"#
     }
 }
