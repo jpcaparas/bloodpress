@@ -81,6 +81,10 @@ pub fn Machine.for_site(site: Site, req: Request, cfg: Config) -> Machine {
     if req.admin() { vm.register_item("enqueue_scripts","jquery",boolean(true)) }
     vm.register_item("scripts","wp-i18n",arr([text("/bp-assets/i18n.js"),array(),null()]))
     vm.register_item("scripts","jquery",arr([text("/bp-assets/extension-dom.js"),array(),null()]))
+    vm.register_item("scripts","jquery-ui-core",arr([text("/bp-assets/extension-controls.js"),strings(["jquery"]),null()]))
+    for name in ["jquery-ui-datepicker","jquery-ui-widget","jquery-ui-slider","wp-color-picker","iris"] {
+        vm.register_item("scripts",name,arr([text(""),strings(["jquery-ui-core"]),null()]))
+    }
     vm.register_item("scripts","bp-extension-api",arr([text("/bp-assets/extension-api.js"),array(),null()]))
     for name in ["wp-url","wp-api-fetch","wp-hooks","wp-dom-ready","wp-a11y"] {
         vm.register_item("scripts",name,arr([text(""),strings(["bp-extension-api"]),null()]))

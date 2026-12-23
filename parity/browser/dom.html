@@ -9,6 +9,7 @@
 <select multiple name="parts"><option value="a">A</option><option value="b">B</option></select>
 </form></div>
 <script src="../../assets/extension-dom.js"></script>
+<script src="../../assets/extension-controls.js"></script>
 <script>
 "use strict";
 jQuery(async $=>{
@@ -31,6 +32,12 @@ jQuery(async $=>{
   check(JSON.stringify(log)==='[["publish",1],"once",["publish",2]]',"Event namespaces, delegates and removal");
   check($(".missing").closest("form").length===0,"Empty selection");
   check($("button").wrap("<div class=actions></div>").parent().is(".actions"),"Wrap a control");
+  const date=$("<input>").appendTo(panel).datepicker({dateFormat:"dd/mm/yy"}).datepicker("setDate","09/04/2026");
+  check(date.val()==="09/04/2026" && date.next().val()==="2026-04-09","Date input round trip");
+  date.datepicker("destroy");
+  const color=$("<input>").appendTo(panel).val("#cc6644").wpColorPicker();
+  color.next().val("#116600").trigger("input");
+  check(color.val()==="#116600","Native colour input updates field");
   const d=$.Deferred();
   let value;
   d.resolve(7).done(v=>{value=v;});
