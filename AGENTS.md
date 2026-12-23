@@ -72,7 +72,9 @@ Compose secrets directory private.
   The registration tables live in `registry.blood`, shortcode handling in
   `shortcodes.blood` and desk hooks and menus in `admin.blood` and
   `admin_menu.blood`. Dashboard widgets and plugin tables use
-  `meta_boxes.blood` and `list_table.blood`. Update `src/php/introspection.blood` when adding a native function.
+  `meta_boxes.blood` and `list_table.blood`. The editor for registered collections
+  lives in `src/admin/collection_editor.blood`. Post hooks and cache invalidation
+  live in `post_write.blood` and `post_delete.blood`. Update `src/php/introspection.blood` when adding a native function.
   Keep interpreter state scoped to a single request or CLI invocation.
 - `src/extensions/http.blood` handles extension HTTP requests. Same-site
   requests run locally. To allow remote calls set `BP_HTTP_ORIGINS` to a
