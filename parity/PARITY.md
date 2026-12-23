@@ -1,6 +1,6 @@
 # Bloodpress parity
 
-**99 passed, 25 failed** across 124 paired requests.
+**101 passed, 23 failed** across 124 paired requests.
 
 Both servers receive the same method, path, query, supplied headers and body. Redirects stay visible. Each row compares status, Content-Type and Location. Transport ends there. Title compares the HTML title, with a content marker when indicated. Exact compares the UTF-8 body. REST checks Allow, pagination, robots, nosniff, Link, Vary and CORS headers. JSON compares the entire decoded body, including error messages, ignoring object order. HEAD checks for empty bodies. Differences show reference first and the first divergent JSON path where applicable.
 
@@ -34,14 +34,14 @@ These rows are a sample. They do not certify complete route or schema coverage, 
 | FAIL | `GET /comments/feed/` | exact | HTTP 200 vs 404, Content-Type, body |
 | FAIL | `GET /wp-sitemap.xml` | exact | body |
 | FAIL | `GET /wp-sitemap-posts-post-1.xml` | exact | body |
-| FAIL | `GET /wp-json/` | REST JSON | HTTP 200 vs 404, Allow, body.name missing |
+| FAIL | `GET /wp-json/` | REST JSON | body.routes./batch/v1.endpoints[0].args.requests.maxItems missing |
 | pass | `GET /?rest_route=/wp/v2/posts` | REST JSON |  |
-| FAIL | `GET /wp-json/wp/v2` | REST JSON | HTTP 200 vs 404, Allow, body.namespace missing |
+| FAIL | `GET /wp-json/wp/v2` | REST JSON | body.routes./wp/v2/posts.endpoints[0].allow_batch missing |
 | pass | `GET /wp-json/missing/v1/route` | REST JSON |  |
-| FAIL | `GET /wp-json/oembed/1.0/embed` | REST JSON | Content-Type, X-Robots-Tag, X-Content-Type-Options, Link, Vary, Access-Control-Expose-Headers, Access-Control-Allow-Headers, invalid JSON |
-| FAIL | `GET /wp-json/wp-abilities/v1` | REST JSON | HTTP 200 vs 404, Allow, body.namespace missing |
-| FAIL | `GET /wp-json/wp-site-health/v1` | REST JSON | HTTP 200 vs 404, Allow, body.namespace missing |
-| FAIL | `GET /wp-json/wp-block-editor/v1` | REST JSON | HTTP 200 vs 404, Allow, body.namespace missing |
+| FAIL | `GET /wp-json/oembed/1.0/embed` | REST JSON | HTTP 404 vs 400, Content-Type, Allow, X-Robots-Tag, X-Content-Type-Options, Link, Vary, Access-Control-Expose-Headers, Access-Control-Allow-Headers, invalid JSON |
+| FAIL | `GET /wp-json/wp-abilities/v1` | REST JSON | body.routes./wp-abilities/v1/categories.endpoints[0].args type |
+| pass | `GET /wp-json/wp-site-health/v1` | REST JSON |  |
+| pass | `GET /wp-json/wp-block-editor/v1` | REST JSON |  |
 | pass | `GET /wp-json/wp/v2/posts` | REST JSON |  |
 | pass | `GET /wp-json/wp/v2/posts/1` | REST JSON |  |
 | pass | `GET /wp-json/wp/v2/posts/0` | REST JSON |  |
@@ -124,12 +124,12 @@ These rows are a sample. They do not certify complete route or schema coverage, 
 | pass | `GET /wp-json/wp/v2/view-config` | REST JSON |  |
 | pass | `GET /wp-json/wp/v2/entity-actions` | REST JSON |  |
 | pass | `GET /wp-json/wp/v2/entity-fields` | REST JSON |  |
-| FAIL | `OPTIONS /wp-json/wp/v2/posts` | REST JSON | HTTP 200 vs 404, Allow, body.namespace missing |
-| FAIL | `OPTIONS /wp-json/wp/v2/posts/1` | REST JSON | HTTP 200 vs 404, Allow, body.namespace missing |
-| FAIL | `OPTIONS /wp-json/wp/v2/pages` | REST JSON | HTTP 200 vs 404, Allow, body.namespace missing |
-| FAIL | `OPTIONS /wp-json/wp/v2/comments` | REST JSON | HTTP 200 vs 404, body.namespace missing |
-| FAIL | `OPTIONS /wp-json/wp/v2/users` | REST JSON | HTTP 200 vs 404, Allow, body.namespace missing |
-| FAIL | `OPTIONS /wp-json/wp/v2/settings` | REST JSON | HTTP 200 vs 404, body.namespace missing |
+| FAIL | `OPTIONS /wp-json/wp/v2/posts` | REST JSON | body.endpoints[0].allow_batch missing |
+| FAIL | `OPTIONS /wp-json/wp/v2/posts/1` | REST JSON | body.endpoints[0].allow_batch missing |
+| FAIL | `OPTIONS /wp-json/wp/v2/pages` | REST JSON | body.endpoints[0].allow_batch missing |
+| FAIL | `OPTIONS /wp-json/wp/v2/comments` | REST JSON | body.endpoints[0].args.context.description missing |
+| FAIL | `OPTIONS /wp-json/wp/v2/users` | REST JSON | body.endpoints[0].allow_batch missing |
+| FAIL | `OPTIONS /wp-json/wp/v2/settings` | REST JSON | body.endpoints[1].args.title.title missing |
 | pass | `HEAD /wp-json/wp/v2/posts` | REST headers |  |
 | pass | `GET /wp-json/wp/v2/posts (with Origin)` | REST JSON |  |
 | pass | `POST /wp-json/wp/v2/posts` | REST JSON |  |

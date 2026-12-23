@@ -32,7 +32,8 @@ bin/bloodpress serve
   password authentication over local TCP. Keep it on a trusted host.
 - REST posts, pages, comments, users, terms and search support public reads, field selection, filtering,
   paging, headers and common input errors. Basic embedding works. Schema
-  discovery and authenticated writes are still in progress.
+  discovery and authenticated writes are still in progress. The route registry
+  advertises methods separately from which handlers are complete.
 - Site settings, published posts and pages, simple search, dated permalinks,
   ID redirects, basic nested blocks and excerpts render through Folio.
 - `make test` includes a SQLite restart and read-only test. `make parity`

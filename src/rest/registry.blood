@@ -1,0 +1,194 @@
+namespace bloodpress
+
+/// Paths and grouped method sets form the discovery and dispatch contract.
+/// Grouping preserves the distinction between a single multi-verb callback
+/// and separate callbacks on the same path.
+pub struct ApiRoute {
+    ns: str
+    pattern: str
+    prefix: str
+    groups: Vec<str>
+    verbs: Vec<str>
+    matcher: Vec<regex.PcreMatcher> = []
+}
+
+pub struct Registry {
+    routes: Vec<ApiRoute> = []
+    fixed: Map<str,u64> = Map.new<str,u64>()
+    namespaces: Vec<str> = []
+}
+
+pub fn method_name(method: http.Method) -> str {
+    match method {
+        .Get => "GET"
+        .Head => "HEAD"
+        .Post => "POST"
+        .Put => "PUT"
+        .Patch => "PATCH"
+        .Delete => "DELETE"
+        .Options => "OPTIONS"
+        _ => ""
+    }
+}
+
+pub fn ApiRoute.accepts(route: ApiRoute, method: http.Method) -> bool {
+    if method is .Options { return true }
+    if method is .Head { return route.verbs.contains("GET") }
+    route.verbs.contains(method_name(method))
+}
+
+pub fn Registry.lookup(reg: Registry, path: str) -> Option<u64> {
+    if reg.fixed.lookup(path) is .Some(i) { return .Some(i) }
+    for i in 0..reg.routes.len() {
+        let item = reg.routes[i]
+        if item.matcher.is_empty() || !path.starts_with(item.prefix) { continue }
+        if item.matcher[0].is_match(path) { return .Some(i) }
+    }
+    .None
+}
+
+priv fn Registry.register(mut reg: Registry, ns: str, suffix: str, ops: str) fails { DbError } {
+    let pattern = if ns.is_empty() { suffix.clone() } else { "/$ns$suffix" }
+    let groups = ops.split(" ")
+    let prefix_len = pattern.find("(") ?? pattern.len()
+    let prefix = pattern[0..prefix_len].clone()
+    let verbs: Vec<str> = []
+    for group in groups {
+        for verb in group.split(",") { verbs.push(verb.clone()) }
+    }
+    let route = ApiRoute { ns: ns.clone(), prefix, pattern, groups, verbs }
+    if prefix_len == route.pattern.len() {
+        reg.fixed.insert(route.pattern.clone(),reg.routes.len())
+    } else {
+        let matcher = regex.compile_pcre("\\A${route.pattern}\\z") ?? fail DbError.Configuration
+        route.matcher.push(matcher)
+    }
+    reg.routes.push(route)
+}
+
+priv fn Registry.v2(mut reg: Registry, path: str, verbs: str) fails { DbError } {
+    reg.register("wp/v2",path,verbs)?
+}
+
+priv const NUMERIC: str = r"[\d]+"
+priv const WORD: str = r"[\w-]+"
+priv const EDIT_METHODS: str = "GET POST,PUT,PATCH DELETE"
+priv const THEME_SLUG: str = r#"[^\/:<>\*\?"\|]+(?:\/[^\/:<>\*\?"\|]+)?"#
+
+priv fn Registry.resource(mut reg: Registry, base: str, key: str) fails { DbError } {
+    reg.v2("/$base","GET POST")?
+    reg.v2("/$base/(?P<id>$key)",EDIT_METHODS)?
+}
+
+priv fn Registry.history(mut reg: Registry, base: str, key: str, revisions: bool, autosaves: bool) fails { DbError } {
+    let parent = "/$base/(?P<parent>$key)"
+    let number = "(?P<id>$NUMERIC)"
+    if revisions {
+        reg.v2("$parent/revisions","GET")?
+        reg.v2("$parent/revisions/$number",if base == "global-styles" { "GET" } else { "GET DELETE" })?
+    }
+    if autosaves {
+        reg.v2("/$base/(?P<id>$key)/autosaves","GET POST")?
+        reg.v2("$parent/autosaves/$number","GET")?
+    }
+}
+
+priv fn Registry.specialized(mut reg: Registry) fails { DbError } {
+    let block = "[a-zA-Z0-9_-]+"
+    reg.v2("/block-renderer/(?P<name>[a-z0-9-]+/[a-z0-9-]+)","GET,POST")?
+    reg.v2("/block-types","GET")?
+    reg.v2("/block-types/(?P<namespace>$block)","GET")?
+    reg.v2("/block-types/(?P<namespace>$block)/(?P<name>$block)","GET")?
+    reg.v2("/settings","GET POST,PUT,PATCH")?
+    reg.v2("/themes","GET")?
+    reg.v2("/themes/(?P<stylesheet>$THEME_SLUG)","GET")?
+    reg.v2("/plugins","GET POST")?
+    reg.v2(r"/plugins/(?P<plugin>[^.\/]+(?:\/[^.\/]+)?)",EDIT_METHODS)?
+    reg.v2("/sidebars","GET")?
+    reg.v2("/sidebars/(?P<id>$WORD)","GET POST,PUT,PATCH")?
+    reg.v2("/widget-types","GET")?
+    let widget = "/widget-types/(?P<id>$block)"
+    reg.v2(widget,"GET")?
+    reg.v2("$widget/encode","POST")?
+    reg.v2("$widget/render","POST")?
+    reg.resource("widgets",r"[\w\-]+")?
+    for path in ["block-directory/search","pattern-directory/patterns","block-patterns/patterns","block-patterns/categories","menu-locations","font-collections"] {
+        reg.v2("/$path","GET")?
+    }
+    reg.v2("/menu-locations/(?P<location>$WORD)","GET")?
+    reg.v2(r"/font-collections/(?P<slug>[\/\w-]+)","GET")?
+    let slug = "[a-z0-9](?:[a-z0-9_-]*[a-z0-9])?"
+    reg.v2("/icons","GET")?
+    reg.v2("/icons/(?P<collection>$slug)","GET")?
+    reg.v2("/icons/(?P<name>$slug/$slug)","GET")?
+    reg.v2("/icon-collections","GET")?
+    reg.v2("/icon-collections/(?P<slug>$slug)","GET")?
+    for path in ["view-config","entity-actions","entity-fields"] { reg.v2("/$path","GET")? }
+}
+
+pub fn core_routes() -> Registry fails { DbError } {
+    let reg = Registry { namespaces: ["oembed/1.0","wp/v2","wp-site-health/v1","wp-block-editor/v1","wp-abilities/v1"] }
+    reg.register("","/","GET")?
+    reg.register("","/batch/v1","POST")?
+    for ns in reg.namespaces.clone() { reg.register(ns,"","GET")? }
+    reg.register("oembed/1.0","/embed","GET")?
+    reg.register("oembed/1.0","/proxy","GET")?
+    for base in ["posts","pages","media","menu-items","blocks","navigation"] {
+        reg.resource(base,NUMERIC)?
+        if base != "media" { reg.history(base,NUMERIC,base != "menu-items",true)? }
+    }
+    for action in ["post-process","edit"] { reg.v2("/media/(?P<id>$NUMERIC)/$action","POST")? }
+    let template_key = "($THEME_SLUG)"
+    template_key.push(r"[\/\w%-]+")
+    for base in ["templates","template-parts"] {
+        reg.history(base,template_key,true,true)?
+        reg.v2("/$base","GET POST")?
+        reg.v2("/$base/lookup","GET")?
+        reg.v2("/$base/(?P<id>$template_key)",EDIT_METHODS)?
+    }
+    reg.history("global-styles",NUMERIC,true,false)?
+    reg.v2(r"/global-styles/themes/(?P<stylesheet>[\/\s%\w\.\(\)\[\]\@_\-]+)/variations","GET")?
+    reg.v2("/global-styles/themes/(?P<stylesheet>$THEME_SLUG)","GET")?
+    reg.v2(r"/global-styles/(?P<id>[\/\d+]+)","GET POST,PUT,PATCH")?
+    reg.resource("font-families",NUMERIC)?
+    let faces = "/font-families/(?P<font_family_id>$NUMERIC)/font-faces"
+    reg.v2(faces,"GET POST")?
+    reg.v2("$faces/(?P<id>$NUMERIC)","GET DELETE")?
+    for (base,singular) in [("types","type"),("statuses","status"),("taxonomies","taxonomy")] {
+        reg.v2("/$base","GET")?
+        reg.v2("/$base/(?P<$singular>$WORD)","GET")?
+    }
+    for base in ["categories","tags","menus","wp_pattern_category","users","comments"] { reg.resource(base,NUMERIC)? }
+    reg.v2("/users/me",EDIT_METHODS)?
+    let passwords = "/users/(?P<user_id>(?:$NUMERIC|me))/application-passwords"
+    reg.v2(passwords,"GET POST DELETE")?
+    reg.v2("$passwords/introspect","GET")?
+    let uuid = r"(?P<uuid>[\w\-]+)"
+    reg.v2("$passwords/$uuid",EDIT_METHODS)?
+    reg.v2("/search","GET")?
+    reg.specialized()?
+    let health = "wp-site-health/v1"
+    for probe in ["background-updates","loopback-requests","https-status","dotorg-communication","authorization-header","page-cache"] {
+        reg.register(health,"/tests/$probe","GET")?
+    }
+    reg.register(health,"/directory-sizes","GET")?
+    for path in ["url-details","export","navigation-fallback"] { reg.register("wp-block-editor/v1","/$path","GET")? }
+    let abilities = "wp-abilities/v1"
+    reg.register(abilities,"/categories","GET")?
+    reg.register(abilities,"/categories/(?P<slug>[a-z0-9]+(?:-[a-z0-9]+)*)","GET")?
+    reg.register(abilities,r"/abilities/(?P<name>[a-zA-Z0-9\-\/]+?)/run","GET,POST,PUT,PATCH,DELETE")?
+    reg.register(abilities,"/abilities","GET")?
+    reg.register(abilities,r"/abilities/(?P<name>[a-zA-Z0-9\-\/]+)","GET")?
+    reg
+}
+
+test "core routes distinguish fixed paths, resource IDs and nested endpoints" {
+    let reg = core_routes()?
+    assert reg.lookup("/wp/v2/posts/1").is_some()
+    assert reg.lookup("/wp/v2/posts/-1").is_none()
+    assert reg.lookup("/wp/v2/posts/1/revisions/3").is_some()
+    assert reg.lookup("/wp/v2/users/me/application-passwords").is_some()
+    assert reg.lookup("/wp/v2/users/4/fake").is_none()
+    let i = reg.lookup("/wp/v2/templates/lookup") ?? fail NotFound {}
+    assert !reg.routes[i].accepts(.Delete)
+}
