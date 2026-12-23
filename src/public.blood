@@ -67,7 +67,7 @@ priv fn masthead(site: Site, title: str) -> str needs { Db } fails { DbError } {
     let home = esc(site.home)
     let label = esc(site.name)
     let out = "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><title>$title</title>"
-    out.push("<link rel=\"stylesheet\" href=\"/bp-assets/folio.css\"><link rel=\"alternate\" type=\"application/rss+xml\" href=\"$home/feed/\"></head><body>")
+    out.push("<link rel=\"icon\" href=\"/bp-assets/brand/favicon.svg\"><link rel=\"stylesheet\" href=\"/bp-assets/folio.css\"><link rel=\"alternate\" type=\"application/rss+xml\" href=\"$home/feed/\"></head><body>")
     out.push("<header class=\"mast\"><a class=\"identity\" href=\"$home/\">$label</a><nav>")
     let menu = Selection { where_sql: "p.post_type='page' AND p.post_status='publish' AND p.post_parent=0", order: "p.menu_order,p.post_title", limit: 12 }
     for p in menu.posts()? {

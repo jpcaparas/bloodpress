@@ -9,10 +9,7 @@ priv fn dispatch(raw: http.Request, cfg: Config, reg: Registry) -> http.Response
 
 priv fn handle_http(raw: http.Request, cfg: Config, reg: Registry) -> http.Response needs { std.sys.Net, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { DbError } {
     let path = std.text.from_utf8_slice(raw.path()) ?? return http.Response.status(400)
-    if path == "/bp-assets/folio.css" {
-        let css = std.sys.Fs.read_text("assets/folio.css") ?? return http.Response.status(404)
-        return http.Response.text(200, css).with_content_type("text/css; charset=UTF-8")
-    }
+    if static_asset(path) is .Some(response) { return response }
     if !cfg.sqlite.is_empty() { return provide { SQLite(cfg) } { dispatch(raw, cfg, reg)? } }
     provide { MySQL(cfg) } { dispatch(raw, cfg, reg)? }
 }
