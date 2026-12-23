@@ -97,6 +97,11 @@ pub fn Machine.decorate_desk(mut vm: Machine, move response: http.Response) -> h
 
 pub fn Machine.admin_api(mut vm: Machine, name: str, args: Val) -> Option<Val> needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
     let result=match name {
+        "add_screen_option" => {
+            let screen=vm.get_global("current_screen")
+            if screen.kind is .Handle { let _=vm.screen_method(screen,"add_option",args)? }
+            null()
+        }
         "get_current_screen" => vm.get_global("current_screen")
         "set_current_screen" => {
             let screen=vm.current_screen(args.at(0).php_string())
@@ -132,7 +137,8 @@ test "Desk hooks run in the selected screen and leave redirects clean" {
         let _=vm.run_source(r#"<?php
             add_action('current_screen', function($screen){ $GLOBALS['current_name']=$screen->id; });
             add_action('admin_head-edit.php', function(){echo '<style>.aside{display:none}</style>';});
-            add_action('admin_notices',function(){echo '<aside>'.get_current_screen()->id.'</aside>';});
+            add_action('load-edit.php',function(){ add_screen_option('per_page',['default'=>15]); });
+            add_action('admin_notices',function(){echo '<aside>'.get_current_screen()->id.':'.get_current_screen()->get_option('per_page','default').'</aside>';});
             add_action('admin_footer',function(){echo '<script>ready()</script>';});
         "#,"desk.php")?
         vm.start_admin()?
@@ -140,7 +146,43 @@ test "Desk hooks run in the selected screen and leave redirects clean" {
         assert moved.status==303 && !vm.actions.contains("action:admin_notices")
         let page=vm.decorate_desk(html(200,"<head></head><body><main class=\"workspace\">Page</main></body>"))?
         if page.body is .Text(body) {
-            assert body=="<head><script>window.ajaxurl=\"/wp-admin/admin-ajax.php\"</script><script id=\"jquery-js\" src=\"/bp-assets/extension-dom.js\"></script>\n<style>.aside{display:none}</style></head><body><main class=\"workspace\"><aside>edit-page</aside>Page</main><script>ready()</script></body>"
+            assert body=="<head><script>window.ajaxurl=\"/wp-admin/admin-ajax.php\"</script><script id=\"jquery-js\" src=\"/bp-assets/extension-dom.js\"></script>\n<style>.aside{display:none}</style></head><body><main class=\"workspace\"><aside>edit-page:15</aside>Page</main><script>ready()</script></body>"
         } else { assert false }
+    }
+}
+
+pub fn Machine.screen_method(mut vm: Machine, screen: Val, method: str, args: Val) -> Val fails { PhpError } {
+    let id=number(screen.data)
+    let state=vm.cells[id].clone()
+    let key=args.at(0).php_string()
+    match method {
+        "add_option" | "remove_option" => {
+            let options=state.get("options").php_array()
+            if method=="add_option" { options.put(key,args.at(1).php_array()) } else { options.drop_key(key) }
+            vm.cells[id].put("options",options)
+            null()
+        }
+        "get_options" => state.get("options").php_array()
+        "get_option" => {
+            let value=state.get("options").get(key)
+            if args.at(1).truth() { value.get(args.at(1).php_string()) } else { value }
+        }
+        "is_block_editor" => {
+            if args.at(0).kind is .Bool { vm.cells[id].put("is_block_editor",args.at(0)) }
+            state.get("is_block_editor")
+        }
+        "in_admin" => boolean(key.is_empty() || key==state.str_at("in_admin"))
+        "add_help_tab" | "remove_help_tab" => {
+            let help=state.get("help_tabs").php_array()
+            if method=="remove_help_tab" { help.drop_key(key) }
+            else { help.put(args.at(0).str_at("id"),args.at(0)) }
+            vm.cells[id].put("help_tabs",help)
+            null()
+        }
+        "get_help_tabs" => state.get("help_tabs").php_array()
+        "get_help_tab" => state.get("help_tabs").get(key)
+        "set_help_sidebar" => { vm.cells[id].put("help_sidebar",text(key)); null() }
+        "get_help_sidebar" => text(state.str_at("help_sidebar"))
+        _ => fail vm.error("Unknown screen method $method")
     }
 }
