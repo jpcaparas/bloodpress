@@ -77,6 +77,7 @@ pub struct Machine {
     depth: u64 = 0
     remaining: u64 = 2000000
     sequence: u64 = 0
+    messages: Vec<Messages> = []
     hooks: Vec<PhpHook> = []
     filters: Vec<str> = []
     actions: Map<str,u64> = Map.new<str,u64>()

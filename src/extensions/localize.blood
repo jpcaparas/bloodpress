@@ -28,14 +28,21 @@ pub fn Machine.localize(mut vm: Machine, name: str, args: Val) -> Val needs { Db
     let context=name=="_x" || name=="_nx" || name=="_ex" || name.ends_with("_x") || name=="translate_with_gettext_context"
     let tag=if plural { "ngettext" } else { "gettext" }
     let out=if plural && c.int()!=1 { b.clone() } else { a.clone() }
-    let params=arr([out.clone(),a])
-    if plural { params.push(b); params.push(c) }
+    let params=arr([out.clone(),a.clone()])
+    if plural { params.push(b); params.push(c.clone()) }
     if context {
         params.push(args.at(params.items.len()-1))
         tag.push("_with_context")
     }
     let domain=args.at(params.items.len()-1)
     if domain.kind is .Null { domain=text("default") }
+    if !vm.messages.is_empty() {
+        let key=if context { "${params.at(params.items.len()-1).data}\u{4}${a.data}" } else { a.data.clone() }
+        if vm.translated(domain.data,key,plural && c.int()!=1) is .Some(value) {
+            out=text(value)
+            params.items[0]=out.clone()
+        }
+    }
     params.push(domain.clone())
     for hook in [tag.clone(),"${tag}_${domain.data}"] {
         if vm.has_hook(hook,null()).truth() || vm.has_hook("all",null()).truth() {
