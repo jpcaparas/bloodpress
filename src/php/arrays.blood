@@ -95,6 +95,93 @@ priv fn array_select_keys(items: Val, needle: Val, filtered: bool, strict: bool)
     out
 }
 
+/// Preserve keys and input order. For value-only comparisons use sorted
+/// indices and a merge scan, avoiding a callback for every pair of rows.
+priv fn Machine.compared_set(mut vm: Machine, name: str, args: Val) -> Val needs { PhpHost } fails { PhpError } {
+    let custom_key=name.ends_with("_uassoc") || name.ends_with("_ukey")
+    let custom_value=name.starts_with("array_u")
+    let count=if custom_key && custom_value { 2u64 } else { 1u64 }
+    if args.items.len()<count+2 { fail vm.error("$name needs two arrays and a comparison function") }
+    let end=args.items.len()-count
+    let key_fn=args.at(args.items.len()-1)
+    let compare=args.at(end)
+    let intersection=name.contains("intersect")
+    let keys_only=name.ends_with("_ukey")
+    let by_value=!custom_key && !name.ends_with("_assoc")
+    let first=args.at(0)
+    let out=array()
+    let keep: Vec<bool>=[]
+    for _ in first.items { keep.push(true) }
+    let order: Vec<u64>=[]
+    if by_value { order=vm.sorted_indices(first,false,0,compare,false)? }
+    for j in 1..end {
+        let other=args.items[j]
+        if by_value {
+            let sorted=vm.sorted_indices(other,false,0,compare,false)?
+            let next: u64=0
+            for i in order {
+                if !keep[i] { continue }
+                let match_found=false
+                while next<sorted.len() {
+                    let diff=vm.invoke(compare,arr([first.at(i),other.at(sorted[next])]))?.int()
+                    if diff<=0 { match_found=diff==0; break }
+                    next+=1
+                }
+                if match_found!=intersection { keep[i]=false }
+            }
+            continue
+        }
+        for i in 0..first.keys.len() {
+            if !keep[i] { continue }
+            let key=first.keys[i]
+            let found=false
+            for k in 0..other.keys.len() {
+                let candidate=other.keys[k]
+                if custom_key {
+                    if vm.invoke(key_fn,arr([php_index(key),php_index(candidate)]))?.int()!=0 { continue }
+                } else if key!=candidate { continue }
+                found=if keys_only { true } else if custom_value { vm.invoke(compare,arr([first.at(i),other.at(k)]))?.int()==0 }
+                    else { first.items[i].php_string()==other.items[k].php_string() }
+                break
+            }
+            if found!=intersection { keep[i]=false }
+        }
+    }
+    for i in 0..first.keys.len() {
+        if keep[i] { out.keys.push(first.keys[i].clone()); out.items.push(first.at(i)) }
+    }
+    out
+}
+
+priv fn Machine.deep_merge(vm: Machine, args: Val, replace: bool, depth: u64) -> Val fails { PhpError } {
+    if depth>64 { fail vm.error("Cannot merge arrays nested more than 64 levels") }
+    let out=array()
+    let next: u64=0
+    for list in args.items {
+        for i in 0..list.keys.len() {
+            let key=list.keys[i]
+            let value=list.items[i]
+            if !replace && php_index(key).kind is .Int {
+                out.keys.push("$next")
+                out.items.push(value.clone())
+                next+=1
+                continue
+            }
+            if out.index(key) is .Some(slot) {
+                let old=out.at(slot)
+                if !replace || (old.kind is .Array && value.kind is .Array) {
+                    let left=if old.kind is .Array { old } else { arr([old]) }
+                    let right=if value.kind is .Array { value.clone() } else { arr([value.clone()]) }
+                    out.items[slot]=vm.deep_merge(arr([left,right]),replace,depth+1)?
+                    continue
+                }
+            }
+            out.put(key,value.clone())
+        }
+    }
+    out
+}
+
 priv fn set_operation(name: str, args: Val) -> Val {
     let input=args.at(0)
     let intersect=name.starts_with("array_intersect")
@@ -148,6 +235,9 @@ pub fn Machine.array_api(mut vm: Machine, name: str, args: Arguments) -> Option<
     let c=args.items.at(2)
     let n=a.items.len()
     let result=match name {
+        "array_udiff" | "array_udiff_assoc" | "array_udiff_uassoc" | "array_diff_uassoc" | "array_diff_ukey" |
+        "array_uintersect" | "array_uintersect_assoc" | "array_uintersect_uassoc" | "array_intersect_uassoc" | "array_intersect_ukey" => vm.compared_set(name,args.items)?
+        "array_merge_recursive" | "array_replace_recursive" => vm.deep_merge(args.items,name=="array_replace_recursive",0)?
         "array_merge" | "array_replace" => merge_arrays(args.items,name=="array_replace")
         "array_keys" => array_select_keys(a,b,args.items.items.len()>1,c.truth())
         "array_values" => arr(a.items.clone())
@@ -290,5 +380,28 @@ test "PHP arrays update nested arguments, preserve map keys and invoke callbacks
                 array_keys(array_merge(['name'=>'oak',6=>'a'],[10=>'b']))];
         "#,"arrays.php")?
         assert output.json()==r#"[true,["one","two","three"],[3,5,9],"c",{"stack":["z","x","y","d"]},["a","b"],null,5,"two",8,20,[3,9],{"red":9,"blue":7},{"two":5},[4,6],6,["name",0,1]]"#
+    }
+}
+
+test "callback set operations compare keys and values while nested array merges distinguish replace" {
+    provide { std.sys.Host, NoSite } {
+        let vm=Machine.new()
+        let result=vm.run_source(r#"<?php
+            $a=['Ocean'=>2,'Bay'=>5,'Hill'=>9,17=>5];
+            $b=['ocean'=>-2,'Bay'=>9,3=>5];
+            $c=['ocean'=>2,17=>-5];
+            $cmp=static function($a,$b){return abs($a)<=>abs($b);};
+            return [
+             array_udiff($a,$b,$cmp),
+             array_udiff_assoc($a,$b,$cmp),
+             array_uintersect_uassoc($a,$b,$cmp,static function($x,$y){return strcasecmp($x,$y);}),
+             array_intersect_ukey($a,$b,'strcasecmp'),
+             array_diff_uassoc($a,$b,'strcasecmp'),
+             array_uintersect($a,$b,$c,$cmp),
+             array_merge_recursive(['a'=>2,'b'=>['n'=>1],8=>'c'],['a'=>3,'b'=>['n'=>2],6=>'d']),
+             array_replace_recursive(['a'=>[4=>2,'l'=>3]],['a'=>[4=>7]]),
+            ];
+        "#,"sets.php")?
+        assert result.json()==r#"[[],{"Ocean":2,"Bay":5,"Hill":9,"17":5},{"Ocean":2},{"Ocean":2,"Bay":5},{"Ocean":2,"Bay":5,"Hill":9,"17":5},{"Ocean":2,"Bay":5,"17":5},{"a":[2,3],"b":{"n":[1,2]},"0":"c","1":"d"},{"a":{"4":7,"l":3}}]"#
     }
 }
