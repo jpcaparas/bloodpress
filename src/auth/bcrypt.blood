@@ -1,0 +1,127 @@
+namespace bloodpress
+
+/// The adaptive password hash of Provos and Mazières. For interoperability
+/// with crypt(3), the encoded digest drops the last byte of the third block.
+priv const CRYPT_ALPHABET: str = "./ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"
+priv const RFC_ALPHABET: str = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+
+priv fn transcode(s: str, source: str, target: str) -> Option<str> {
+    if !s.is_ascii() { return .None }
+    let out = ""
+    for i in 0..s.len() {
+        let n = source.find(s[i..i + 1]) ?? return .None
+        out.push(target[n..n + 1])
+    }
+    .Some(out)
+}
+
+priv fn crypt64(bytes: [u8]) -> str {
+    transcode(std.enc.base64_str(bytes,.StandardNoPad),RFC_ALPHABET,CRYPT_ALPHABET) ?? ""
+}
+
+@inline(always) @overflow(wrap)
+priv fn round_key(state: [u32; 1042], x: u32) -> u32 {
+    let a = state[18 + (x >> 24).to_u64()]
+    let b = state[274 + ((x >> 16) & 255).to_u64()]
+    let c = state[530 + ((x >> 8) & 255).to_u64()]
+    let d = state[786 + (x & 255).to_u64()]
+    ((a + b) ^ c) + d
+}
+
+@inline
+priv fn blowfish(state: [u32; 1042], left: u32, right: u32) -> (u32,u32) {
+    let a = left ^ state[0]
+    let b = right
+    let i: u64 = 1
+    while i < 17 {
+        b ^= round_key(state,a) ^ state[i]
+        a ^= round_key(state,b) ^ state[i + 1]
+        i += 2
+    }
+    (b ^ state[17],a)
+}
+
+priv fn key_words(input: [u8]) -> [u32; 18] {
+    let result = [0u32; 18]
+    let j: u64 = 0
+    for i in 0..18 {
+        let word: u32 = 0
+        for _ in 0..4 {
+            word = (word << 8) | input[j].to_u32()
+            j += 1
+            if j == input.len() { j = 0 }
+        }
+        result[i] = word
+    }
+    result
+}
+
+priv fn expand_key(mut state: [u32; 1042], key: [u32; 18], salt: [u32; 18]) {
+    for i in 0..18 { state[i] ^= key[i] }
+    let a: u32 = 0
+    let b: u32 = 0
+    let i: u64 = 0
+    while i < 1042 {
+        let pair = blowfish(state,a ^ salt[i & 3],b ^ salt[(i + 1) & 3])
+        a = pair.0
+        b = pair.1
+        state[i] = a
+        state[i + 1] = b
+        i += 2
+    }
+}
+
+priv fn bcrypt_digest(password: str, raw_salt: [u8], cost: u64) -> str {
+    let key = key_words("$password\u{0}")
+    let salt = key_words(raw_salt)
+    let zero = [0u32; 18]
+    let state = BLOWFISH_PI
+    expand_key(mut state,key,salt)
+    for _ in 0..(1u64 << cost) {
+        expand_key(mut state,key,zero)
+        expand_key(mut state,salt,zero)
+    }
+    let plain = "OrpheanBeholderScryDoubt"
+    let cipher: Vec<u8> = []
+    for i in 0..3 {
+        let left = std.bytes.load_u32_be(plain,i * 8)
+        let right = std.bytes.load_u32_be(plain,i * 8 + 4)
+        for _ in 0..64 {
+            let encrypted = blowfish(state,left,right)
+            left = encrypted.0
+            right = encrypted.1
+        }
+        cipher.push_u32_be(left)
+        cipher.push_u32_be(right)
+    }
+    crypt64(cipher.view_of()[0..23])
+}
+
+/// Bound the cost before doing work on a hash from an imported database.
+pub fn bcrypt_check(password: str, stored: str) -> bool {
+    if stored.len() != 60 || !stored.is_ascii() || password.contains("\u{0}") { return false }
+    if !(stored.starts_with(r#"$2y$"#) || stored.starts_with(r#"$2b$"#) || stored.starts_with(r#"$2a$"#)) { return false }
+    let cost = number(stored[4..6])
+    if cost < 4 || cost > 16 || stored[6..7] != r#"$"# { return false }
+    let encoded = transcode(stored[7..29],CRYPT_ALPHABET,RFC_ALPHABET) ?? return false
+    let salt = std.enc.base64_decode_vec(encoded,.StandardNoPad) ?? return false
+    if salt.len() != 16 { return false }
+    std.crypto.ct_eq(stored[29..60],bcrypt_digest(password,salt.view_of(),cost))
+}
+
+pub fn bcrypt_password(password: str) -> str needs { std.sys.Random } fails { DbError } {
+    let salt = std.sys.Random.bytes(16) ?? fail DbError.Configuration
+    if salt.len() != 16 { fail DbError.Configuration }
+    let out = r#"$2y$10$"#
+    out.push(crypt64(salt.view_of()))
+    out.push(bcrypt_digest(password,salt.view_of(),10))
+    out
+}
+
+test "bcrypt matches independent crypt vectors including multi-byte input" {
+    assert bcrypt_check("",r#"$2y$04$abcdefghijklmnopqrstuubyCG3zY1GIXMyxfivm.ClDiInHzxjiq"#)
+    assert bcrypt_check("test vector",r#"$2y$04$abcdefghijklmnopqrstuuNrpSHxzSshr2z2c1.JSu7AS6qp3Ge1m"#)
+    assert bcrypt_check("même chemin",r#"$2y$04$abcdefghijklmnopqrstuu/dgW/tOqdH4FEF7RBpPTuea22Ajrheu"#)
+    assert !bcrypt_check("other",r#"$2y$04$abcdefghijklmnopqrstuuNrpSHxzSshr2z2c1.JSu7AS6qp3Ge1m"#)
+    assert !bcrypt_check("test vector",r#"$2y$31$abcdefghijklmnopqrstuuNrpSHxzSshr2z2c1.JSu7AS6qp3Ge1m"#)
+}
