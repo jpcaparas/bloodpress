@@ -64,6 +64,7 @@ pub struct Request {
     origin: str = ""
     json: Val = Val {}
     bad_body: bool = false
+    raw_body: std.bytes.Bytes = std.bytes.Bytes.new()
     upload: Upload = Upload {}
     user_id: u64 = 0
     roles: Vec<str> = []
@@ -100,6 +101,9 @@ pub fn request(raw: http.Request, site: Site) -> Request fails { std.Malformed }
         let content = std.text.lower(header)
         let target = req.route() ?? ""
         let media = target == "/wp/v2/media" || req.path == "/wp-admin/async-upload.php"
+        if !media && !content.starts_with("multipart/form-data") && raw.body_bytes().len()<=16777216 {
+            req.raw_body.push_bytes(raw.body_bytes())
+        }
         let disposition = raw.header("Content-Disposition") ?? ""
         if content.starts_with("multipart/form-data") {
             req.upload.digest = raw.header("Content-MD5") ?? ""

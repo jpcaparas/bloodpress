@@ -5,6 +5,7 @@ pub fn Machine.runtime_constants(mut vm: Machine) {
     vm.constants.put("PHP_OS",text("Linux"))
     vm.constants.put("PHP_OS_FAMILY",text("Linux"))
     for (key,value) in [
+        ("SEEK_SET",0u64),("SEEK_CUR",1u64),("SEEK_END",2u64),
         ("FILE_USE_INCLUDE_PATH",1u64),("FILE_IGNORE_NEW_LINES",2u64),("FILE_SKIP_EMPTY_LINES",4u64),("FILE_APPEND",8u64),("FILE_NO_DEFAULT_CONTEXT",16u64),
         ("LOCK_SH",1u64),("LOCK_EX",2u64),("LOCK_UN",3u64),("LOCK_NB",4u64),
         ("GLOB_ERR",1u64),("GLOB_MARK",2u64),("GLOB_NOSORT",4u64),("GLOB_NOCHECK",16u64),("GLOB_NOESCAPE",64u64),("GLOB_BRACE",1024u64),("GLOB_ONLYDIR",8192u64),

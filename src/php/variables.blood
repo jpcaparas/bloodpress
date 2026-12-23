@@ -6,6 +6,7 @@ priv fn Machine.type_name(vm: Machine, v: Val, debug: bool) -> str {
         .Bool => if debug { "bool" } else { "boolean" }
         .Int => if debug { "int" } else { "integer" }
         .Real => if debug { "float" } else { "double" }
+        .Resource => if !vm.live_stream(v) { "resource (closed)" } else if debug { "resource (stream)" } else { "resource" }
         .Array => "array"
         .Text | .Bytes => "string"
         .Callback => if debug { "Closure" } else { "object" }

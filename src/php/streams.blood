@@ -1,0 +1,209 @@
+namespace bloodpress
+
+/// A PHP resource is a reference to request-owned state. Local streams
+/// retain a bounded snapshot and commit mutations before returning to PHP.
+pub struct PhpStream {
+    path: str = ""
+    mode: str = ""
+    closed: bool = false
+    directory: bool = false
+    memory: bool = false
+    read: bool = false
+    write: bool = false
+    eof: bool = false
+    cursor: u64 = 0
+    bytes: std.bytes.Bytes = std.bytes.Bytes.new()
+    entries: Vec<str> = []
+}
+
+priv fn Machine.attach_stream(mut vm: Machine, move stream: PhpStream) -> Val {
+    let n=vm.streams.len()+1
+    vm.streams.push(stream)
+    Val {kind:.Resource,data:"$n"}
+}
+
+pub fn Machine.live_stream(vm: Machine, value: Val) -> bool {
+    if !(value.kind is .Resource) { return false }
+    let id=number(value.data)
+    id!=0 && id<=vm.streams.len() && !vm.streams[id-1].closed
+}
+
+priv fn Machine.open_stream(mut vm: Machine, input: str, mode: str, directory: bool) -> Val needs { Db, std.sys.Fs } {
+    if vm.streams.len()>=4096 { return boolean(false) }
+    let entry=PhpStream {path:input.clone(),mode:mode.clone(),directory}
+    if directory {
+        let path=vm.local_path(input) ?? return boolean(false)
+        let listing=std.sys.Fs.list(path) ?? return boolean(false)
+        if listing.len()>100000 { return boolean(false) }
+        entry.entries.push(".")
+        entry.entries.push("..")
+        for item in listing { entry.entries.push(item.name.clone()) }
+        let dir=vm.attach_stream(entry)
+        vm.data.put("last_directory",dir.clone())
+        return dir
+    }
+    if mode.is_empty() || !"rwaxc".contains(std.text.from_scalar(mode.byte(0).to_u32())) { return boolean(false) }
+    let plus=mode.contains("+")
+    entry.read=plus || mode.starts_with("r")
+    entry.write=plus || !mode.starts_with("r")
+    entry.memory=input=="php://memory" || input=="php://temp" || input=="php://input"
+    if entry.memory {
+        if input=="php://input" {
+            if entry.write { return boolean(false) }
+            if vm.req.raw_body.len()+vm.stream_size>67108864 { return boolean(false) }
+            entry.bytes.push_bytes(vm.req.raw_body.view_of())
+            vm.stream_size+=entry.bytes.len()
+        }
+        return vm.attach_stream(entry)
+    }
+    let path=if entry.write { vm.writable_path(input) ?? return boolean(false) }
+        else { vm.local_path(input) ?? return boolean(false) }
+    let present=std.sys.Fs.exists(path) ?? return boolean(false)
+    if mode.starts_with("r") && !present || mode.starts_with("x") && present { return boolean(false) }
+    if mode.starts_with("x") {
+        let fd=std.sys.Fs.open(path,.CreateNew) ?? return boolean(false)
+        std.sys.Fs.close(move fd) ?? return boolean(false)
+    } else if mode.starts_with("w") || !present {
+        if !vm.write_local(path,"",false) { return boolean(false) }
+    } else {
+        if vm.stream_size>=67108864 { return boolean(false) }
+        let bytes=std.sys.Fs.read_regular_bounded_nofollow(path,std.num.min(16777216,67108864-vm.stream_size)) ?? return boolean(false)
+        vm.stream_size+=bytes.len()
+        entry.bytes=bytes
+    }
+    entry.path=path
+    vm.attach_stream(entry)
+}
+
+priv fn PhpStream.take(mut entry: PhpStream, name: str, args: Val) -> Val {
+    if !entry.read { return boolean(false) }
+    let get=name=="stream_get_contents"
+    let one=name=="fgetc"
+    let line=name=="fgets"
+    let limit=args.at(1)
+    if get && args.items.len()>2 && args.at(2).int()>=0 { entry.cursor=args.at(2).int().to_u64() }
+    let size=entry.bytes.len()
+    if entry.cursor>=size {
+        entry.eof=true
+        return if line || one { boolean(false) } else { text("") }
+    }
+    let length=if one { 1i64 } else if limit.kind is .Null || get && limit.int()== -1 { (size+1).to_i64() } else { limit.int() }
+    if length<0 || line && length<=1 { return boolean(false) }
+    if line { length-=1 }
+    let start=entry.cursor
+    let end=start+std.num.min(size-start,length.to_u64())
+    let raw=entry.bytes.view_of()
+    if line {
+        for i in start..end {
+            if raw[i]==10 { end=i+1; break }
+        }
+    }
+    let value=php_bytes(raw[start..end])
+    entry.eof=end==size && length.to_u64()>end-start && !(line && raw[end-1]==10)
+    entry.cursor=end
+    value
+}
+
+priv fn Machine.stream_write(mut vm: Machine, id: u64, name: str, args: Val) -> Val needs { Db, std.sys.Fs } {
+    if !vm.streams[id].write { return boolean(false) }
+    let old=vm.streams[id].bytes.len()
+    let truncate=name=="ftruncate"
+    let start=if vm.streams[id].mode.starts_with("a") { old } else { vm.streams[id].cursor }
+    let data=if truncate { std.Vec.new<u8>() } else { args.at(1).binary() }
+    let length=if truncate { args.at(1).int() } else if args.items.len()>=3 { args.at(2).int() } else { data.len().to_i64() }
+    if length<0 || start>16777216 { return boolean(false) }
+    let count=std.num.min(length.to_u64(),data.len())
+    let newsize=if truncate { length.to_u64() } else { std.num.max(old,start+count) }
+    if newsize>16777216 || vm.stream_size-old+newsize>67108864 { return boolean(false) }
+    vm.streams[id].bytes.resize(newsize,0)
+    vm.stream_size=vm.stream_size-old+newsize
+    if count>0 { vm.streams[id].bytes.copy_from_slice(start,data.view_of(),0,count) }
+    if !vm.streams[id].memory {
+        let path=vm.streams[id].path.clone()
+        if !vm.write_local(path,vm.streams[id].bytes.view_of(),false) { return boolean(false) }
+    }
+    if truncate { return boolean(true) }
+    vm.streams[id].cursor=start+count
+    uint(count)
+}
+
+pub fn Machine.stream_api(mut vm: Machine, name: str, args: Val) -> Option<Val> needs { Db, std.sys.Fs } {
+    match name {
+        "opendir" | "fopen" => return .Some(vm.open_stream(args.at(0).php_string(),args.at(1).php_string(),name=="opendir"))
+        "fclose" | "closedir" | "readdir" | "rewinddir" | "fseek" | "ftell" | "rewind" | "fwrite" | "fputs" |
+        "fread" | "fgetc" | "fgets" | "feof" | "fflush" | "ftruncate" | "stream_get_contents" | "stream_get_meta_data" |
+        "is_resource" | "get_resource_type" | "get_resource_id" => ()
+        _ => return .None
+    }
+    let target=args.at(0)
+    if target.kind is .Null && name.ends_with("dir") { target=vm.data.get("last_directory") }
+    let open=vm.live_stream(target)
+    if name=="is_resource" { return .Some(boolean(open)) }
+    if !open { return .Some(if name=="get_resource_type" { text("Unknown") } else { boolean(false) }) }
+    let id=number(target.data)-1
+    let directory=vm.streams[id].directory
+    let result=match name {
+        "get_resource_id" => uint(id+1)
+        "get_resource_type" => text("stream")
+        "closedir" | "fclose" => {
+            vm.stream_size-=vm.streams[id].bytes.len()
+            vm.streams[id]=PhpStream {closed:true}
+            if directory { null() } else { boolean(true) }
+        }
+        "rewinddir" if directory => { vm.streams[id].cursor=0; null() }
+        "readdir" if directory => {
+            let offset=vm.streams[id].cursor
+            let item=vm.streams[id].entries.get_cloned(offset) ?? return .Some(boolean(false))
+            vm.streams[id].cursor+=1
+            text(item)
+        }
+        _ if directory => boolean(false)
+        "fflush" => boolean(true)
+        "feof" => boolean(vm.streams[id].eof)
+        "ftell" => uint(vm.streams[id].cursor)
+        "stream_get_meta_data" => {
+            let src=vm.streams[id]
+            obj([("timed_out",boolean(false)),("blocked",boolean(true)),("eof",boolean(src.eof)),
+                ("wrapper_type",text(if src.memory { "PHP" } else { "plainfile" })),
+                ("stream_type",text(if src.memory { "MEMORY" } else { "STDIO" })),
+                ("mode",text(src.mode)),("unread_bytes",uint(0)),("seekable",boolean(true)),("uri",text(src.path))])
+        }
+        "fwrite" | "fputs" | "ftruncate" => vm.stream_write(id,name,args)
+        "fread" | "fgetc" | "fgets" | "stream_get_contents" => vm.streams[id].take(name,args)
+        "rewind" | "fseek" => {
+            let base=match args.at(2).int() {
+                0=>0i64
+                1=>vm.streams[id].cursor.to_i64()
+                2=>vm.streams[id].bytes.len().to_i64()
+                _=>return .Some(integer(-1))
+            }
+            let pos=base.checked_add(args.at(1).int()) ?? return .Some(integer(-1))
+            if pos<0 { return .Some(integer(-1)) }
+            vm.streams[id].cursor=pos.to_u64()
+            vm.streams[id].eof=false
+            if name=="rewind" { boolean(true) } else { integer(0) }
+        }
+        _ => boolean(false)
+    }
+    .Some(result)
+}
+
+test "PHP stream resources retain offsets, writes, end of file and closed state" {
+    provide { std.sys.Host, NoSite } {
+        let vm=Machine.new()
+        let output=vm.run_source(r#"<?php
+            $h = fopen('php://temp', 'w+b');
+            $wrote = fwrite($h, "tea\n".chr(255)."!");
+            $r = [is_resource($h),get_resource_type($h),$wrote,ftell($h),rewind($h),fgets($h),ord(fgetc($h)),fread($h,3),feof($h)];
+            $r[] = fseek($h,1,SEEK_SET);
+            $r[] = fputs($h,'A');
+            $r[] = ftruncate($h,3);
+            rewind($h);
+            $r[] = stream_get_contents($h);
+            $r[] = fclose($h);
+            $r[] = is_resource($h);
+            return [$r];
+        "#,"streams.php")?
+        assert output.json()==r#"[[true,"stream",6,6,true,"tea\n",255,"!",true,0,1,true,"tAa",true,false]]"#
+    }
+}

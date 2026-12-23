@@ -10,6 +10,12 @@ pub fn native_class(name: str) -> bool {
 /// Keep in sync with the native PHP and site dispatchers.
 pub fn intrinsic(name: str) -> bool {
     match name {
+        "opendir" | "fopen" | "fclose" | "closedir" => true
+        "readdir" | "rewinddir" | "fseek" | "ftell" => true
+        "rewind" | "fwrite" | "fputs" | "fread" => true
+        "fgetc" | "fgets" | "feof" | "fflush" => true
+        "ftruncate" | "stream_get_contents" | "stream_get_meta_data" | "is_resource" => true
+        "get_resource_type" | "get_resource_id" => true
         "file" | "clearstatcache" | "mkdir" | "rmdir" => true
         "unlink" | "copy" | "rename" | "file_put_contents" => true
         "glob" | "fnmatch" => true

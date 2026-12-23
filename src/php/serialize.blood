@@ -120,6 +120,7 @@ pub fn unserialize(source: str) -> Option<Val> {
 priv fn serial_append(v: Val, mut out: str) {
     match v.kind {
         .Null | .Callback | .Handle => out.push("N;")
+        .Resource => out.push("i:0;")
         .Reference => out.push(v.data)
         .Bool => out.push(if v.data.is_empty() { "b:0;" } else { "b:1;" })
         .Int => out.push("i:${v.data};")
