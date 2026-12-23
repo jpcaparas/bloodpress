@@ -1,0 +1,79 @@
+namespace bloodpress
+
+pub fn recount_term(tt: u64) needs { Db } fails { DbError } {
+    let t = Db.prefix()
+    let count = number(scalar("SELECT COUNT(*) FROM ${t}term_relationships r JOIN ${t}posts p ON p.ID=r.object_id WHERE r.term_taxonomy_id=$tt AND p.post_status='publish'",[])?)
+    let _ = Db.query("UPDATE ${t}term_taxonomy SET count=$count WHERE term_taxonomy_id=$tt",[])?
+}
+
+pub fn post_taxonomies(post: u64) -> Vec<u64> needs { Db } fails { DbError } {
+    let rows = query("SELECT term_taxonomy_id FROM ${Db.prefix()}term_relationships WHERE object_id=$post",[])?
+    let result: Vec<u64> = []
+    for row in rows { result.push(number(row[0])) }
+    result
+}
+
+pub fn assign_terms(post: u64, taxonomy: str, terms: Val) needs { Db } fails { DbError } {
+    let t = Db.prefix()
+    let desired: Vec<u64> = []
+    let ids: Vec<str> = []
+    for term in terms.items {
+        let id = number(term.data)
+        if id != 0 { ids.push("$id") }
+    }
+    if !ids.is_empty() {
+        let rows = query("SELECT term_taxonomy_id FROM ${t}term_taxonomy WHERE taxonomy=? AND term_id IN (${std.text.join(ids,",")})",[taxonomy.clone()])?
+        for row in rows { desired.push(number(row[0])) }
+    }
+    let existing = query("SELECT r.term_taxonomy_id FROM ${t}term_relationships r JOIN ${t}term_taxonomy tt ON tt.term_taxonomy_id=r.term_taxonomy_id WHERE r.object_id=$post AND tt.taxonomy=?",[taxonomy.clone()])?
+    let current: Vec<u64> = []
+    for row in existing {
+        let id = number(row[0])
+        current.push(id)
+        if !desired.contains(id) {
+            let _ = Db.query("DELETE FROM ${t}term_relationships WHERE object_id=$post AND term_taxonomy_id=$id",[])?
+            recount_term(id)?
+        }
+    }
+    for id in desired {
+        if !current.contains(id) {
+            let _ = Db.query("INSERT INTO ${t}term_relationships (object_id,term_taxonomy_id,term_order) VALUES ($post,$id,0)",[])?
+            recount_term(id)?
+        }
+    }
+}
+
+pub fn set_sticky(id: u64, active: bool) needs { Db } fails { DbError } {
+    let raw = scalar("SELECT option_value FROM ${Db.prefix()}options WHERE option_name='sticky_posts'",[])?
+    let items = unserialize(raw) ?? array()
+    if active == items.has_id(id) { return }
+    let updated = array()
+    for item in items.items {
+        if number(item.data) != id { updated.push(item.clone()) }
+    }
+    if active { updated.push(uint(id)) }
+    put_option("sticky_posts",updated.serialized())?
+}
+
+pub fn apply_post_extras(p: Post, site: Site, args: Val, creating: bool) needs { Db } fails { DbError } {
+    if p.kind == "post" {
+        if args.has("categories") || creating {
+            let categories = args.get("categories")
+            if categories.items.is_empty() { categories = arr([uint(number(site.option("default_category")))]) }
+            assign_terms(p.id,"category",categories)?
+        }
+        if args.has("tags") { assign_terms(p.id,"post_tag",args.get("tags"))? }
+        if args.has("sticky") { set_sticky(p.id,args.str_at("sticky") == "1")? }
+    }
+    if args.has("featured_media") {
+        let id = number(args.str_at("featured_media"))
+        if id == 0 { remove_post_meta(p.id,"_thumbnail_id")? }
+        else { set_post_meta(p.id,"_thumbnail_id","$id")? }
+    }
+    if args.has("template") {
+        let name = args.str_at("template")
+        set_post_meta(p.id,"_wp_page_template",if name.is_empty() { "default" } else { name })?
+    }
+    let meta = args.get("meta")
+    if meta.has("footnotes") { set_post_meta(p.id,"footnotes",meta.str_at("footnotes"))? }
+}

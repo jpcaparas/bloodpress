@@ -40,6 +40,10 @@ pub fn Post.from_row(row: Vec<str>) -> Post fails { DbError } {
 
 pub fn Post.link(p: Post, site: Site) -> str {
     let base = site.home
+    if p.status == "draft" || p.status == "pending" || p.status == "auto-draft" || p.status == "trash" || p.kind == "revision" {
+        if p.kind == "page" { return "$base/?page_id=${p.id}" }
+        return "$base/?p=${p.id}"
+    }
     if p.kind == "page" {
         if site.option("show_on_front") == "page" && number(site.option("page_on_front")) == p.id { return "$base/" }
         if site.pattern.is_empty() { return "$base/?page_id=${p.id}" }

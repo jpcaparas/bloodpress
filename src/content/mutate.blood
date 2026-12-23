@@ -1,0 +1,110 @@
+namespace bloodpress
+
+/// Every public entry point checks capabilities before entering the storage
+/// layer. Keep the post, metadata, taxonomies and revisions in one transaction.
+pub fn save_post(move p: Post, site: Site, args: Val, actor: u64) -> Post needs { Db } fails { DbError } {
+    begin_write()?
+    errdefer rollback_write()
+    let creating = p.id == 0
+    let changed = creating
+    let status_changed = false
+    if !creating {
+        let before = get_post(p.id)? ?? fail DbError.Missing
+        if before.kind != p.kind { fail .Parameters }
+        changed = before.title != p.title || before.content != p.content || before.excerpt != p.excerpt
+        status_changed = before.status != p.status
+        if before.status == "trash" && p.status != "trash" {
+            let original = post_meta(p.id,"_wp_desired_post_slug")?
+            if !original.is_empty() && p.slug == before.slug { p.slug = original }
+            for k in ["_wp_trash_meta_status","_wp_trash_meta_time","_wp_desired_post_slug"] { remove_post_meta(p.id,k)? }
+        }
+    }
+    p.slug = unique_slug(p,p.slug)?
+    if creating { insert_post_row(mut p,site)? }
+    else { update_post_row(p)? }
+    apply_post_extras(p,site,args,creating)?
+    if actor > 0 { set_post_meta(p.id,"_edit_last","$actor")? }
+    if status_changed {
+        for term in post_taxonomies(p.id)? { recount_term(term)? }
+    }
+    if changed && p.kind != "revision" && p.kind != "attachment" && p.status != "auto-draft" {
+        let _ = save_revision(p,site,actor,false)?
+    }
+    commit_write()?
+    p
+}
+
+pub fn trash_post(move p: Post, site: Site, now: i64) -> Post needs { Db } fails { DbError } {
+    begin_write()?
+    errdefer rollback_write()
+    set_post_meta(p.id,"_wp_trash_meta_status",p.status)?
+    set_post_meta(p.id,"_wp_trash_meta_time","${now / 1000000000}")?
+    if !p.slug.is_empty() {
+        set_post_meta(p.id,"_wp_desired_post_slug",p.slug)?
+        p.slug = slug_with_suffix(p.slug,"__trashed")
+    }
+    p.status = "trash"
+    p.modified = site.local_time(now)
+    p.modified_gmt = sql_date(now)
+    update_post_row(p)?
+    if p.kind == "post" { set_sticky(p.id,false)? }
+    for term in post_taxonomies(p.id)? { recount_term(term)? }
+    commit_write()?
+    p
+}
+
+pub fn erase_post(p: Post) needs { Db } fails { DbError } {
+    let t = Db.prefix()
+    let id = p.id
+    begin_write()?
+    errdefer rollback_write()
+    let terms = post_taxonomies(id)?
+    let _ = Db.query("DELETE FROM ${t}term_relationships WHERE object_id=$id",[])?
+    for term in terms { recount_term(term)? }
+    let _ = Db.query("DELETE FROM ${t}commentmeta WHERE comment_id IN (SELECT comment_ID FROM ${t}comments WHERE comment_post_ID=$id)",[])?
+    let _ = Db.query("DELETE FROM ${t}comments WHERE comment_post_ID=$id",[])?
+    let _ = Db.query("DELETE FROM ${t}postmeta WHERE post_id=$id OR post_id IN (SELECT ID FROM ${t}posts WHERE post_parent=$id AND post_type='revision')",[])?
+    let _ = Db.query("DELETE FROM ${t}posts WHERE ID=$id OR (post_parent=$id AND post_type='revision')",[])?
+    let _ = Db.query("UPDATE ${t}posts SET post_parent=${p.parent} WHERE post_parent=$id",[])?
+    if p.kind == "post" { set_sticky(id,false)? }
+    commit_write()?
+}
+
+test "post lifecycle keeps GUIDs, taxonomy counts and revisions in sync" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("bp-content")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let cfg = Config { sqlite: std.path.join(tmp.path(),"store.sqlite"), writable: true, url: "http://local.test", demo_password: "example for test" }
+        prepare_demo(cfg)?
+        provide { SQLite(cfg) } {
+            let site = Site.load(cfg)?
+            let now = std.sys.Clock.wall().ns
+            let p = new_post(site,"post",1,now)
+            p.status = "publish"
+            p.title = "Café and tide"
+            p.content = "It's low at 5?"
+            let first = save_post(p.clone(),site,obj([("sticky",boolean(true))]),1)?
+            let other = save_post(p,site,array(),1)?
+            assert first.slug == "cafe-and-tide"
+            assert other.slug == "cafe-and-tide-2"
+            assert scalar("SELECT count FROM wp_term_taxonomy WHERE term_id=1",[])? == "5"
+            let item = get_post(first.id)? ?? fail DbError.Missing
+            item.title = "Edited"
+            item.slug = "edited"
+            let update = save_post(item,site,array(),1)?
+            assert update.guid == first.guid
+            assert update.link(site).ends_with("/edited/")
+            assert post_info([update.clone()])?[0].revisions == 2
+            let trashed = trash_post(update,site,now)?
+            assert trashed.status == "trash"
+            assert post_meta(trashed.id,"_wp_desired_post_slug")? == "edited"
+            assert !Site.load(cfg)?.option("sticky_posts").contains("i:${first.id};")
+            let gone = try save_post(Post {id:999,status:"publish"},site,array(),1)
+            assert gone.is_err()
+            erase_post(trashed)?
+            erase_post(other)?
+            assert scalar("SELECT COUNT(*) FROM wp_posts",[])? == "6"
+            assert scalar("SELECT count FROM wp_term_taxonomy WHERE term_id=1",[])? == "3"
+        }
+    }
+}

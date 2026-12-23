@@ -3,7 +3,8 @@ namespace bloodpress
 priv fn dispatch(raw: http.Request, cfg: Config, reg: Registry, keys: SigningKeys) -> http.Response needs { Db, std.sys.Clock, std.sys.Random } fails { DbError } {
     let site = Site.load(cfg)?
     let req = request(raw, site) ?? return http.Response.status(400)
-    let now = unix_now()
+    req.now = std.sys.Clock.wall().ns
+    let now = (req.now / 1000000000).to_u64()
     let cookies = raw.header("Cookie") ?? ""
     if req.route() is .Some(route) {
         let nonce = raw.header("X-WP-Nonce") ?? req.get("_wpnonce")

@@ -56,6 +56,7 @@ pub struct Request {
     user_id: u64 = 0
     roles: Vec<str> = []
     caps: Vec<str> = []
+    now: i64 = 0
     token: str = ""
     rest_nonce: str = ""
     logout_nonce: str = ""

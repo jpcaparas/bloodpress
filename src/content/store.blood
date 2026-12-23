@@ -1,0 +1,87 @@
+namespace bloodpress
+
+pub fn begin_write() needs { Db } fails { DbError } {
+    if !Db.writable() { fail .ReadOnly }
+    let _ = Db.query(if Db.sqlite() { "BEGIN IMMEDIATE" } else { "BEGIN" },[])?
+}
+
+pub fn rollback_write() needs { Db } {
+    let _ = try Db.query("ROLLBACK",[])
+}
+
+pub fn commit_write() needs { Db } fails { DbError } {
+    let _ = Db.query("COMMIT",[])?
+}
+
+pub fn post_meta(id: u64, key: str) -> str needs { Db } fails { DbError } {
+    scalar("SELECT meta_value FROM ${Db.prefix()}postmeta WHERE post_id=$id AND meta_key=? ORDER BY meta_id LIMIT 1",[key.clone()])?
+}
+
+pub fn remove_post_meta(id: u64, key: str) needs { Db } fails { DbError } {
+    let _ = Db.query("DELETE FROM ${Db.prefix()}postmeta WHERE post_id=$id AND meta_key=?",[key.clone()])?
+}
+
+pub fn set_post_meta(id: u64, key: str, value: str) needs { Db } fails { DbError } {
+    let table = "${Db.prefix()}postmeta"
+    if scalar("SELECT meta_id FROM $table WHERE post_id=$id AND meta_key=? LIMIT 1",[key.clone()])?.is_empty() {
+        let _ = Db.query("INSERT INTO $table (post_id,meta_key,meta_value) VALUES ($id,?,?)",[key.clone(),value.clone()])?
+    } else {
+        let _ = Db.query("UPDATE $table SET meta_value=? WHERE post_id=$id AND meta_key=?",[value.clone(),key.clone()])?
+    }
+}
+
+pub fn Site.local_time(site: Site, ns: i64) -> str {
+    let offset = std.num.parse_f64(site.option("gmt_offset")) ?? 0.0
+    if !(offset >= -14.0 && offset <= 14.0) { return sql_date(ns) }
+    sql_date(ns + (offset * 3600000000000.0).to_i64())
+}
+
+pub fn new_post(site: Site, kind: str, author: u64, now: i64) -> Post {
+    let date = site.local_time(now)
+    let gmt = sql_date(now)
+    let comments = if kind == "post" && site.option("default_comment_status") == "open" { "open" } else { "closed" }
+    let pings = if kind == "post" && site.option("default_ping_status") == "open" { "open" } else { "closed" }
+    Post { author, date: date.clone(), gmt: gmt.clone(), modified: date, modified_gmt: gmt,
+        comments, pings, kind: kind.clone(), status: "draft" }
+}
+
+priv fn row_values(p: Post) -> Vec<str> {
+    ["${p.author}",p.date.clone(),p.gmt.clone(),p.content.clone(),p.title.clone(),p.excerpt.clone(),
+        p.status.clone(),p.comments.clone(),p.pings.clone(),p.password.clone(),p.slug.clone(),
+        p.modified.clone(),p.modified_gmt.clone(),"${p.parent}",p.guid.clone(),"${p.menu_order}",p.kind.clone(),p.mime.clone()]
+}
+
+pub fn insert_post_row(mut p: Post, site: Site) needs { Db } fails { DbError } {
+    let table = "${Db.prefix()}posts"
+    let sql = "INSERT INTO $table (post_author,post_date,post_date_gmt,post_content,post_title,post_excerpt,post_status,comment_status,ping_status,post_password,post_name,post_modified,post_modified_gmt,post_parent,guid,menu_order,post_type,post_mime_type,to_ping,pinged,post_content_filtered) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'','','')"
+    let result = Db.query(sql,row_values(p))?
+    if result.inserted == 0 { fail .Protocol }
+    p.id = result.inserted
+    if p.slug.is_empty() && p.status == "publish" { p.slug = "${p.id}" }
+    if p.guid.is_empty() { p.guid = p.link(site) }
+    let _ = Db.query("UPDATE $table SET guid=?,post_name=? WHERE ID=${p.id}",[p.guid.clone(),p.slug.clone()])?
+}
+
+pub fn update_post_row(p: Post) needs { Db } fails { DbError } {
+    let sql = "UPDATE ${Db.prefix()}posts SET post_author=?,post_date=?,post_date_gmt=?,post_content=?,post_title=?,post_excerpt=?,post_status=?,comment_status=?,ping_status=?,post_password=?,post_name=?,post_modified=?,post_modified_gmt=?,post_parent=?,guid=?,menu_order=?,post_type=?,post_mime_type=? WHERE ID=${p.id}"
+    let _ = Db.query(sql,row_values(p))?
+}
+
+pub fn save_revision(post: Post, site: Site, user: u64, autosave: bool) -> Post needs { Db } fails { DbError } {
+    let name = if autosave { "autosave" } else { "revision" }
+    let draft = Post { author: user, parent: post.id, kind: "revision", status: "inherit",
+        slug: "${post.id}-$name-v1", date: post.modified.clone(), gmt: post.modified_gmt.clone(),
+        modified: post.modified.clone(), modified_gmt: post.modified_gmt.clone(),
+        title: post.title.clone(), content: post.content.clone(), excerpt: post.excerpt.clone(),
+        comments: "closed", pings: "closed" }
+    if autosave {
+        let old = scalar("SELECT ID FROM ${Db.prefix()}posts WHERE post_type='revision' AND post_parent=${post.id} AND post_author=$user AND post_name=? ORDER BY ID DESC LIMIT 1",[draft.slug.clone()])?
+        draft.id = number(old)
+    }
+    if draft.id == 0 { insert_post_row(mut draft,site)? }
+    else {
+        draft.guid = scalar("SELECT guid FROM ${Db.prefix()}posts WHERE ID=${draft.id}",[])?
+        update_post_row(draft)?
+    }
+    draft
+}
