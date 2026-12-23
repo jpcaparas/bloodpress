@@ -93,18 +93,19 @@ pub fn Request.invalid_posts(req: Request, kind: str, list: bool) -> Option<Rest
         let orderby: Vec<str> = ["author","date","id","include","modified","parent","relevance","slug","include_slugs","title"]
         if kind == "page" { orderby.push("menu_order") }
         issues.one_of(req, "orderby", orderby)
+        let private_statuses: Vec<str> = ["draft","private","pending","future","trash","any"]
         for status in req.values("status") {
-            if status != "publish" && !(kind == "attachment" && status == "inherit") {
-                issues.add("status","rest_forbidden_status","Status is forbidden.", obj([("status",uint(401))]))
+            if status != "publish" && !(kind == "attachment" && status == "inherit") && !(req.can_collection(kind) && private_statuses.contains(status)) {
+                issues.add("status","rest_forbidden_status","Status is forbidden.", obj([("status",uint(req.auth_status().to_u64()))]))
                 break
             }
         }
     }
     if issues.any() { return .Some(issues.response()) }
-    if req.get("context") == "edit" {
+    if req.editing() && !req.can_collection(kind) {
         let msg = if list { "Sorry, you are not allowed to edit posts in this post type." }
             else { "Sorry, you are not allowed to edit this post." }
-        return .Some(rest_error(401, "rest_forbidden_context", msg))
+        return .Some(rest_error(req.auth_status(), "rest_forbidden_context", msg))
     }
     if list && req.get("orderby") == "include" && req.values("include").is_empty() {
         return .Some(rest_error(400,"rest_orderby_include_missing_include","You need to define an include parameter to order by include.").allowed("GET"))

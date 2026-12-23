@@ -49,7 +49,24 @@ pub fn sort_ids(ids: Vec<str>, field: str) -> str {
 pub fn Request.post_selection(req: Request, kind: str, t: str) -> Selection {
     let page = req.paging()
     let sel = Selection { limit: page.size, offset: page.offset }
-    if kind == "attachment" { sel.add("p.post_status IN ('inherit','publish')") }
+    let status = req.values("status")
+    if req.can_collection(kind) && !status.is_empty() {
+        if status.contains("any") {
+            sel.add("p.post_status NOT IN ('inherit','trash','auto-draft')")
+        } else {
+            let marks: Vec<str> = []
+            for s in status {
+                marks.push("?")
+                sel.params.push(s.clone())
+            }
+            sel.add("p.post_status IN (${std.text.join(marks,",")})")
+        }
+        let noun = if kind == "page" { "pages" } else { "posts" }
+        if !req.can("edit_others_$noun") {
+            if req.editing() { sel.add("p.post_author=${req.user_id}") }
+            else { sel.add("p.post_status='publish' OR p.post_author=${req.user_id}") }
+        } else if !req.can("read_private_$noun") { sel.add("p.post_status!='private' OR p.post_author=${req.user_id}") }
+    } else if kind == "attachment" { sel.add("p.post_status IN ('inherit','publish')") }
     else { sel.add("p.post_status='publish'") }
     if !kind.is_empty() { sel.filter("p.post_type=?", kind) }
     sel.ids(req, "include", "p.ID", false)

@@ -1,0 +1,34 @@
+namespace bloodpress
+
+/// Only reconstruct known elements from literal tokens. Strip attributes
+/// and retain the text of unknown elements for roles without unfiltered_html.
+pub fn limited_html(source: str) -> str {
+    let allowed: Vec<str> = ["p","div","br","hr","h1","h2","h3","h4","h5","h6","ul","ol","li","b","strong","i","em","s","del","ins","code","pre","blockquote","cite","kbd","sup","sub","mark","small","span","figure","figcaption","table","tr","th","td","tbody","thead","tfoot"]
+    let out = ""
+    let at: u64 = 0
+    while at < source.len() {
+        let left = source.find_from("<",at) ?? source.len()
+        out.push(source[at..left])
+        if left == source.len() { break }
+        let right = source.find_from(">",left + 1) ?? source.len()
+        if right == source.len() { out.push(esc(source[left..right])); break }
+        let inside = source[left + 1..right].trim()
+        let close = inside.starts_with("/")
+        let tag = std.text.trim_matches(inside,"/").split(" ")
+        let name = std.text.lower(tag[0])
+        if allowed.contains(name) {
+            if close { out.push("</$name>") } else { out.push("<$name>") }
+        } else if inside.starts_with("!-- wp:") || inside.starts_with("!-- /wp:") {
+            if inside.ends_with("--") && !inside.contains("<") && !inside.contains("--!") {
+                out.push("<$inside>")
+            }
+        }
+        at = right + 1
+    }
+    out
+}
+
+test "limited author markup retains paragraphs and inline emphasis" {
+    assert limited_html("<p class=\"lead\">New <em>issue</em></p>") == "<p>New <em>issue</em></p>"
+    assert limited_html("<p>3 < 4") == "<p>3 &lt; 4"
+}

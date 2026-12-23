@@ -1,0 +1,144 @@
+namespace bloodpress
+
+priv fn write_forbidden(req: Request, action: str) -> Rest {
+    if action == "create" { return rest_error(req.auth_status(),"rest_cannot_create","Sorry, you are not allowed to create posts as this user.") }
+    rest_error(req.auth_status(),"rest_cannot_$action","Sorry, you are not allowed to $action this post.")
+}
+
+priv fn set_post_date(mut p: Post, args: Val, req: Request, site: Site, creating: bool) {
+    let key = if args.has("date_gmt") { "date_gmt" } else { "date" }
+    let supplied = args.str_at(key)
+    let normalized = sql_instant(supplied)
+    if normalized is .Some(date) {
+        let ts = std.time.parse_rfc3339("${date.replace(" ","T")}Z") ?? return
+        let offset = std.num.clamp(std.num.parse_f64(site.option("gmt_offset")) ?? 0.0,-14.0,14.0)
+        let local = key == "date" && supplied.len() == 19
+        let stamp = if local { ts.ns - (offset * 3600000000000.0).to_i64() } else { ts.ns }
+        p.gmt = sql_date(stamp)
+        p.date = site.local_time(stamp)
+    } else if creating || p.gmt.starts_with("0000-") {
+        p.date = site.local_time(req.now)
+        p.gmt = sql_date(req.now)
+    }
+    if (p.status == "draft" || p.status == "pending") && normalized.is_none() && (creating || !args.has("date")) {
+        p.gmt = "0000-00-00 00:00:00"
+    }
+    if p.status == "publish" || p.status == "future" {
+        let next = sql_date(req.now + 60000000000)
+        p.status = if p.gmt >= next { "future" } else { "publish" }
+    }
+    p.modified = site.local_time(req.now)
+    p.modified_gmt = sql_date(req.now)
+}
+
+priv fn valid_parent(p: Post, id: u64) -> bool needs { Db } fails { DbError } {
+    let next = id
+    for _ in 0..100 {
+        if next == 0 { return true }
+        if next == p.id { return false }
+        let item = get_post(next)? ?? return false
+        if p.kind == "page" && item.kind != "page" { return false }
+        next = item.parent
+    }
+    false
+}
+
+pub fn prepare_post(mut p: Post, args: Val, site: Site, req: Request) -> Option<Rest> needs { Db } fails { DbError } {
+    let creating = p.id == 0
+    let noun = if p.kind == "page" { "pages" } else { "posts" }
+    if args.has("status") {
+        let status = args.str_at("status")
+        if (status == "publish" || status == "private" || status == "future") && !req.can("publish_$noun") {
+            return .Some(rest_error(req.auth_status(),"rest_cannot_publish","Sorry, you are not allowed to publish posts in this post type."))
+        }
+        p.status = status
+    }
+    if args.has("author") && args.str_at("author") != "0" {
+        let author = number(args.str_at("author"))
+        if author != req.user_id && !req.can("edit_others_$noun") {
+            return .Some(rest_error(req.auth_status(),"rest_cannot_edit_others","Sorry, you are not allowed to create posts as this user."))
+        }
+        if get_user(author)?.is_none() { return .Some(rest_error(400,"rest_invalid_author","Invalid author ID.")) }
+        p.author = author
+    }
+    if args.has("parent") && (p.kind == "page" || p.kind == "attachment") {
+        let parent = number(args.str_at("parent"))
+        if !valid_parent(p,parent)? { return .Some(rest_error(400,"rest_post_invalid_id","Invalid post parent ID.")) }
+        p.parent = parent
+    }
+    if args.has("featured_media") && number(args.str_at("featured_media")) != 0 {
+        let image = get_post(number(args.str_at("featured_media")))? ?? Post {}
+        if image.kind != "attachment" || !image.mime.starts_with("image/") {
+            return .Some(rest_error(400,"rest_invalid_featured_media","Invalid featured media ID."))
+        }
+    }
+    if args.has("sticky") && !req.can("edit_others_posts") { return .Some(rest_error(req.auth_status(),"rest_cannot_assign_sticky","Sorry, you are not allowed to make posts sticky.")) }
+    if args.has("title") { p.title = args.raw_field("title") }
+    if args.has("content") { p.content = args.raw_field("content") }
+    if args.has("excerpt") { p.excerpt = args.raw_field("excerpt") }
+    if !req.can("unfiltered_html") {
+        if args.has("title") { p.title = strip_tags(p.title) }
+        if args.has("content") { p.content = limited_html(p.content) }
+        if args.has("excerpt") { p.excerpt = limited_html(p.excerpt) }
+    }
+    if args.has("password") { p.password = args.str_at("password") }
+    if args.flag("sticky") && !p.password.is_empty() {
+        return .Some(rest_error(400,"rest_invalid_field","A post can not be sticky and have a password."))
+    }
+    if args.has("slug") { p.slug = slugify(args.str_at("slug")) }
+    if p.kind == "page" && args.has("menu_order") { p.menu_order = std.num.parse_i64(args.str_at("menu_order")) ?? 0 }
+    if args.has("comment_status") { p.comments = args.str_at("comment_status") }
+    if args.has("ping_status") { p.pings = args.str_at("ping_status") }
+    if p.title.trim().is_empty() && p.content.trim().is_empty() && p.excerpt.trim().is_empty() {
+        return .Some(rest_error(400,"empty_content","Content, title, and excerpt are empty."))
+    }
+    set_post_date(mut p,args,req,site,creating)
+    .None
+}
+
+pub fn saved_document(p: Post, site: Site, req: Request) -> Rest needs { Db } fails { DbError } {
+    let info = post_info([p.clone()])?
+    rest_ok(post_document(p,info[0],site,req.as_editor())?).allowed(std.text.join(post_verbs(p,req),", "))
+}
+
+pub fn mutate_post(req: Request, site: Site, kind: str, id: Option<u64>) -> Rest needs { Db } fails { DbError } {
+    let args = req.payload()
+    let creating = id.is_none()
+    let allow = if req.can_collection(kind) { "GET, POST" } else { "GET" }
+    if !(req.method is .Delete) {
+        if validate_write(mut args,kind) is .Some(bad) { return bad.allowed(allow) }
+    }
+    let p = new_post(site,kind,req.user_id,req.now)
+    if id is .Some(key) {
+        let missing = rest_error(404,"rest_post_invalid_id","Invalid post ID.")
+        p = get_post(key)? ?? return missing
+        if p.kind != kind { return missing }
+        allow = std.text.join(post_verbs(p,req),", ")
+        let op = if req.method is .Delete { "delete" } else { "edit" }
+        if !req.can_post(op,p) { return write_forbidden(req,op).allowed(allow) }
+    } else {
+        if number(args.str_at("id")) > 0 { return rest_error(400,"rest_post_exists","Cannot create existing post.").allowed(allow) }
+        if !req.can_collection(kind) { return write_forbidden(req,"create").allowed(allow) }
+    }
+    if !Db.writable() { return rest_error(403,"rest_forbidden","This site is open for reading only.") }
+    if req.method is .Delete {
+        if args.flag("force") {
+            let previous = saved_document(p,site,req)?
+            erase_post(p)?
+            return rest_ok(obj([("deleted",boolean(true)),("previous",previous.data)])).allowed("")
+        }
+        if p.status == "trash" { return rest_error(410,"rest_already_trashed","The post has already been deleted.").allowed(allow) }
+        let trashed = trash_post(p,site,req.now)?
+        return saved_document(trashed,site,req)?
+    }
+    if prepare_post(mut p,args,site,req)? is .Some(error) { return error.allowed(allow) }
+    if args.has("sticky") { args.put("sticky",boolean(args.flag("sticky"))) }
+    let saved = save_post(p,site,args,req.user_id)?
+    let result = saved_document(saved,site,req)?
+    if creating {
+        result.status = 201
+        result.allow = allow
+        result.headers.push(("Location",saved.api_link(site)))
+    }
+    result
+}

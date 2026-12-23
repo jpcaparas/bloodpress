@@ -1,0 +1,125 @@
+namespace bloodpress
+
+pub fn Request.payload(req: Request) -> Val {
+    let result = object()
+    for (name,value) in req.params {
+        if name.ends_with("[]") {
+            let key = name[0..name.len() - 2].clone()
+            let values = result.get(key)
+            if !(values.kind is .Array) { values = array() }
+            values.push(text(value))
+            result.put(key,values)
+        } else { result.put(name,text(value)) }
+    }
+    for i in 0..req.json.keys.len() {
+        result.put(req.json.keys[i],req.json.items[i].clone())
+    }
+    result
+}
+
+pub fn Val.flag(v: Val, key: str) -> bool {
+    let s = std.text.lower(v.str_at(key))
+    s == "true" || s == "1"
+}
+
+pub fn Val.raw_field(v: Val, key: str) -> str {
+    let item = v.get(key)
+    if item.kind is .Object | .Array { return item.str_at("raw") }
+    item.data.clone()
+}
+
+pub fn Val.string_list(v: Val, key: str) -> Vec<str> {
+    let source = v.get(key)
+    let result: Vec<str> = []
+    if source.kind is .Array {
+        for item in source.items { result.push(item.data.clone()) }
+    } else {
+        for piece in source.data.split(",") {
+            if !piece.trim().is_empty() { result.push(piece.trim()) }
+        }
+    }
+    result
+}
+
+pub fn Request.auth_status(req: Request) -> u16 { if req.user_id == 0 { 401 } else { 403 } }
+
+pub fn Request.editing(req: Request) -> bool { req.get("context") == "edit" }
+
+pub fn Request.as_editor(req: Request) -> Request {
+    let edit = req.clone()
+    edit.params.push(("context","edit"))
+    edit
+}
+
+pub fn Issues.enum_input(mut issues: Issues, args: Val, name: str, choices: Vec<str>) {
+    if !args.has(name) { return }
+    issues.one_of(Request { params: [(name.clone(),args.str_at(name))] },name,choices)
+}
+
+pub fn Issues.int_input(mut issues: Issues, args: Val, name: str) {
+    if args.has(name) && (!is_integer(args.str_at(name)) || args.get(name).kind is .Bool) {
+        issues.type_error(name,name,"integer")
+    }
+}
+
+pub fn Issues.bool_input(mut issues: Issues, args: Val, name: str) {
+    if !args.has(name) || args.get(name).kind is .Bool { return }
+    let choices: Vec<str> = ["0","1","true","false"]
+    if !choices.contains(std.text.lower(args.str_at(name))) { issues.type_error(name,name,"boolean") }
+}
+
+pub fn Issues.str_input(mut issues: Issues, args: Val, name: str) {
+    if args.has(name) && !(args.get(name).kind is .Text) { issues.type_error(name,name,"string") }
+}
+
+pub fn Issues.date_input(mut issues: Issues, args: Val, name: str) {
+    if args.has(name) && !(args.get(name).kind is .Null) && sql_instant(args.str_at(name)).is_none() {
+        issues.add(name,"rest_invalid_date","Invalid date.",null())
+    }
+}
+
+pub fn Issues.ids_input(mut issues: Issues, mut args: Val, name: str) {
+    if !args.has(name) { return }
+    let ids = args.string_list(name)
+    let list = array()
+    for i in 0..ids.len() {
+        if !is_integer(ids[i]) {
+            issues.type_error(name,"$name[$i]","integer")
+            return
+        }
+        list.push(uint(number(ids[i])))
+    }
+    args.put(name,list)
+}
+
+pub fn validate_write(mut args: Val, kind: str) -> Option<Rest> {
+    let issues = Issues {}
+    issues.date_input(args,"date")
+    issues.date_input(args,"date_gmt")
+    issues.str_input(args,"slug")
+    issues.enum_input(args,"status",["publish","future","draft","pending","private"])
+    issues.str_input(args,"password")
+    if kind == "page" { issues.int_input(args,"parent") }
+    issues.int_input(args,"author")
+    issues.int_input(args,"featured_media")
+    for name in ["comment_status","ping_status"] { issues.enum_input(args,name,["open","closed"]) }
+    if kind == "page" { issues.int_input(args,"menu_order") }
+    if kind == "post" {
+        issues.enum_input(args,"format",["standard","aside","chat","gallery","link","image","quote","status","video","audio"])
+        issues.bool_input(args,"sticky")
+        issues.ids_input(mut args,"categories")
+        issues.ids_input(mut args,"tags")
+    }
+    if issues.any() { return .Some(issues.response()) }
+    .None
+}
+
+test "structured post input and form fields retain raw content" {
+    let r = Request { params: http.Form.parse("tags%5B%5D=3&tags%5B%5D=4&title=from+form"),
+        json: obj([("title",obj([("raw",text("Title"))])),("sticky",boolean(false))]) }
+    let input = r.payload()
+    assert input.raw_field("title") == "Title"
+    assert validate_write(mut input,"post").is_none()
+    assert input.get("tags").json() == "[3,4]"
+    assert !input.flag("sticky")
+}

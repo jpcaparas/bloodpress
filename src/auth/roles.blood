@@ -96,9 +96,9 @@ pub fn Request.can(req: Request, capability: str) -> bool {
 
 pub fn Request.can_post(req: Request, action: str, post: Post) -> bool {
     let noun = if post.kind == "page" { "pages" } else { "posts" }
+    if action == "read" && post.status == "publish" { return true }
     if post.kind == "wp_navigation" || post.kind == "wp_template" || post.kind == "wp_template_part" { return req.can("edit_theme_options") }
     if action == "read" {
-        if post.status == "publish" { return true }
         if post.author == req.user_id && req.can("read") { return true }
         if post.status == "private" { return req.can("read_private_$noun") }
         return req.can_post("edit",post)
