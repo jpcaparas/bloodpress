@@ -6,38 +6,39 @@ test "authenticated content edits round trip while drafts stay out of public rea
         defer std.r#test.TempDir.close_quiet(move tmp)
         let cfg = Config { sqlite: std.path.join(tmp.path(),"desk.sqlite"), prefix: "sample_", url:"http://journal.test", writable: true, demo_password: "example for tests" }
         prepare_demo(cfg)?
-        provide { SQLite(cfg) } {
+        provide { PluginTransport.Offline, SQLite(cfg) } {
             let site = Site.load(cfg)?
             let reg = core_routes()?
+            let runtime=Machine {}
             for name in ["posts","pages"] {
                 let base = "/wp/v2/$name"
                 let req = Request { now: std.sys.Clock.wall().ns, method: .Post,
                     json: obj([("title",text("Northbound")),("content",text("One more crossing.")),("status",text("draft"))]) }
-                assert api_request(reg,site,req,base)?.status == 401
+                assert api_request(reg,site,req,base,mut runtime,null())?.status == 401
                 req.identify(site,1)?
-                let created = api_request(reg,site,req,base)?
+                let created = api_request(reg,site,req,base,mut runtime,null())?
                 assert created.status == 201
                 let path = "$base/${created.data.str_at("id")}"
-                assert api_request(reg,site,Request {},path)?.status == 401
+                assert api_request(reg,site,Request {},path,mut runtime,null())?.status == 401
                 let other = Request { user_id: 2, caps: ["read","edit_posts","edit_pages"], method: .Patch, json: req.json.clone() }
-                assert api_request(reg,site,other,path)?.status == 403
+                assert api_request(reg,site,other,path,mut runtime,null())?.status == 403
                 req.json = obj([("status",text("publish")),("title",obj([("raw",text("Tide table"))]))])
                 req.method = .Patch
-                let published = api_request(reg,site,req,path)?
+                let published = api_request(reg,site,req,path,mut runtime,null())?
                 assert published.status == 200
                 assert published.data.str_at("slug") == "tide-table"
                 assert published.data.get("guid").str_at("raw") == created.data.get("guid").str_at("raw")
-                let viewed = api_request(reg,site,Request {},path)?
+                let viewed = api_request(reg,site,Request {},path,mut runtime,null())?
                 assert viewed.status == 200
                 assert !viewed.data.get("content").has("raw")
                 assert viewed.data.get("title").str_at("rendered") == "Tide table"
                 req.json = object()
                 req.method = .Delete
-                assert api_request(reg,site,req,path)?.data.str_at("status") == "trash"
-                assert api_request(reg,site,req,path)?.status == 410
+                assert api_request(reg,site,req,path,mut runtime,null())?.data.str_at("status") == "trash"
+                assert api_request(reg,site,req,path,mut runtime,null())?.status == 410
                 req.params.push(("force","true"))
-                assert api_request(reg,site,req,path)?.data.flag("deleted")
-                assert api_request(reg,site,Request {},path)?.status == 404
+                assert api_request(reg,site,req,path,mut runtime,null())?.data.flag("deleted")
+                assert api_request(reg,site,Request {},path,mut runtime,null())?.status == 404
             }
         }
     }

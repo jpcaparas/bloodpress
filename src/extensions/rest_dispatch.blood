@@ -105,7 +105,7 @@ pub fn Machine.rest_response(mut vm: Machine, reg: Registry, route: str) -> Rest
         else if vm.custom_rest(reg,route)? is .Some(response) { response }
         else if extension_route(route) && !(vm.req.method is .Options) && reg.lookup(route).is_some() { vm.extension_rest(route)? }
         else {
-            let reply=api_request(reg,vm.site,vm.req,route)?
+            let reply=api_request(reg,vm.site.clone(),vm.req.clone(),route,mut vm,req)?
             vm.extra_fields(route,req,mut reply)?
             reply
         }

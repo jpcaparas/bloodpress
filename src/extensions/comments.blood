@@ -9,10 +9,11 @@ pub fn php_params(value: Val) -> Val {
 
 pub fn Comment.php_fields(c: Comment) -> Val {
     obj([("comment_ID",text("${c.id}")),("comment_post_ID",text("${c.post.id}")),
+        ("comment_author_IP",text(c.ip)),("comment_agent",text(c.agent)),
         ("comment_author",text(c.name)),("comment_author_url",text(c.url)),
         ("comment_author_email",text(c.email)),("comment_date",text(c.date)),("comment_date_gmt",text(c.gmt)),
         ("comment_content",text(c.content)),("comment_type",text(c.kind)),
-        ("comment_approved",text(if c.status=="approved" { "1" } else { c.status.clone() })),
+        ("comment_approved",text(comment_status(c.status))),
         ("comment_parent",text("${c.parent}")),("user_id",text("${c.author}"))])
 }
 
@@ -42,7 +43,8 @@ priv fn Machine.comments_template(mut vm: Machine, template: str) -> Val needs {
     let name = if template.is_empty() { "comments.php" } else { std.text.strip_prefix(template,"/") ?? template.clone() }
     let file = vm.locate([name])
     if file.is_empty() {
-        let out = discussion(vm.site,vm.req,vm.post) ?? fail vm.error("Could not render comments")
+        let extra=vm.comment_extras(vm.post.clone())?
+        let out = discussion(vm.site,vm.req,vm.post,extra) ?? fail vm.error("Could not render comments")
         return vm.echo_text(out)?
     }
     vm.load_template(file,false,array())?
@@ -104,6 +106,24 @@ pub fn Machine.comments_api(mut vm: Machine, name: str, args: Val) -> Option<Val
             if name == "have_comments" { boolean(count > number(vm.data.str_at("comment_cursor"))) }
             else { uint(if count > 0 { 1 } else { 0 }) }
         }
+        "wp_check_comment_disallowed_list" => boolean(comment_disallowed(vm.site,args))
+        "wp_filter_comment" => vm.filter_comment(a)?
+        "get_comment" => {
+            let handle=if a.kind is .Handle { a.clone() } else {
+                let key=if a.truth() { a.clone() } else { vm.get_global("comment") }
+                if key.kind is .Handle { key.clone() }
+                else {
+                    let id=number(key.php_string())
+                    let saved=get_comment(id) ?? fail vm.error("Could not load this comment")
+                    let item=saved ?? return .Some(null())
+                    vm.instance("WP_Comment",item.php_fields())
+                }
+            }
+            let value=vm.apply("get_comment",arr([handle]),true)?
+            if b.data=="ARRAY_A" { vm.deref(value).php_array() }
+            else if b.data=="ARRAY_N" { arr(vm.deref(value).items.clone()) }
+            else { value }
+        }
         "get_comments" => {
             let options = php_params(a)
             vm.read_comments(number(options.str_at("post_id")),options)?
@@ -140,7 +160,8 @@ pub fn Machine.comments_api(mut vm: Machine, name: str, args: Val) -> Option<Val
         "comment_form" => {
             if vm.post.comments != "open" { vm.action("comment_form_comments_closed")?; return .Some(null()) }
             vm.action("comment_form_before")?
-            let out = comment_form(vm.site,vm.req,vm.post)
+            let extra=vm.comment_extras(vm.post.clone())?
+            let out = comment_form(vm.site,vm.req,vm.post,extra)
             vm.write(out)?
             vm.action("comment_form_after")?
             null()

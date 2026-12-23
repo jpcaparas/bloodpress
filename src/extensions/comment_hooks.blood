@@ -1,0 +1,104 @@
+namespace bloodpress
+
+pub fn Machine.comment_extras(mut vm: Machine, post: Post) -> str needs { PhpHost } fails { PhpError } {
+    if !Db.writable() || post.comments!="open" || !post.password.is_empty() { return "" }
+    if vm.req.user_id==0 && vm.site.option("comment_registration")=="1" { return "" }
+    if !vm.has_hook("comment_form",null()).truth() && !vm.has_hook("all",null()).truth() { return "" }
+    let previous=vm.drain()
+    let _=vm.apply("comment_form",arr([uint(post.id)]),false)?
+    let extra=vm.drain()
+    vm.output=previous
+    extra
+}
+
+pub fn comment_disallowed(site: Site, fields: Val) -> bool {
+    let values: Vec<str>=[]
+    for value in fields.items { values.push(value.php_string()) }
+    let all=std.text.lower(std.text.join(values,"\n"))
+    let plain=strip_tags(all)
+    for line in site.option("disallowed_keys").split("\n") {
+        let word=std.text.lower(line.trim())
+        if !word.is_empty() && (all.contains(word) || plain.contains(word)) { return true }
+    }
+    false
+}
+
+pub fn Machine.filter_comment(mut vm: Machine, input: Val) -> Val needs { PhpHost } fails { PhpError } {
+    let data=input.php_array()
+    if data.flag("filtered") { return data }
+    for key in ["comment_author","comment_author_email","comment_author_url","comment_content","comment_author_IP","comment_agent"] {
+        let hook=match key {
+            "comment_author" => "pre_comment_author_name"
+            "comment_author_IP" => "pre_comment_user_ip"
+            "comment_agent" => "pre_comment_user_agent"
+            _ => "pre_$key"
+        }
+        let value=data.get(key).php_string()
+        if key=="comment_author" { value=strip_tags(value).trim() }
+        if key=="comment_author_url" {
+            if !value.is_empty() && !value.contains(":") && !value.starts_with("/") { value="http://$value" }
+            value=clean_link(value)
+        }
+        let result=vm.apply(hook,arr([text(value)]),true)?
+        data.put(key,result)
+    }
+    data.put("filtered",boolean(true))
+    data
+}
+
+pub fn comment_approval(state: str) -> Val {
+    let code=comment_status(state)
+    if code=="1" || code=="0" { uint(number(code)) } else { text(code) }
+}
+
+pub fn Machine.comment_input(mut vm: Machine, item: Comment, form: bool, request: Val) -> Val needs { PhpHost } fails { PhpError } {
+    let values=item.php_fields().php_array()
+    values.put("comment_post_ID",uint(item.post.id))
+    values.put("user_ID",uint(item.author))
+    values.put("user_id",uint(item.author))
+    values.put("comment_parent",uint(item.parent))
+    if item.id==0 { values.drop_key("comment_ID") }
+    if form {
+        values=vm.apply("preprocess_comment",arr([values]),true)?
+    } else {
+        values=vm.apply("rest_pre_insert_comment",arr([values,request.clone()]),true)?
+    }
+    if vm.is_a(values,"WP_Error") || vm.flow is .Exit { return values }
+    vm.filter_comment(values)?
+}
+
+priv fn transition_state(state: str) -> str {
+    match comment_status(state) {
+        "1" => "approved"
+        "0" => "unapproved"
+        _ => state.clone()
+    }
+}
+
+pub fn Machine.comment_saved(mut vm: Machine, saved: Comment, before: str, fields: Val, request: Val) needs { PhpHost } fails { PhpError } {
+    let id=uint(saved.id)
+    let comment=vm.instance("WP_Comment",saved.php_fields())
+    let creating=before.is_empty()
+    if creating {
+        let meta=fields.get("comment_meta")
+        for key in meta.keys {
+            let _=vm.metadata_api("add_comment_meta",arr([id.clone(),text(key),meta.get(key),boolean(true)]))?
+        }
+        let _=vm.apply("wp_insert_comment",arr([id.clone(),comment.clone()]),false)?
+        let _=vm.apply("comment_post",arr([id.clone(),comment_approval(saved.status),fields.clone()]),false)?
+    } else {
+        let _=vm.apply("edit_comment",arr([id.clone(),fields.clone()]),false)?
+        let old=transition_state(before)
+        let next=transition_state(saved.status)
+        if old!=next {
+            let _=vm.apply("transition_comment_status",arr([text(next),text(old),comment.clone()]),false)?
+            let _=vm.apply("comment_${old}_to_$next",arr([comment.clone()]),false)?
+        }
+        let _=vm.apply("comment_${next}_${saved.kind}",arr([id,comment.clone()]),false)?
+    }
+    if request.kind is .Handle {
+        for hook in ["rest_insert_comment","rest_after_insert_comment"] {
+            let _=vm.apply(hook,arr([comment.clone(),request.clone(),boolean(creating)]),false)?
+        }
+    }
+}

@@ -177,7 +177,7 @@ Custom field registration, the request-local object cache and secondary
 `WP_Query` loops share the site's post and metadata stores. Advanced Custom
 Fields 6.8.13.1 saved local group values on SQLite and updated them through
 the native REST posts endpoint. Additional REST fields support read and
-update callbacks on core resources. The group editor remains untested.
+update callbacks on core resources. New field groups still need editor support.
 PHP handles error callbacks, shutdown actions and output filtering.
 The memory counters report Linux process RSS and the high-water mark.
 The PHP environment is per request and does not inherit server secrets.
@@ -191,7 +191,10 @@ The browser implements subsets of the DOM, component, state and translation
 interfaces. ACF Settings saved and restored a switch and a text field. The PHP rewrite service supports custom
 rules, tags, endpoints and query filters. Native permalink handling and
 generated rules do not yet cover every WordPress rewrite.
-Akismet's key setup page opened and its widget rendered a saved count. The widget
+Akismet's setup page and widget rendered correctly. Public comment forms and
+REST writes dispatch moderation filters, store comment metadata and notify
+plugins of status changes. Akismet classified two comments using local HTTP
+responses on both databases. The real external service is untested. The widget
 factory supports numbered sidebar settings and PHP rendering callbacks.
 The desk supports registered collection links, meta boxes, dashboard
 widgets and suggested privacy policy content. PHP can include supported
@@ -201,7 +204,7 @@ a browser submission. That check used the private local outbox. A separate
 SMTP test delivered messages to a local test relay. A PHP list table
 subclass rendered the saved form and its
 row actions. The dashboard used locally saved metadata, with links for
-uncached remote news. Spam checking still needs work.
+uncached remote news. Contact form spam checking remains untested.
 Extension HTTP calls support request and response filters, redirects,
 response headers, cookies, bounded bodies and local file downloads. Each
 external origin needs explicit permission. Local requests run in a fresh
@@ -211,8 +214,9 @@ both backends. Enabling `SAVEQUERIES` records statement timings and SQL
 templates for the current request. Bound values stay out of these records. PHP JSON supports flags and serialization callbacks.
 Multibyte strings support Unicode, ASCII, Latin-1 and Windows-1252.
 Redirection 5.10.1 installed its tables on SQLite through its REST API.
-A saved redirect returned the expected 301 and recorded a hit. The desk wizard
-completed and its table showed the saved rule and count.
+A visitor following a rule added through the desk received the expected
+301. The setup wizard completed and its table showed the saved rule and
+one hit after reload.
 WP Super Cache activated and started on a fresh SQLite demo. Its seven
 settings tabs opened. Guest requests reused an HTML page from the plugin’s
 cache. A signed-in request bypassed it. Compression helpers support gzip,

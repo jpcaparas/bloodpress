@@ -36,11 +36,10 @@ pub fn clean_email(s: str) -> bool {
 pub fn moderate(site: Site, item: Comment, req: Request) -> str needs { Db } fails { DbError } {
     if req.can("moderate_comments") || req.user_id > 0 && req.user_id == item.post.author { return "1" }
     let haystack = std.text.lower("${item.name}\n${item.email}\n${item.url}\n${item.content}")
-    for key in ["disallowed_keys","moderation_keys"] {
-        for word in site.option(key).split("\n") {
-            let needle = std.text.lower(word.trim())
-            if !needle.is_empty() && haystack.contains(needle) { return if key == "disallowed_keys" { "trash" } else { "0" } }
-        }
+    if comment_disallowed(site,arr([text(item.name),text(item.email),text(item.url),text(item.content),text(item.ip),text(item.agent)])) { return "trash" }
+    for word in site.option("moderation_keys").split("\n") {
+        let needle = std.text.lower(word.trim())
+        if !needle.is_empty() && haystack.contains(needle) { return "0" }
     }
     if site.option("comment_moderation") == "1" { return "0" }
     let max_links = number(site.option("comment_max_links"))

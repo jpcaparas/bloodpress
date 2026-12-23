@@ -82,7 +82,10 @@ pub fn front(req: Request, site: Site, mut vm: Machine) -> http.Response needs {
         out.push("<article id=\"post-${p.id}\"><time datetime=\"$date\">$date</time><section><$level><a href=\"$href\">$label</a></$level>${featured.str_at("${p.id}")}<div class=\"entry\">$content</div>")
         if !a.single { out.push("<a class=\"read\" href=\"$href\">Read entry <span>↗</span></a>") }
         out.push("</section></article>")
-        if a.single { out.push(discussion(site,req,p)?) }
+        if a.single {
+            let extra=if extensions { vm.comment_extras(p)? } else { "" }
+            out.push(discussion(site,req,p,extra)?)
+        }
     }
     if a.more { out.push("<a href=\"${esc(a.page_link(site,a.page+1))}\">Earlier entries →</a>") }
     if a.page > 1 { out.push("<a href=\"${esc(a.page_link(site,a.page-1))}\">← Later entries</a>") }

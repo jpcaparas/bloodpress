@@ -9,7 +9,7 @@ pub fn Request.route(req: Request) -> Option<str> {
     .Some("/${std.text.trim_matches(path,"/")}")
 }
 
-pub fn api_request(reg: Registry, site: Site, req: Request, route: str) -> Rest needs { Db, std.sys.Random, std.sys.Fs } fails { DbError } {
+pub fn api_request(reg: Registry, site: Site, req: Request, route: str, mut vm: Machine, request: Val) -> Rest needs { PhpHost } fails { DbError, PhpError } {
     let i = reg.lookup(route) ?? return if req.method is .Options { rest_ok(array()).allowed("") } else { no_route() }
     if !reg.routes[i].accepts(req.method) { return no_route() }
     let path = std.text.trim_matches(route,"/").split("/")
@@ -60,7 +60,10 @@ pub fn api_request(reg: Registry, site: Site, req: Request, route: str) -> Rest 
                 "wp_pattern_category" => return rest_terms(req,site,"wp_pattern_category",id)?
                 "users" => return rest_users(req,site,id)?
                 "search" if req.is_read() && id.is_none() => return rest_search(req,site)?
-                "comments" => return rest_comments(req,site,id)?
+                "comments" => {
+                    if !req.is_read() { return vm.mutate_comment(req,site,id,false,request)? }
+                    return rest_comments(req,site,id)?
+                }
                 "categories" => return rest_terms(req,site,"category",id)?
                 "tags" => return rest_terms(req,site,"post_tag",id)?
                 _ => ()

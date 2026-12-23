@@ -134,11 +134,11 @@ priv fn change_comment(mut item: Comment, site: Site, req: Request, args: Val, f
         let state = comment_status(args.str_at("status"))
         if state.is_empty() || state == "post-trashed" { return .Some(rest_error(400,"rest_comment_invalid_status","Invalid comment status.")) }
         item.status = state
-    } else if creating { item.status = moderate(site,item,req)? }
+    }
     .None
 }
 
-pub fn mutate_comment(req: Request, site: Site, id: Option<u64>, form: bool) -> Rest needs { Db } fails { DbError } {
+pub fn Machine.mutate_comment(mut vm: Machine, req: Request, site: Site, id: Option<u64>, form: bool, request: Val) -> Rest needs { PhpHost } fails { DbError, PhpError } {
     if req.bad_body { return bad_json() }
     let args = req.payload()
     let creating = id.is_none()
@@ -160,6 +160,7 @@ pub fn mutate_comment(req: Request, site: Site, id: Option<u64>, form: bool) -> 
         item.post = get_post(number(args.str_at("post")))? ?? return rest_error(403,"rest_comment_invalid_post_id","Invalid post ID.")
     }
     if !Db.writable() { return rest_error(403,"rest_forbidden","This site is open for reading only.") }
+    let before=if creating { "" } else { item.status.clone() }
     if req.method is .Delete {
         if args.flag("force") {
             let previous = item.edit_document(site,req.as_editor())
@@ -169,9 +170,37 @@ pub fn mutate_comment(req: Request, site: Site, id: Option<u64>, form: bool) -> 
         if item.status == "trash" { return rest_error(410,"rest_already_trashed","The comment is already in the trash.") }
         item.status = "trash"
     } else if change_comment(mut item,site,req,args,form)? is .Some(error) { return error }
+    let fields=array()
+    if vm.frames.is_empty() && creating && (form || !args.has("status")) { item.status=moderate(site,item,req)? }
+    if !vm.frames.is_empty() && !(req.method is .Delete) {
+        fields=vm.comment_input(item,form,request)?
+        if vm.flow is .Exit { return rest_error(403,"comment_declined","The site declined this comment.") }
+        if vm.is_a(fields,"WP_Error") { return vm.as_rest(fields,"") }
+        if !(fields.kind is .Array) { return rest_error(400,"invalid_comment","The comment could not be saved.") }
+        item.name=strip_tags(fields.str_at("comment_author")).trim()
+        item.email=fields.str_at("comment_author_email").trim()
+        item.url=clean_link(fields.str_at("comment_author_url"))
+        let content=fields.str_at("comment_content")
+        if content!=item.content {
+            item.content=if form || !req.can("unfiltered_html") { limited_html(content) } else { content.clone() }
+        }
+        if item.content.trim().is_empty() || item.content.len()>65525 || item.name.len()>245 || item.url.len()>200 ||
+                (!item.email.is_empty() && !clean_email(item.email)) {
+            return rest_error(400,"invalid_comment","The comment could not be saved.")
+        }
+        if creating {
+            if form || !args.has("status") { item.status=moderate(site,item,req)? }
+            let state=vm.apply("pre_comment_approved",arr([comment_approval(item.status),fields.clone()]),true)?
+            if vm.is_a(state,"WP_Error") { return vm.as_rest(state,"") }
+            item.status=comment_status(state.php_string())
+            if item.status.is_empty() { return rest_error(400,"invalid_comment_status","The comment could not be saved.") }
+        }
+        fields.put("comment_approved",comment_approval(item.status))
+    }
     let key = save_comment(item)?
     if key == 0 { return rest_error(409,"rest_comment_duplicate","You have already sent this comment.") }
     let saved = get_comment(key)? ?? fail DbError.Missing
+    if !vm.frames.is_empty() { vm.comment_saved(saved,before,fields,request)? }
     let result = rest_ok(saved.edit_document(site,req.as_editor())).allowed("GET, POST, PUT, PATCH, DELETE")
     if creating {
         result.status = 201
@@ -181,7 +210,7 @@ pub fn mutate_comment(req: Request, site: Site, id: Option<u64>, form: bool) -> 
     result
 }
 
-pub fn post_comment_form(site: Site, req: Request, keys: SigningKeys) -> http.Response needs { Db } fails { DbError } {
+pub fn post_comment_form(site: Site, req: Request, keys: SigningKeys, mut vm: Machine) -> http.Response needs { PhpHost } fails { DbError, PhpError } {
     if !(req.method is .Post) { return http.Response.wrong_method("POST") }
     if req.user_id > 0 && !keys.valid_nonce(req,"wp_rest",req.get("_wpnonce"),(req.now/1000000000).to_u64()) {
         return http.Response.text(403,"The form has expired. Reload the post and try again.")
@@ -189,7 +218,8 @@ pub fn post_comment_form(site: Site, req: Request, keys: SigningKeys) -> http.Re
     let submit = Request { method:.Post, ip:req.ip.clone(), user_agent:req.user_agent.clone(), now:req.now, user_id:req.user_id, caps:req.caps.clone(), roles:req.roles.clone(),
         params:[("post",req.get("comment_post_ID")),("parent",req.get("comment_parent")),("author_name",req.get("author")),
             ("author_email",req.get("email")),("author_url",req.get("url")),("content",req.get("comment"))] }
-    let result = mutate_comment(submit,site,.None,true)?
+    let result = vm.mutate_comment(submit,site,.None,true,null())?
+    if vm.flow is .Exit { return vm.web_response() }
     if result.status != 201 { return http.Response.text(result.status,result.data.str_at("message")) }
     if result.data.str_at("status") != "approved" {
         return html(200,"<!doctype html><meta charset=\"utf-8\"><title>Comment received</title><p>Thanks. Your comment is waiting for review.</p><a href=\"${esc(result.data.str_at("link"))}\">Back to the post</a>")

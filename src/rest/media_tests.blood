@@ -12,20 +12,21 @@ test "attachment files, derived sizes, metadata, edited copies and links share o
             site.options.insert("thumbnail_size_w","1")
             site.options.insert("thumbnail_size_h","1")
             let reg = core_routes()?
+            let runtime=Machine {}
             let src = image.Image { w:2,h:1,pixels:[22,12,8,255,122,88,76,255] }
             let file = Upload {name:"Sample image.png",mime:"image/png",form:true,bytes:image.png_encode(src)?}
             let req = Request {method:.Post,now:std.sys.Clock.wall().ns,upload:file,json:obj([("alt_text",text("Two colors"))])}
             let route = "/wp/v2/media"
-            assert api_request(reg,site,req,route)?.status==401
+            assert api_request(reg,site,req,route,mut runtime,null())?.status==401
             req.identify(site,1)?
             req.upload.digest = "wrong"
-            assert api_request(reg,site,req,route)?.status==412
+            assert api_request(reg,site,req,route,mut runtime,null())?.status==412
             req.upload.digest = ""
-            let created = api_request(reg,site,req,route)?
+            let created = api_request(reg,site,req,route,mut runtime,null())?
             assert created.status==201 && created.data.str_at("alt_text")=="Two colors"
             let id = number(created.data.str_at("id"))
             let item = "$route/$id"
-            let read = api_request(reg,site,Request {},item)?
+            let read = api_request(reg,site,Request {},item,mut runtime,null())?
             let source = read.data.str_at("source_url")
             assert source.ends_with("/sample-image.png")
             assert read.data.get("media_details").get("sizes").get("thumbnail").str_at("width")=="1"
@@ -50,23 +51,23 @@ test "attachment files, derived sizes, metadata, edited copies and links share o
             "#,"regenerate.php")?
             assert restored.json()=="[false,true,1,true]"
             assert std.sys.Fs.read(derivative)?==pixels && std.sys.Fs.read(path)?==req.upload.bytes
-            let collision = api_request(reg,site,req,route)?
+            let collision = api_request(reg,site,req,route,mut runtime,null())?
             assert collision.data.str_at("source_url").ends_with("/sample-image-1.png")
             req.upload = Upload {}
             req.json = obj([("src",text(source)),("rotation",uint(90))])
-            let rotated = api_request(reg,site,req,"$item/edit")?
+            let rotated = api_request(reg,site,req,"$item/edit",mut runtime,null())?
             assert rotated.status==201 && rotated.data.get("media_details").str_at("height")=="2"
             req.json = obj([("caption",text("Paint sample"))])
-            assert api_request(reg,site,req,item)?.data.get("caption").str_at("raw")=="Paint sample"
+            assert api_request(reg,site,req,item,mut runtime,null())?.data.get("caption").str_at("raw")=="Paint sample"
             req.json = obj([("featured_media",uint(id))])
-            assert api_request(reg,site,req,"/wp/v2/posts/1")?.status==200
+            assert api_request(reg,site,req,"/wp/v2/posts/1",mut runtime,null())?.status==200
             assert post_meta(1,"_thumbnail_id")? == "$id"
             req.method = .Delete
             req.json = obj([("force",boolean(true))])
-            assert api_request(reg,site,req,item)?.data.flag("deleted")
+            assert api_request(reg,site,req,item,mut runtime,null())?.data.flag("deleted")
             assert post_meta(1,"_thumbnail_id")?.is_empty()
             assert !std.sys.Fs.exists(path)? && !std.sys.Fs.exists(derivative)?
-            assert api_request(reg,site,Request {},item)?.status==404
+            assert api_request(reg,site,Request {},item,mut runtime,null())?.status==404
             assert !post_meta(number(collision.data.str_at("id")),"_wp_attached_file")?.is_empty()
         }
     }

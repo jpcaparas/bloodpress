@@ -139,6 +139,7 @@ pub fn intrinsic(name: str) -> bool {
         "wp_get_referer" | "wp_get_raw_referer" | "wp_die" | "_draft_or_post_title" => true
         "wp_get_post_parent_id" | "get_preview_post_link" => true
         "urlencode" | "rawurlencode" | "urldecode" | "rawurldecode" => true
+        "build_query" | "_http_build_query" => true
         "parse_url" | "wp_parse_url" | "http_build_query" | "parse_str" => true
         "wp_parse_str" => true
         "addslashes" | "stripslashes" | "addcslashes" | "stripcslashes" => true
@@ -239,6 +240,7 @@ pub fn intrinsic(name: str) -> bool {
         "metadata_exists" | "get_metadata" | "add_metadata" | "update_metadata" | "delete_metadata" => true
         "get_post_meta" | "add_post_meta" | "update_post_meta" | "delete_post_meta" => true
         "get_term_meta" | "add_term_meta" | "update_term_meta" | "delete_term_meta" => true
+        "get_comment" | "wp_filter_comment" | "wp_check_comment_disallowed_list" => true
         "get_comment_meta" | "add_comment_meta" | "update_comment_meta" | "delete_comment_meta" => true
         "get_user_meta" | "add_user_meta" | "update_user_meta" | "delete_user_meta" => true
         "iterator_to_array" | "iterator_count" | "is_iterable" | "is_countable" => true

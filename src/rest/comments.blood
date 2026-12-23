@@ -88,7 +88,7 @@ pub fn public_comments(req: Request, id: Option<u64>) -> Rows needs { Db } fails
 }
 
 pub fn rest_comments(req: Request, site: Site, id: Option<u64>) -> Rest needs { Db } fails { DbError } {
-    if !req.is_read() { return mutate_comment(req,site,id,false)? }
+    if !req.is_read() { return no_route() }
     let issues = common_issues(req,id.is_none())
     if id.is_none() {
         issues.dates(req)

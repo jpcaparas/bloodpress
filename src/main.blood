@@ -56,7 +56,7 @@ pub fn site_request(raw: http.Request, move site: Site, cfg: Config, reg: Regist
             vm.report_log()
             return res
         }
-        let reply = if vm.content.is_empty() { api_request(reg,site,req,route)? }
+        let reply = if vm.content.is_empty() { api_request(reg,site,req,route,mut vm,null())? }
             else { vm.rest_response(reg,route)? }
         let res = vm.finish_page(reply.response(req,site))?
         vm.report_log()
@@ -90,7 +90,7 @@ priv fn complete_browser(raw: http.Request, site: Site, req: Request, keys: Sign
 
 priv fn browser_request(raw: http.Request, site: Site, req: Request, keys: SigningKeys, mut vm: Machine) -> http.Response needs { PhpHost, LoginAttempts } fails { DbError, PhpError } {
     if vm.flow is .Exit { return vm.web_response() }
-    if req.path == "/wp-comments-post.php" { return private_page(post_comment_form(site,req,keys)?) }
+    if req.path == "/wp-comments-post.php" { return private_page(post_comment_form(site,req,keys,mut vm)?) }
     if req.path == "/wp-login.php" {
         let page = private_page(login_page(raw,req,site,keys)?)
         let policy = if req.has("key") { "no-referrer" } else { "strict-origin" }

@@ -10,7 +10,7 @@ pub fn post_comments(id: u64, limit: u64, newest: bool) -> Vec<Comment> needs { 
     comments
 }
 
-pub fn comment_form(site: Site, req: Request, p: Post) -> str needs { Db } {
+pub fn comment_form(site: Site, req: Request, p: Post, extra: str) -> str needs { Db } {
     if !Db.writable() || p.comments != "open" || !p.password.is_empty() { return "" }
     if req.user_id == 0 && site.option("comment_registration") == "1" {
         return "<a href=\"${esc(site.base)}/wp-login.php?redirect_to=${encode(p.link(site))}\">Sign in to join the discussion</a>"
@@ -24,7 +24,7 @@ pub fn comment_form(site: Site, req: Request, p: Post) -> str needs { Db } {
         out.push("<label>Email<input type=\"email\" name=\"email\" autocomplete=\"email\" maxlength=\"100\"$required></label>")
         out.push("<label>Website<input type=\"url\" name=\"url\" autocomplete=\"url\" maxlength=\"200\"></label>")
     } else { out.push("<input type=\"hidden\" name=\"_wpnonce\" value=\"${esc(req.rest_nonce)}\">") }
-    out.push("<input type=\"hidden\" name=\"comment_post_ID\" value=\"${p.id}\"><input type=\"hidden\" name=\"comment_parent\" value=\"0\"><button type=\"submit\">Send comment</button></form></section>")
+    out.push("<input type=\"hidden\" name=\"comment_post_ID\" value=\"${p.id}\"><input type=\"hidden\" name=\"comment_parent\" value=\"0\"><button type=\"submit\">Send comment</button>$extra</form></section>")
     out
 }
 
@@ -36,7 +36,7 @@ pub fn comment_html(id: str, author: str, url: str, date: str, content: str) -> 
     "<li id=\"comment-${esc(id)}\" class=\"comment\"><article><header><strong>$name</strong> <time datetime=\"$stamp\">${esc(date)}</time></header>${render_content(content)}</article></li>"
 }
 
-pub fn discussion(site: Site, req: Request, post: Post) -> str needs { Db } fails { DbError } {
+pub fn discussion(site: Site, req: Request, post: Post, extra: str) -> str needs { Db } fails { DbError } {
     if !post.password.is_empty() { return "" }
     let out = ""
     if post.comment_count > 0 {
@@ -49,6 +49,6 @@ pub fn discussion(site: Site, req: Request, post: Post) -> str needs { Db } fail
             out.push("</ol></section>")
         }
     }
-    out.push(comment_form(site,req,post))
+    out.push(comment_form(site,req,post,extra))
     out
 }

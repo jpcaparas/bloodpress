@@ -5,15 +5,32 @@ pub fn Request.uri(req: Request) -> str {
     "${req.original_path}?${req.query_string}"
 }
 
-priv fn link_fields(values: Val, parent: str, encode_values: bool, mut parts: Vec<str>) {
+priv fn link_fields(values: Val, parent: str, encode_values: bool, link: bool, prefix: str, mut parts: Vec<str>) {
     for i in 0..values.items.len() {
         let item=values.items[i]
-        let field=values.keys[i]
+        let field=values.keys[i].clone()
+        if !link && encode_values { field=php_url_encode(text(field),true) }
+        else if !prefix.is_empty() && is_integer(field) { field="$prefix$field" }
         let key=if parent.is_empty() { field.clone() } else { "$parent%5B$field%5D" }
-        if item.kind is .Array { link_fields(item,key,encode_values,mut parts); continue }
-        if item.kind is .Null || (item.kind is .Bool && !item.truth()) { continue }
-        let data=if encode_values { php_url_encode(item,true) } else { item.php_string() }
-        if data.is_empty() { parts.push(key.clone()) } else { parts.push("$key=$data") }
+        if item.kind is .Array | .Object { link_fields(item,key,encode_values,link,"",mut parts); continue }
+        if item.kind is .Null { continue }
+        if link && item.kind is .Bool && !item.truth() { continue }
+        let data=if item.kind is .Bool && !item.truth() { "0" }
+            else if encode_values { php_url_encode(item,true) } else { item.php_string() }
+        if link && data.is_empty() { parts.push(key.clone()) } else { parts.push("$key=$data") }
+    }
+}
+
+test "HTTP query fields distinguish unencoded input from URL edits" {
+    provide { std.sys.Host, NoSite } {
+        let vm=Machine.new()
+        let result=vm.run_source(r#"<?php
+            $q=['red sky'=>'a & b','hi#'=>['ok?','q ]'=>false],8=>true,'n'=>null,'false'=>false,'blank'=>''];
+            return [_http_build_query($q,'x','&'),build_query($q),_http_build_query([6=>'ok'],'n',';','root')];
+        "#,"fields.php")?
+        assert result.at(0).data=="red+sky=a+%26+b&hi%23%5B0%5D=ok%3F&hi%23%5Bq+%5D%5D=0&8=1&false=0&blank="
+        assert result.at(1).data=="red sky=a & b&hi#%5B0%5D=ok?&hi#%5Bq ]%5D=0&8=1&false=0&blank="
+        assert result.at(2).data=="root%5B6%5D=ok"
     }
 }
 
@@ -32,11 +49,11 @@ pub fn query_link(url: str, changes: Val) -> str {
         let fresh=changes.has(key)
         let kv=array()
         kv.put(key,if fresh { changes.get(key) } else { old.get(key) })
-        link_fields(kv,"",!fresh,mut parts)
+        link_fields(kv,"",!fresh,true,"",mut parts)
     }
     let added=array()
     for key in changes.keys { if !old.has(key) { added.put(key,changes.get(key)) } }
-    link_fields(added,"",false,mut parts)
+    link_fields(added,"",false,true,"",mut parts)
     if !parts.is_empty() {
         if !bare { base.push("?") }
         base.push(std.text.join(parts,"&"))
@@ -91,6 +108,13 @@ priv fn Machine.send_redirect(mut vm: Machine, safe: bool, args: Val) -> Val nee
 
 pub fn Machine.links_api(mut vm: Machine, name: str, args: Val) -> Option<Val> needs { PhpHost } fails { PhpError } {
     let result=match name {
+        "build_query" | "_http_build_query" => {
+            let encode_values=name=="_http_build_query" && (args.items.len()<5 || args.at(4).truth())
+            let sep=if args.at(2).truth() { args.at(2).php_string() } else { "&" }
+            let parts: Vec<str>=[]
+            link_fields(vm.export_value(args.at(0)),args.at(3).php_string(),encode_values,false,args.at(1).php_string(),mut parts)
+            text(std.text.join(parts,sep))
+        }
         "add_query_arg" | "remove_query_arg" => vm.query_arg(name=="remove_query_arg",args)
         "wp_nonce_url" => {
             let url=args.at(0).php_string().replace("&amp;","&")
