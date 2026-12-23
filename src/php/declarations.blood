@@ -93,6 +93,7 @@ pub fn Reader.class_def(mut r: Reader) -> u64 fails { PhpError } {
         let _ = r.identifier()?
         while r.take(",") { let _ = r.identifier()? }
     }
+    members.push(r.emit(.ClassInfo,line,kind,[]))
     r.expect("{")?
     while !r.take("}") {
         if r.take(";") { continue }

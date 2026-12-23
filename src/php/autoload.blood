@@ -1,0 +1,83 @@
+namespace bloodpress
+
+/// Each invocation sees the loaders that were registered at its start.
+/// A loader can include code or request a different class recursively.
+pub fn Machine.load_class(mut vm: Machine, raw: str) -> bool needs { Db, std.sys.Fs, std.sys.Random, std.sys.Clock } fails { PhpError } {
+    let name = std.text.strip_prefix(raw,"\\") ?? raw.clone()
+    let key = std.text.lower(name)
+    if vm.classes.contains(key) || native_class(name) { return true }
+    if key.is_empty() || vm.loaders.is_empty() || vm.loading.contains(key) { return false }
+    if vm.loading.len()>=64 { fail vm.error("Class loader depth exceeded") }
+    vm.loading.push(key.clone())
+    let loaders = vm.loaders.clone()
+    for cb in loaders {
+        let _ = vm.invoke(cb,arr([text(name)]))?
+        if vm.classes.contains(key) || !(vm.flow is .Normal) { break }
+    }
+    let _ = vm.loading.pop() ?? fail vm.error("Class loader stack is empty")
+    vm.classes.contains(key)
+}
+
+pub fn Machine.register_loader(mut vm: Machine, args: Val) -> bool {
+    let callback = args.at(0)
+    if !(callback.kind is .Array | .Text | .Callback | .Handle) { return false }
+    for item in vm.loaders { if php_equal(item,callback,true) { return true } }
+    if args.at(2).truth() {
+        let others = std.mem.replace(mut vm.loaders,[callback])
+        for item in others { vm.loaders.push(item.clone()) }
+    } else { vm.loaders.push(callback) }
+    true
+}
+
+pub fn Machine.unregister_loader(mut vm: Machine, callback: Val) -> bool {
+    for i in 0..vm.loaders.len() {
+        if php_equal(vm.loaders[i],callback,true) {
+            let _ = vm.loaders.remove(i) ?? return false
+            return true
+        }
+    }
+    false
+}
+
+pub fn Machine.php_callable(mut vm: Machine, cb: Val) -> bool needs { Db, std.sys.Fs, std.sys.Random, std.sys.Clock } fails { PhpError } {
+    let target = null()
+    let method = ""
+    if cb.kind is .Array {
+        if cb.items.len()!=2 { return false }
+        target = cb.at(0)
+        method = cb.at(1).data
+    } else if cb.kind is .Handle { target = cb.clone(); method = "__invoke" }
+    else if cb.data.contains("::") {
+        let names = cb.data.split("::")
+        target = text(names[0])
+        method = names[1].clone()
+    } else {
+        let key = std.text.lower(std.text.strip_prefix(cb.data,"\\") ?? cb.data.clone())
+        return vm.functions.contains(key) || intrinsic(key)
+    }
+    let class = if target.kind is .Handle { vm.class_name(target) } else { target.data.clone() }
+    if !vm.load_class(class)? { return false }
+    vm.functions.contains(vm.method_name(class,method)) || vm.functions.contains(vm.method_name(class,if target.kind is .Handle { "__call" } else { "__callStatic" }))
+}
+
+test "grouped imports and autoloaders retain order and avoid recursive callbacks" {
+    provide { std.sys.Host, NoSite } {
+        let vm = Machine.new()
+        let result = vm.run_source(r#"<?php
+            namespace Paper;
+            class Box { static function item() { return 'pen'; } }
+            namespace Shop;
+            use Paper\{Box as Holder, Label};
+            $last = function ($name) { echo 'b'; if ($name === 'Shop\\Order') { class Order {} } };
+            $first = function ($name) { echo 'a'; class_exists($name); };
+            spl_autoload_register($last);
+            spl_autoload_register($first, true, true);
+            $no = class_exists(Order::class, false);
+            $o = new Order();
+            spl_autoload_unregister($last);
+            return [$no, Holder::item(), Label::class, count(spl_autoload_functions()), get_class($o)];
+        "#,"imports.php")?
+        assert vm.output=="ab"
+        assert result.json()==r#"[false,"pen","Paper\\Label",1,"Shop\\Order"]"#
+    }
+}

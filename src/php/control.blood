@@ -48,7 +48,7 @@ pub fn Machine.bind_statement(mut vm: Machine, ins: Instruction) -> Val needs { 
                 let pieces = ins.data.split("\\")
                 alias = pieces[pieces.len()-1].clone()
             }
-            vm.aliases.insert("${vm.scope()}:$alias",ins.data.clone())
+            vm.aliases.insert("${ins.file}:${vm.scope()}:${std.text.lower(alias)}",ins.data.clone())
         }
         .Unset => {
             for item in ins.kids {

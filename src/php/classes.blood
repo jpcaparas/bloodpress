@@ -42,9 +42,10 @@ pub fn Machine.declare_class(mut vm: Machine, ins: Instruction) needs { Db, std.
     let name = vm.qualified(ins.data)
     let lower = std.text.lower(name)
     if vm.classes.contains(lower) { fail vm.error("Class $name is already declared") }
-    let class = PhpClass { name:name.clone() }
+    let class = PhpClass { name:name.clone(),kind:vm.program.code[ins.kids[1]].data.clone() }
     if ins.kids[0] != 0 {
         class.parent = vm.resolve_class(ins.kids[0])?
+        let _ = vm.load_class(class.parent)?
         if vm.classes.lookup(std.text.lower(class.parent)) is .Some(base) {
             class.props = base.props.clone()
             class.constants = base.constants.clone()
@@ -73,7 +74,9 @@ pub fn Machine.declare_class(mut vm: Machine, ins: Instruction) needs { Db, std.
                 }
             }
         } else if node.op is .Import {
-            let trait_key = std.text.lower(vm.qualified(node.data))
+            let trait_name = vm.qualified(node.data)
+            let _ = vm.load_class(trait_name)?
+            let trait_key = std.text.lower(trait_name)
             let methods = vm.functions.keys()
             for key in methods {
                 if !key.starts_with("$trait_key::") { continue }
@@ -93,6 +96,7 @@ pub fn Machine.construct(mut vm: Machine, ins: Instruction) -> Val needs { Db, s
     let lower = std.text.lower(name)
     let args = vm.eval_args(ins.kids)?
     let props = object()
+    let _ = vm.load_class(name)?
     if vm.classes.lookup(lower) is .Some(class) {
         props = class.props.clone()
     } else if lower == "exception" || lower == "runtimeexception" || lower == "error" {
@@ -115,6 +119,7 @@ pub fn Machine.member_value(mut vm: Machine, ins: Instruction) -> Val needs { Db
         let class = vm.resolve_class(ins.kids[0])?
         let prop = vm.program.code[ins.kids[1]].clone()
         if prop.op is .Variable {
+            let _ = vm.load_class(class)?
             let id = vm.static_cell("$class::${prop.data}")
             return vm.cells[id].clone()
         }
@@ -130,6 +135,7 @@ pub fn Machine.member_value(mut vm: Machine, ins: Instruction) -> Val needs { Db
                 _ => fail vm.error("Unknown class constant $name")
             })
         }
+        let _ = vm.load_class(class)?
         let record = vm.classes.lookup(std.text.lower(class)) ?? fail vm.error("Unknown class $class")
         return record.constants.get(name)
     }

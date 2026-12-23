@@ -21,6 +21,7 @@ pub struct PhpFunction {
 
 pub struct PhpClass {
     name: str
+    kind: str = "class"
     parent: str = ""
     props: Val = object()
     constants: Val = array()
@@ -50,6 +51,8 @@ pub struct Machine {
     constants: Val = array()
     functions: Map<str,PhpFunction> = Map.new<str,PhpFunction>()
     classes: Map<str,PhpClass> = Map.new<str,PhpClass>()
+    loaders: Vec<Val> = []
+    loading: Vec<str> = []
     aliases: Map<str,str> = Map.new<str,str>()
     included: Map<str,u64> = Map.new<str,u64>()
     output: str = ""
@@ -127,7 +130,7 @@ pub fn Machine.qualified(vm: Machine, name: str) -> str {
     if name.starts_with("\\") { return name[1..name.len()].clone() }
     let first = name.find("\\") ?? name.len()
     let scope = vm.scope()
-    if vm.aliases.lookup("$scope:${name[0..first]}") is .Some(alias) {
+    if vm.aliases.lookup("${vm.program.code[vm.active].file}:$scope:${std.text.lower(name[0..first])}") is .Some(alias) {
         return "$alias${name[first..name.len()]}"
     }
     if scope.is_empty() { return name.clone() }

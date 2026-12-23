@@ -10,7 +10,9 @@ pub fn native_class(name: str) -> bool {
 /// Keep in sync with the native PHP and site dispatchers.
 pub fn intrinsic(name: str) -> bool {
     match name {
-        "version_compare" => true
+        "is_rtl" | "version_compare" | "enum_exists" | "interface_exists" | "trait_exists" => true
+        "method_exists" | "property_exists" | "get_parent_class" | "is_callable" => true
+        "spl_autoload_register" | "spl_autoload_unregister" | "spl_autoload_functions" | "spl_autoload_call" => true
         "__" | "__return_empty_array" | "__return_empty_string" | "__return_false" => true
         "__return_null" | "__return_true" | "__return_zero" | "_e" => true
         "_ex" | "_n" | "_nx" | "_x" => true

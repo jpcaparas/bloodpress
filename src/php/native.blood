@@ -77,7 +77,27 @@ pub fn Machine.builtin(mut vm: Machine, name: str, args: Arguments) -> Val needs
             let fn_name = std.text.lower(std.text.strip_prefix(a.data,"\\") ?? a.data.clone())
             boolean(vm.functions.contains(fn_name) || intrinsic(fn_name))
         }
-        "class_exists" => boolean(vm.classes.contains(std.text.lower(a.data)) || native_class(a.data))
+        "class_exists" | "interface_exists" | "trait_exists" | "enum_exists" => {
+            let class = std.text.strip_prefix(a.data,"\\") ?? a.data.clone()
+            if args.items.items.len()<2 || b.truth() { let _ = vm.load_class(class)? }
+            let entry = vm.classes.lookup(std.text.lower(class)) ?? return boolean(name=="class_exists" && native_class(class))
+            boolean(name=="${entry.kind}_exists" || (name=="class_exists" && entry.kind=="enum"))
+        }
+        "method_exists" | "property_exists" | "get_parent_class" => {
+            let class = if a.kind is .Handle { vm.class_name(a) }
+                else if a.kind is .Null { vm.frames[vm.frame()].owner.clone() } else { a.data.clone() }
+            let _ = vm.load_class(class)?
+            if name=="method_exists" { return boolean(vm.functions.contains(vm.method_name(class,b.data))) }
+            if name=="property_exists" && a.kind is .Handle && vm.deref(a).has(b.data) { return boolean(true) }
+            let entry = vm.classes.lookup(std.text.lower(class)) ?? return boolean(false)
+            if name=="get_parent_class" { return if entry.parent.is_empty() { boolean(false) } else { text(entry.parent) } }
+            boolean(entry.props.has(b.data) || vm.statics.contains("$class::${b.data}"))
+        }
+        "is_callable" => boolean(vm.php_callable(a)?)
+        "spl_autoload_register" => boolean(vm.register_loader(args.items))
+        "spl_autoload_unregister" => boolean(vm.unregister_loader(a))
+        "spl_autoload_functions" => arr(vm.loaders.clone())
+        "spl_autoload_call" => { let _ = vm.load_class(a.data)?; null() }
         "get_class" => text(vm.class_name(a))
         "defined" => boolean(vm.constants.has(a.data))
         "constant" => vm.constants.get(a.data)

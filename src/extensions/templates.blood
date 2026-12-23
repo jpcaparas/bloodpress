@@ -133,6 +133,11 @@ pub fn Machine.template_api(mut vm: Machine, name: str, args: Val) -> Option<Val
         "wp_head" => { vm.theme_head()?; null() }
         "wp_body_open" => { vm.action("wp_body_open")?; null() }
         "wp_footer" => { vm.action("wp_footer")?; vm.print_assets("scripts",true)?; null() }
+        "is_rtl" => {
+            let locale = vm.site.option("WPLANG").split("_")[0]
+            let rtl: Vec<str> = ["ar","fa","he","ur","ps","ug","yi","ckb","dv"]
+            boolean(rtl.contains(locale))
+        }
         "get_language_attributes" | "language_attributes" => {
             let value = "lang=\"${esc(vm.bloginfo("language"))}\""
             if name == "language_attributes" { vm.echo_text(value)? } else { text(value) }
