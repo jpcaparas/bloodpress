@@ -39,6 +39,9 @@ pub fn Machine.eval(mut vm: Machine, id: u64) -> Val needs { PhpHost } fails { P
             if vm.program.code[ins.kids[0]].op is .Variable && vm.program.code[ins.kids[0]].data == "GLOBALS" {
                 let slot = vm.slot(0,key)
                 vm.cell_value(slot)
+            } else if vm.direct_element(ins.kids[0],key) is .Some(item) {
+                vm.remaining-=if vm.program.code[ins.kids[0]].op is .Variable { 1u64 } else { 3u64 }
+                item
             } else {
                 let arr = vm.eval(ins.kids[0])?
                 if arr.kind is .Handle && vm.is_a(arr,"WP_REST_Request") { vm.deref(arr).get("params").get(key) }
@@ -144,13 +147,17 @@ pub fn Machine.location(mut vm: Machine, id: u64) -> Location needs { PhpHost } 
                 return vm.cell_location(slot)
             }
             let loc = vm.location(ins.kids[0])?
-            let target = vm.read_at(loc)
-            if target.kind is .Handle && vm.is_a(target,"WP_REST_Request") {
-                loc = Location {cell:number(target.data),keys:["params"]}
-            } else if target.kind is .Handle && container_class(vm.class_name(target)) {
-                loc=Location {cell:number(target.data),keys:["storage"]}
+            let append=ins.kids[1]==0
+            let (target,next)=vm.cells[loc.cell].offset_info(loc.keys,0,append)
+            if target.kind is .Handle {
+                if vm.is_a(target,"WP_REST_Request") {
+                    loc = Location {cell:number(target.data),keys:["params"]}
+                } else if container_class(vm.class_name(target)) {
+                    loc=Location {cell:number(target.data),keys:["storage"]}
+                }
+                if append { next=vm.read_at(loc).next_index() }
             }
-            let key = if ins.kids[1] == 0 { vm.read_at(loc).next_index() } else { vm.eval(ins.kids[1])?.php_key() }
+            let key=if append { next } else { vm.eval(ins.kids[1])?.php_key() }
             loc.keys.push(key)
             loc
         }
@@ -316,5 +323,30 @@ test "nested cached factories may evaluate several expressions per call" {
             return [$f->make(48),$f->make(42)];
         "#,"evaluate.php")?
         assert output.json()==r#"[48,42]"#
+    }
+}
+
+test "direct array reads preserve references, copies, magic properties and nested traits" {
+    provide { std.sys.Host, NoSite } {
+        let vm=Machine.new()
+        let result=vm.run_source(r#"<?php
+            trait BaseMap { public $entries = ['x'=>['value'=>1]]; function entry($k){return $this->entries[$k];} }
+            trait SecondMap { use BaseMap; function has($k){return isset($this->entries[$k]);} }
+            class Book {
+                use SecondMap;
+                function __get($name){return [$name=>'magic'];}
+            }
+            $b=new Book();
+            $copy=$b->entry('x');
+            $copy['value']=3;
+            $alias=&$b->entries['x'];
+            $alias['value']++;
+            $a=['n'=>[4,5]];
+            $a['n'][]=6;
+            $key='entries';
+            return [$copy['value'],$b->entry('x')['value'],$alias['value'],$b->$key['x']['value'],
+                $b->has('x'),$b->has('missing'),$b->name['name'],$a['n']];
+        "#,"read.php")?
+        assert result.json()==r#"[3,2,2,2,true,false,"magic",[4,5,6]]"#
     }
 }

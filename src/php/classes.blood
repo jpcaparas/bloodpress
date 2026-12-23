@@ -63,7 +63,7 @@ pub fn Machine.is_a(vm: Machine, object: Val, name: str) -> bool {
             class_name=exception_parent(class_name)
             continue
         }
-        let record = vm.classes.lookup(std.text.lower(class_name)) ?? return false
+        let record = vm.classes.get_view_str(std.text.lower(class_name)) ?? return false
         for item in record.interfaces { if target.eq_ignore_ascii_case(item) { return true } }
         class_name = vm.actual_class(record.parent)
     }
@@ -75,7 +75,7 @@ pub fn Machine.method_name(vm: Machine, class: str, method: str) -> str {
     let key = std.text.lower(method)
     for _ in 0..64 {
         if vm.functions.contains("$base::$key") { return "$base::$key" }
-        let record = vm.classes.lookup(base) ?? break
+        let record = vm.classes.get_view_str(base) ?? break
         if record.parent.is_empty() { break }
         base = std.text.lower(record.parent)
     }
@@ -90,7 +90,7 @@ pub fn Machine.declare_class(mut vm: Machine, ins: Instruction, node: u64) needs
     if ins.kids[0] != 0 {
         class.parent = vm.resolve_class(ins.kids[0])?
         let _ = vm.load_class(class.parent)?
-        if vm.classes.lookup(std.text.lower(class.parent)) is .Some(base) {
+        if vm.classes.get_view_str(std.text.lower(class.parent)) is .Some(base) {
             class.props = base.props.clone()
             class.constants = base.constants.clone()
             class.interfaces = base.interfaces.clone()
@@ -100,7 +100,7 @@ pub fn Machine.declare_class(mut vm: Machine, ins: Instruction, node: u64) needs
     for item in interfaces {
         let interface = vm.resolve_class(item)?
         let _ = vm.load_class(interface)?
-        if vm.classes.lookup(std.text.lower(interface)) is .Some(definition) {
+        if vm.classes.get_view_str(std.text.lower(interface)) is .Some(definition) {
             for parent in definition.interfaces { class.interfaces.push(parent.clone()) }
             if !definition.parent.is_empty() { class.interfaces.push(definition.parent.clone()) }
         }
@@ -121,6 +121,7 @@ pub fn Machine.declare_class(mut vm: Machine, ins: Instruction, node: u64) needs
         let node = vm.program.code[ins.kids[i]].clone()
         if node.op is .Func {
             let _ = vm.declare_function(ins.kids[i],name)?
+            if class.kind=="trait" { class.trait_methods.push(std.text.lower(node.data)) }
         } else if node.op is .Sequence {
             for id in node.kids {
                 let member = vm.program.code[id].clone()
@@ -139,21 +140,23 @@ pub fn Machine.declare_class(mut vm: Machine, ins: Instruction, node: u64) needs
             let trait_name = vm.qualified(node.data)
             let _ = vm.load_class(trait_name)?
             let trait_key = std.text.lower(trait_name)
-            if vm.classes.lookup(trait_key) is .Some(source) {
+            if vm.classes.lookup_str(trait_key) is .Some(source) {
                 for prop in source.props.keys {
                     if !class.props.has(prop) { class.props.put(prop,source.props.get(prop)) }
                 }
                 for key in source.constants.keys {
                     if !class.constants.has(key) { class.constants.put(key,source.constants.get(key)) }
                 }
-            }
-            let methods = vm.functions.keys()
-            for key in methods {
-                if !key.starts_with("$trait_key::") || declared.contains(key[trait_key.len()+2..key.len()]) { continue }
-                let f = vm.functions.lookup(key) ?? continue
-                f.owner = name.clone()
-                f.name = "$lower${key[trait_key.len()..key.len()]}"
-                vm.functions.insert(f.name.clone(),f)
+                // Only the trait's own methods can be imported. Enumerating
+                // the entire function table per use grows quadratically.
+                for method in source.trait_methods {
+                    if declared.contains(method) { continue }
+                    let f=vm.functions.lookup_str("$trait_key::$method") ?? continue
+                    f.owner=name.clone()
+                    f.name="$lower::$method"
+                    vm.functions.insert(f.name.clone(),f)
+                    if class.kind=="trait" && !class.trait_methods.contains(method) { class.trait_methods.push(method.clone()) }
+                }
             }
         }
     }
@@ -225,8 +228,8 @@ pub fn Machine.member_value(mut vm: Machine, ins: Instruction) -> Val needs { Ph
             })
         }
         let _ = vm.load_class(class)?
-        let record = vm.classes.lookup(std.text.lower(class)) ?? fail vm.error("Unknown class $class")
-        return record.constants.get(name)
+        if vm.classes.get_view_str(std.text.lower(class)) is .Some(record) { return record.constants.get(name) }
+        fail vm.error("Unknown class $class")
     }
     let obj = vm.eval(ins.kids[0])?
     if obj.kind is .Null && ins.op is .SafeMember { return null() }

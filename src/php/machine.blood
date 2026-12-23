@@ -29,6 +29,7 @@ pub struct PhpClass {
     kind: str = "class"
     parent: str = ""
     interfaces: Vec<str> = []
+    trait_methods: Vec<str> = []
     props: Val = object()
     constants: Val = array()
 }
@@ -184,7 +185,7 @@ priv fn auto_global(name: str) -> bool {
 }
 
 pub fn Machine.slot(mut vm: Machine, frame: u64, name: str) -> u64 {
-    if vm.frames[frame].slots.lookup(name) is .Some(i) { return i }
+    if vm.frames[frame].slots.lookup_str(name) is .Some(i) { return i }
     let id = vm.cell(null())
     vm.frames[frame].slots.insert(name.clone(),id)
     id
@@ -192,7 +193,7 @@ pub fn Machine.slot(mut vm: Machine, frame: u64, name: str) -> u64 {
 
 pub fn Machine.get_global(vm: Machine, name: str) -> Val {
     if vm.frames.is_empty() { return null() }
-    let id=vm.frames[0].slots.lookup(name) ?? return null()
+    let id=vm.frames[0].slots.lookup_str(name) ?? return null()
     vm.cell_value(id)
 }
 
@@ -208,7 +209,7 @@ pub fn Machine.local(mut vm: Machine, name: str) -> u64 {
 
 pub fn Machine.get_var(vm: Machine, name: str) -> Val {
     let index = if auto_global(name) { 0u64 } else { vm.frame() }
-    let i = vm.frames[index].slots.lookup(name) ?? return null()
+    let i = vm.frames[index].slots.lookup_str(name) ?? return null()
     vm.cell_value(i)
 }
 
@@ -250,10 +251,57 @@ pub struct Location {
     keys: Vec<str> = []
 }
 
+// Array reads return independent values. Traverse the borrowed container
+// first so a lookup doesn't duplicate every sibling of the chosen element.
+priv fn Val.read_keys(v: Val, keys: Vec<str>, at: u64) -> Val {
+    if at==keys.len() { return v.clone() }
+    if v.kind is .Text | .Bytes { return v.php_get(keys[at]).read_keys(keys,at+1) }
+    let pos=v.index(keys[at]) ?? return null()
+    v.items[pos].read_keys(keys,at+1)
+}
+
 pub fn Machine.read_at(vm: Machine, loc: Location) -> Val {
-    let current = vm.cells[loc.cell].clone()
-    for key in loc.keys { current = current.php_get(key) }
-    current
+    vm.cells[loc.cell].read_keys(loc.keys,0)
+}
+
+pub fn Val.offset_info(v: Val, keys: Vec<str>, at: u64, append: bool) -> (Val,str) {
+    if at==keys.len() {
+        if v.kind is .Handle { return (v.clone(),"0") }
+        return (null(),if append { v.next_index() } else { "" })
+    }
+    let pos=v.index(keys[at]) ?? return (null(),"0")
+    v.items[pos].offset_info(keys,at+1,append)
+}
+
+priv fn Machine.direct_slot(vm: Machine, id: u64) -> Option<u64> {
+    let node=vm.program.code[id]
+    if !(node.op is .Variable) { return .None }
+    let frame=if auto_global(node.data) { 0u64 } else { vm.frame() }
+    let slot=vm.frames[frame].slots.lookup_str(node.data) ?? return .None
+    if vm.paths.contains(slot) { return .None }
+    .Some(slot)
+}
+
+/// Direct variables and declared properties need no user code. Other
+/// expressions, magic properties and ArrayAccess still use normal dispatch.
+pub fn Machine.direct_element(vm: Machine, id: u64, key: str) -> Option<Val> {
+    if !(vm.flow is .Normal) || vm.depth>=383 || vm.remaining<3 { return .None }
+    let node=vm.program.code[id]
+    if node.op is .Variable {
+        let slot=vm.direct_slot(id) ?? return .None
+        if vm.cells[slot].kind is .Array { return .Some(vm.cells[slot].get(key)) }
+    } else if node.op is .Member | .SafeMember {
+        let name=vm.program.code[node.kids[1]]
+        if !(name.op is .Literal) { return .None }
+        let slot=vm.direct_slot(node.kids[0]) ?? return .None
+        if !(vm.cells[slot].kind is .Handle) { return .None }
+        let cell=number(vm.cells[slot].data)
+        let field=vm.cells[cell].index(name.data) ?? return .None
+        if vm.cells[cell].items[field].kind is .Array {
+            return .Some(vm.cells[cell].items[field].get(key))
+        }
+    }
+    .None
 }
 
 priv fn assign_path(mut item: Val, keys: Vec<str>, at: u64, move value: Val, remove: bool) {
