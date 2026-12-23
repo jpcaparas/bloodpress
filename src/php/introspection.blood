@@ -10,6 +10,7 @@ pub fn native_class(name: str) -> bool {
 /// Keep in sync with the native PHP and site dispatchers.
 pub fn intrinsic(name: str) -> bool {
     match name {
+        "wp_mkdir_p" | "wp_upload_dir" | "wp_get_upload_dir" | "wp_unique_filename" => true
         "wp_list_sort" | "wp_array_slice_assoc" | "wp_parse_id_list" | "wp_parse_list" => true
         "wp_parse_slug_list" => true
         "register_rest_field" | "unregister_rest_field" | "network_home_url" | "network_site_url" => true

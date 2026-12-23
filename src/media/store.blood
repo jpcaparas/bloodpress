@@ -19,7 +19,7 @@ priv fn safe_stem(name: str) -> str {
     stem
 }
 
-priv fn folder_for(site: Site, date: str) -> str {
+pub fn folder_for(site: Site, date: str) -> str {
     if site.option("uploads_use_yearmonth_folders")=="0" || date.len()<10 || !date.is_ascii() { return "" }
     if (try std.time.parse_date(date[0..10])).is_err() { return "" }
     "${date[0..4]}/${date[5..7]}/"

@@ -1,0 +1,54 @@
+namespace bloodpress
+
+priv fn Machine.make_directory(vm: Machine, input: str) -> bool needs { Db, std.sys.Fs } {
+    if input.is_empty() || input.contains("://") || input.replace("\\","/").split("/").contains("..") { return false }
+    if vm.local_path(input) is .Some(path) {
+        if (try std.sys.Fs.stat(path)) is .Ok(info) { return info.kind is .Dir }
+    }
+    let path=vm.writable_path(input) ?? return false
+    (try std.sys.Fs.make_dir_all(path)).is_ok()
+}
+
+priv fn Machine.upload_info(mut vm: Machine, when: str, create: bool) -> Val needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+    let url=vm.site.upload_url()
+    let folder="${no_slash(vm.content)}/uploads"
+    let date=if when.is_empty() { vm.site.local_time(std.sys.Clock.wall().ns) } else { when.clone() }
+    let part=folder_for(vm.site,date)
+    let suffix=if part.is_empty() { "" } else { "/${no_slash(part)}" }
+    let result=obj([("path",text("$folder$suffix")),("url",text("$url$suffix")),("subdir",text(suffix)),
+        ("basedir",text(folder)),("baseurl",text(url)),("error",boolean(false))]).php_array()
+    result=vm.apply("upload_dir",arr([result]),true)?
+    if create && !vm.make_directory(result.str_at("path")) {
+        result.put("error",text("Unable to create the upload directory."))
+    }
+    result
+}
+
+pub fn Machine.upload_api(mut vm: Machine, name: str, args: Val) -> Option<Val> needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+    let value=match name {
+        "wp_mkdir_p" => boolean(vm.make_directory(args.at(0).php_string()))
+        "wp_upload_dir" | "wp_get_upload_dir" => {
+            let create=name=="wp_upload_dir" && (args.items.len()<2 || args.at(1).truth())
+            vm.upload_info(args.at(0).php_string(),create)?
+        }
+        "wp_unique_filename" => {
+            let dir=args.at(0).php_string()
+            let clean=vm.sanitize_api("sanitize_file_name",arr([args.at(1)]))? ?? return .Some(text(""))
+            let stem=media_stem(clean.data)
+            let ext=if (try std.path.extension(clean.data)) is .Ok(suffix) { ".${std.text.lower(suffix)}" } else { "" }
+            let cb=args.at(2)
+            if cb.truth() { return .Some(vm.invoke(cb,arr([text(dir),text(stem),text(ext)]))?) }
+            let candidate="$stem$ext"
+            for counter in 1..10001 {
+                let path=vm.local_path(std.path.join(dir,candidate)) ?? return .Some(text(""))
+                if !(std.sys.Fs.exists(path) ?? return .Some(text(""))) {
+                    return .Some(vm.apply(name,arr([text(candidate),text(ext),text(dir),cb,array(),uint(counter-1)]),true)?)
+                }
+                candidate="$stem-$counter$ext"
+            }
+            text("")
+        }
+        _ => return .None
+    }
+    .Some(value)
+}
