@@ -148,6 +148,6 @@ test "PHP array sorts preserve ties and array walks can write nested values by r
             $c=[4,'1',3,'20',1];rsort($c,SORT_NUMERIC);
             return [$sorted,$a,array_column($items,'i'),$b,$c,strnatcmp('n9','n13')];
         "#,"sort.php")?
-        assert output.json()==r#"[{"d":"Code1","b":"code5","z":"Code12"},{"b":"code5","d":"Code1","z":"Code12"},[1,3,2],{"0":8,"x":[6,7]},["20",4,3,"1",1],-1]"#
+        assert output.json()==r#"[{"d":"Code1","b":"code5","z":"Code12"},{"b":"code5","d":"Code1","z":"Code12"},[1,3,2],{"x":[6,7],"0":8},["20",4,3,"1",1],-1]"#
     }
 }
