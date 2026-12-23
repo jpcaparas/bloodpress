@@ -1,0 +1,64 @@
+namespace bloodpress
+
+pub fn term_properties(base: str, taxonomy: str) -> Val {
+    let full="view embed edit"
+    let f=object()
+    f.put("id",schema_field("integer","Unique identifier for the term.",full,true))
+    f.put("description",schema_field("string","HTML description of the term.","view edit"))
+    f.put("name",schema_field("string","HTML title for the term.",full).spec("required",boolean(true)))
+    f.put("slug",schema_field("string","An alphanumeric identifier for the term unique to its type.",full))
+    f.put("meta",schema_meta())
+    if base=="menus" {
+        f.put("locations",schema_field("array","The locations assigned to the menu.","view edit").spec("items",typed_field("string")))
+        f.put("auto_add",schema_field("boolean","Whether to automatically add top level pages to this menu.","view edit"))
+    } else {
+        f.put("count",schema_field("integer","Number of published posts for the term.","view edit",true))
+        f.put("link",schema_field("string","URL of the term.",full,true).spec("format",text("uri")))
+        f.put("taxonomy",schema_field("string","Type attribution for the term.",full,true).spec("enum",strings([taxonomy.clone()])))
+        if base=="categories" { f.put("parent",schema_field("integer","The parent term ID.","view edit")) }
+    }
+    f
+}
+
+pub fn term_arguments(base: str, item: bool, group: str, taxonomy: str) -> Val {
+    let args=object()
+    if group=="GET" {
+        args.put("context",context_arg())
+        if !item {
+            page_args(mut args)
+            id_filters(mut args)
+            ordering_args(mut args,"term",["id","include","name","slug","include_slugs","term_group","description","count"],"name","asc")
+            args.put("hide_empty",schema_arg("boolean","Whether to hide terms not assigned to any posts.",boolean(false)))
+            if base=="categories" {
+                args.drop_key("offset")
+                args.put("parent",schema_arg("integer","Limit result set to terms assigned to a specific parent."))
+            }
+            args.put("post",schema_arg("integer","Limit result set to terms assigned to a specific post.").spec("default",null()))
+            args.put("slug",schema_list("string","Limit result set to terms with one or more specific slugs."))
+        }
+    } else if group=="DELETE" {
+        args.put("force",schema_arg("boolean","Required to be true, as terms do not support trashing.",boolean(false)))
+    } else { args=write_parameters(term_properties(base,taxonomy),!item) }
+    if item { args.put("id",schema_arg("integer","Unique identifier for the term.")) }
+    args
+}
+
+pub fn search_properties() -> Val {
+    let f=object()
+    let context="view embed"
+    f.put("id",schema_field("integer|string","Unique identifier for the object.",context,true))
+    f.put("title",schema_field("string","The title for the object.",context,true))
+    f.put("url",schema_field("string","URL to the object.",context,true).spec("format",text("uri")))
+    f.put("type",schema_field("string","Object type.",context,true).spec("enum",strings(["post","term","post-format"])))
+    f.put("subtype",schema_field("string","Object subtype.",context,true).spec("enum",strings(["post","page","category","post_tag"])))
+    f
+}
+
+pub fn search_arguments() -> Val {
+    let args=obj([("context",context_arg("view embed"))])
+    page_args(mut args)
+    id_filters(mut args)
+    args.put("type",schema_enum("Limit results to items of an object type.",["post","term","post-format"],"post"))
+    args.put("subtype",schema_list("string","Limit results to items of one or more object subtypes.",text("any"),["post","page","category","post_tag","any"]))
+    args
+}

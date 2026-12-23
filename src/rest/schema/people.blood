@@ -1,0 +1,134 @@
+namespace bloodpress
+
+pub fn avatar_sizes() -> Vec<str> { ["24","48","96"] }
+
+priv fn avatar_property(person: str, contexts: str) -> Val {
+    let sizes=object()
+    for size in avatar_sizes() {
+        let link=schema_field("string","Avatar URL with image size of $size pixels.","embed view edit")
+        sizes.put(size,link.spec("format",text("uri")))
+    }
+    schema_field("object","Avatar URLs for the $person.",contexts,true).spec("properties",sizes)
+}
+
+pub fn user_schema_fields(site: Site) -> Val {
+    let fields=object()
+    let full="embed view edit"
+    fields.put("id",schema_field("integer","Unique identifier for the user.",full,true))
+    fields.put("username",schema_field("string","Login name for the user.","edit").spec("required",boolean(true)))
+    fields.put("name",schema_field("string","Display name for the user.",full))
+    fields.put("first_name",schema_field("string","First name for the user.","edit"))
+    fields.put("last_name",schema_field("string","Last name for the user.","edit"))
+    fields.put("email",schema_field("string","The email address for the user.","edit").spec("format",text("email")).spec("required",boolean(true)))
+    fields.put("url",schema_field("string","URL of the user.",full).spec("format",text("uri")))
+    fields.put("description",schema_field("string","Description of the user.",full))
+    fields.put("link",schema_field("string","Author URL of the user.",full,true).spec("format",text("uri")))
+    fields.put("locale",schema_field("string","Locale for the user.","edit").spec("enum",strings(["","en_US"])))
+    fields.put("nickname",schema_field("string","The nickname for the user.","edit"))
+    fields.put("slug",schema_field("string","An alphanumeric identifier for the user.",full))
+    fields.put("registered_date",schema_field("string","Registration date for the user.","edit",true).spec("format",text("date-time")))
+    fields.put("roles",schema_field("array","Roles assigned to the user.","edit").spec("items",typed_field("string")))
+    fields.put("password",schema_field("string","Password for the user (never included).").spec("context",array()).spec("required",boolean(true)))
+    fields.put("capabilities",schema_field("object","All capabilities assigned to the user.","edit",true))
+    fields.put("extra_capabilities",schema_field("object","Any extra capabilities assigned to the user.","edit",true))
+    if site.option("show_avatars")!="0" { fields.put("avatar_urls",avatar_property("user",full)) }
+    let modified=schema_field("string","The date and time the preferences were updated.").spec("format",text("date-time")).spec("readonly",boolean(false))
+    let prefs=schema_field("object","","edit").spec("title",text("")).spec("default",array())
+    prefs.put("properties",obj([("_modified",modified)]))
+    prefs.put("additionalProperties",boolean(true))
+    fields.put("meta",schema_meta().spec("properties",obj([("persisted_preferences",prefs)])))
+    fields
+}
+
+pub fn user_arguments(site: Site, item: bool, me: bool, group: str) -> Val {
+    let args=object()
+    if group=="GET" {
+        args.put("context",context_arg())
+        if !item {
+            page_args(mut args)
+            id_filters(mut args)
+            ordering_args(mut args,"user",["id","include","name","registered_date","slug","include_slugs","email","url"],"name","asc")
+            args.put("slug",schema_list("string","Limit result set to users with one or more specific slugs."))
+            for (key,name) in [("roles","role"),("capabilities","capability")] {
+                args.put(key,schema_list("string","Limit result set to users matching at least one specific $name provided. Accepts csv list or single $name."))
+            }
+            args.put("who",schema_enum("Limit result set to users who are considered authors.",["authors"]))
+            let types=object()
+            for t in core_types() { types.put(t.slug,text(t.slug)) }
+            let published=schema_arg("boolean|array","Limit result set to users who have published posts.")
+            args.put("has_published_posts",published.spec("items",typed_field("string").spec("enum",types)))
+            args.put("search_columns",schema_list("string","Array of column names to be searched.",array(),["email","name","id","username","slug"]))
+        }
+    } else if group=="DELETE" {
+        args.put("force",schema_arg("boolean","Required to be true, as users do not support trashing.",boolean(false)))
+        args.put("reassign",schema_arg("integer","Reassign the deleted user's posts and links to this user ID.").spec("required",boolean(true)))
+    } else { args=write_parameters(user_schema_fields(site),!item) }
+    if item && !me { args.put("id",schema_arg("integer","Unique identifier for the user.")) }
+    args
+}
+
+pub fn comment_properties(site: Site) -> Val {
+    let fields=object()
+    let full="view edit embed"
+    fields.put("id",schema_field("integer","Unique identifier for the comment.",full,true))
+    fields.put("author",schema_field("integer","The ID of the user object, if author was a user.",full))
+    fields.put("author_email",schema_field("string","Email address for the comment author.","edit").spec("format",text("email")))
+    fields.put("author_ip",schema_field("string","IP address for the comment author.","edit").spec("format",text("ip")))
+    fields.put("author_name",schema_field("string","Display name for the comment author.",full))
+    fields.put("author_url",schema_field("string","URL for the comment author.",full).spec("format",text("uri")))
+    fields.put("author_user_agent",schema_field("string","User agent for the comment author.","edit"))
+    let raw=schema_field("string","Content for the comment, as it exists in the database.","edit")
+    let rendered=schema_field("string","HTML content for the comment, transformed for display.",full,true)
+    let content=obj([("raw",raw),("rendered",rendered)])
+    fields.put("content",schema_field("object","The content for the comment.",full).spec("properties",content))
+    fields.put("date",schema_field("string","The date the comment was published, in the site's timezone.",full).spec("format",text("date-time")))
+    fields.put("date_gmt",schema_field("string","The date the comment was published, as GMT.","view edit").spec("format",text("date-time")))
+    fields.put("link",schema_field("string","URL to the comment.",full,true).spec("format",text("uri")))
+    fields.put("parent",schema_field("integer","The ID for the parent of the comment.",full).spec("default",uint(0)).spec("minimum",uint(0)))
+    fields.put("post",schema_field("integer","The ID of the associated post object.","view edit").spec("default",uint(0)).spec("minimum",uint(0)))
+    fields.put("status",schema_field("string","State of the comment.","view edit"))
+    fields.put("type",schema_field("string","Type of the comment.",full,true).spec("default",text("comment")))
+    let count=schema_field("integer","Total number of reactions with this emoji.").spec("minimum",uint(0))
+    let own=schema_field("integer","The current user's reaction comment ID for this emoji, or 0 if they have not reacted.").spec("minimum",uint(0))
+    let reactions=typed_field("object").spec("properties",obj([("count",count),("current_user_reaction",own)]))
+    let summary=schema_field("object","Aggregated reaction counts for this note, keyed by emoji hex key.","view edit",true)
+    fields.put("reaction_summary",summary.spec("additionalProperties",reactions))
+    if site.option("show_avatars")!="0" { fields.put("author_avatar_urls",avatar_property("comment author",full)) }
+    let status=schema_field("string","Note resolution status").spec("title",text("")).spec("default",text("")).spec("enum",strings(["resolved","reopen"]))
+    fields.put("meta",schema_meta().spec("properties",obj([("_wp_note_status",status)])))
+    fields
+}
+
+pub fn comment_arguments(site: Site, item: bool, group: str) -> Val {
+    let args=object()
+    if group=="GET" {
+        args.put("context",context_arg())
+        if !item {
+            page_args(mut args)
+            id_filters(mut args)
+            ordering_args(mut args,"comment",["date","date_gmt","id","include","post","parent","type"],"date_gmt","desc")
+            for when in ["after","before"] {
+                args.put(when,schema_arg("string","Limit response to comments published $when a given ISO8601 compliant date.").spec("format",text("date-time")))
+            }
+            args.put("author",schema_list("integer","Limit result set to comments assigned to specific user IDs. Requires authorization."))
+            args.put("author_exclude",schema_list("integer","Ensure result set excludes comments assigned to specific user IDs. Requires authorization."))
+            let email=schema_arg("string","Limit result set to that from a specific author email. Requires authorization.")
+            args.put("author_email",email.spec("format",text("email")).spec("default",null()))
+            let parent=schema_list("integer","Limit result set to comments of specific parent IDs.",array())
+            args.put("parent",parent.spec("items",typed_field("integer").spec("minimum",uint(0))))
+            args.put("parent_exclude",schema_list("integer","Ensure result set excludes specific parent IDs.",array()))
+            args.put("post",schema_list("integer","Limit result set to comments assigned to specific post IDs.",array()))
+            args.put("status",schema_list("string","Limit result set to comments assigned one or more statuses. Requires authorization.",strings(["approve"])))
+            args.put("type",schema_arg("string","Limit result set to comments assigned a specific type. Requires authorization.",text("comment")))
+            args.put("password",schema_arg("string","The password for the post if it is password protected."))
+        }
+    } else if group=="DELETE" { args.put("force",force_arg()) }
+    else { args=write_parameters(comment_properties(site),!item) }
+    if item {
+        args.put("id",schema_arg("integer","Unique identifier for the comment."))
+        if group=="GET" || group=="DELETE" {
+            args.put("password",schema_arg("string","The password for the parent post of the comment (if the post is password protected)."))
+        }
+    }
+    args
+}

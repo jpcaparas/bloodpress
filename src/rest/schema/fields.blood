@@ -106,7 +106,7 @@ pub fn schema_meta(footnotes: bool = false, sync: bool = false) -> Val {
     schema_field("object","Meta fields.","view edit").spec("properties",props)
 }
 
-pub fn write_parameters(fields: Val, creating: bool, mandatory: Vec<str> = []) -> Val {
+pub fn write_parameters(fields: Val, creating: bool) -> Val {
     let args=object()
     for i in 0..fields.keys.len() {
         let field=fields.items[i].clone()
@@ -115,7 +115,7 @@ pub fn write_parameters(fields: Val, creating: bool, mandatory: Vec<str> = []) -
         field.drop_key("context")
         field.drop_key("readonly")
         if !creating { field.drop_key("default") }
-        field.put("required",boolean(creating && mandatory.contains(key)))
+        field.put("required",boolean(creating && field.get("required").truth()))
         args.put(key,field)
     }
     args

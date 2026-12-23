@@ -19,19 +19,13 @@ priv fn enum_arg(values: Vec<str>, fallback: str) -> Val {
     arg
 }
 
-priv fn list_arg(item: str, with_default: bool) -> Val {
-    let arg = argument("array",false)
-    arg.put("items",obj([("type",text(item))]))
-    if with_default { arg.put("default",array()) }
-    arg
-}
-
 priv fn catalogue_name(base: str) -> str {
     for entry in core_types() { if entry.base == base { return entry.slug.clone() } }
     for entry in core_taxonomies() { if entry.base == base { return entry.slug.clone() } }
     match base {
         "users" => "user"
         "comments" => "comment"
+        "search" => "search-result"
         "statuses" => "status"
         "taxonomies" => "taxonomy"
         "types" => "type"
@@ -39,130 +33,19 @@ priv fn catalogue_name(base: str) -> str {
     }
 }
 
-priv fn properties_for(base: str) -> Val {
-    let groups: Vec<(str,str)> = []
+priv fn properties_for(site: Site, base: str) -> Val {
+    if publication_resource(base) { return publication_properties(base) }
     match base {
-        "posts" | "pages" | "media" | "blocks" | "navigation" | "menu-items" => return publication_properties(base)
-        "users" => {
-            groups.push(("integer","id"))
-            groups.push(("string","name username first_name last_name email url link description locale nickname slug registered_date password"))
-            groups.push(("object","avatar_urls capabilities extra_capabilities meta"))
-            groups.push(("array","roles"))
-        }
-        "comments" => {
-            groups.push(("integer","id author parent post"))
-            groups.push(("string","author_email author_ip author_name author_url author_user_agent date date_gmt link status type"))
-            groups.push(("object","content author_avatar_urls meta reaction_summary"))
-        }
-        "categories" | "tags" | "menus" | "wp_pattern_category" => {
-            groups.push(("integer","id count"))
-            if base == "categories" { groups.push(("integer","parent")) }
-            groups.push(("string","description link name slug taxonomy"))
-            groups.push(("object","meta"))
-        }
-        "settings" => return settings_schema(false)
-        "search" => {
-            groups.push(("integer","id"))
-            groups.push(("string","title url type subtype"))
-        }
-        _ => ()
-    }
-    let read_only: Vec<str> = ["id","guid","link","modified","modified_gmt","type","class_list","avatar_urls","author_avatar_urls","capabilities","extra_capabilities","registered_date","count","taxonomy","permalink_template","generated_slug","source_url"]
-    let edit_only: Vec<str> = ["password","username","email","first_name","last_name","nickname","capabilities","extra_capabilities","registered_date","roles","author_email","author_ip","author_user_agent","permalink_template","generated_slug"]
-    let embedded: Vec<str> = ["id","name","slug","date","title","type","link","excerpt","author","featured_media","avatar_urls","author_avatar_urls"]
-    let properties = object()
-    for (kind,keys) in groups {
-        for key in keys.split(" ") {
-            let field = obj([("type",text(kind))])
-            if base != "settings" {
-                let contexts: Vec<str> = if edit_only.contains(key) { ["edit"] }
-                    else if embedded.contains(key) { ["view","edit","embed"] } else { ["view","edit"] }
-                field.put("context",strings(contexts))
-            }
-            if read_only.contains(key) || (base == "users" && key == "link") { field.put("readonly",boolean(true)) }
-            if key == "date" || key == "date_gmt" || key == "modified" || key == "modified_gmt" || key == "registered_date" {
-                field.put("format",text("date-time"))
-            }
-            if key == "url" || key == "link" || key == "source_url" || key == "author_url" { field.put("format",text("uri")) }
-            if key == "email" { field.put("format",text("email")) }
-            if kind == "array" {
-                let entry = if key == "class_list" || key == "roles" { "string" } else { "integer" }
-                field.put("items",obj([("type",text(entry))]))
-            }
-            properties.put(key,field)
-        }
-    }
-    properties
-}
-
-priv fn collection_args(base: str, mut args: Val) {
-    let page = default_arg("integer",uint(1))
-    page.put("minimum",uint(1))
-    args.put("page",page)
-    let size = default_arg("integer",uint(10))
-    size.put("minimum",uint(1))
-    size.put("maximum",uint(100))
-    args.put("per_page",size)
-    args.put("search",argument("string",false))
-    args.put("include",list_arg("integer",true))
-    args.put("exclude",list_arg("integer",true))
-    if base == "search" {
-        args.put("type",enum_arg(["post","term","post-format"],"post"))
-        args.put("subtype",list_arg("string",false))
-        return
-    }
-    let alphabetical = base == "categories" || base == "tags" || base == "users"
-    args.put("offset",argument("integer",false))
-    args.put("order",enum_arg(["asc","desc"],if alphabetical { "asc" } else { "desc" }))
-    if base != "comments" { args.put("slug",list_arg("string",false)) }
-    if alphabetical {
-        args.put("orderby",default_arg("string",text("name")))
-        if base == "users" {
-            for k in ["roles","capabilities","search_columns"] { args.put(k,list_arg("string",true)) }
-            args.put("who",argument("string",false))
-            args.put("has_published_posts",argument("boolean",false))
-        } else {
-            args.put("hide_empty",default_arg("boolean",boolean(false)))
-            args.put("post",argument("integer",false))
-            if base == "categories" { args.put("parent",argument("integer",false)) }
-        }
-        return
-    }
-    let ordering: Vec<str> = ["author","date","id","include","modified","parent","relevance","slug","include_slugs","title"]
-    if base == "pages" { ordering.push("menu_order") }
-    args.put("orderby",enum_arg(ordering,"date"))
-    for key in ["after","before","modified_after","modified_before"] {
-        let date = argument("string",false)
-        date.put("format",text("date-time"))
-        args.put(key,date)
-    }
-    for key in ["author","author_exclude"] { args.put(key,list_arg("integer",true)) }
-    if base == "pages" || base == "comments" || base == "media" {
-        for key in ["parent","parent_exclude"] { args.put(key,list_arg("integer",true)) }
-    }
-    if base == "comments" {
-        args.put("post",list_arg("integer",true))
-        args.put("status",default_arg("string",text("approve")))
-        args.put("type",default_arg("string",text("comment")))
-        args.put("author_email",argument("string",false))
-        args.put("password",argument("string",false))
-        return
-    }
-    let state = list_arg("string",false)
-    state.put("default",text(if base == "media" { "inherit" } else { "publish" }))
-    args.put("status",state)
-    args.put("search_semantics",enum_arg(["exact"],""))
-    args.put("search_columns",list_arg("string",true))
-    if base == "posts" {
-        for key in ["categories","categories_exclude","tags","tags_exclude"] { args.put(key,list_arg("integer",false)) }
-        args.put("tax_relation",enum_arg(["AND","OR"],""))
-        args.put("format",list_arg("string",false))
-        args.put("sticky",argument("boolean",false))
-        args.put("ignore_sticky",default_arg("boolean",boolean(true)))
+        "users" => user_schema_fields(site)
+        "comments" => comment_properties(site)
+        "categories" | "tags" | "menus" | "wp_pattern_category" => term_properties(base,catalogue_name(base))
+        "settings" => settings_schema(false)
+        "search" => search_properties()
+        _ => object()
     }
 }
 
-priv fn ApiRoute.arguments(route: ApiRoute, group: str) -> Val {
+priv fn ApiRoute.arguments(route: ApiRoute, site: Site, group: str) -> Val {
     let path = route.pattern
     let args = object()
     if path == "/" || path == "/${route.ns}" {
@@ -208,38 +91,25 @@ priv fn ApiRoute.arguments(route: ApiRoute, group: str) -> Val {
     if publication_resource(base) && (!item || parts.len()==5 && path.contains("(?P<id>")) {
         return publication_arguments(base,item,group)
     }
-    if base == "settings" && group != "GET" { return settings_schema(true) }
+    match base {
+        "settings" => return if group=="GET" { array() } else { settings_schema(true) }
+        "users" if !path.contains("/application-passwords") => return user_arguments(site,item,path.ends_with("/me"),group)
+        "comments" => return comment_arguments(site,item,group)
+        "categories" | "tags" | "menus" | "wp_pattern_category" => return term_arguments(base,item,group,catalogue_name(base))
+        "search" => return search_arguments()
+        _ => ()
+    }
     if path.contains("(?P<id>") { args.put("id",argument("integer",false)) }
     if path.contains("(?P<parent>") { args.put("parent",argument("integer",false)) }
-    if group == "GET" {
-        if base == "settings" { return array() }
-        args.put("context",enum_arg(["view","embed","edit"],"view"))
-        if !item && !properties_for(base).items.is_empty() { collection_args(base,mut args) }
-        if item && (base == "posts" || base == "pages" || base == "media") {
-            args.put("password",argument("string",false))
-            args.put("excerpt_length",argument("integer",false))
-        }
-        if base == "taxonomies" && !item { args.put("type",argument("string",false)) }
-    } else if group == "DELETE" {
-        args.put("force",default_arg("boolean",boolean(false)))
-    } else {
-        let props = properties_for(base)
-        for i in 0..props.keys.len() {
-            let field = props.items[i]
-            if field.has("readonly") { continue }
-            let key = props.keys[i].clone()
-            let required = !item && ((base == "users" && (key == "username" || key == "email" || key == "password")) ||
-                ((base == "tags" || base == "categories") && key == "name"))
-            args.put(key,argument(field.str_at("type"),required))
-        }
-    }
+    if group == "GET" { args.put("context",context_arg()) }
+    if group == "DELETE" { args.put("force",force_arg()) }
     if args.items.is_empty() { array() } else { args }
 }
 
 pub fn ApiRoute.describe(route: ApiRoute, site: Site, full: bool) -> Val {
     let endpoints = array()
     for group in route.groups {
-        let endpoint=obj([("methods",strings(group.split(","))), ("args",route.arguments(group))])
+        let endpoint=obj([("methods",strings(group.split(","))), ("args",route.arguments(site,group))])
         if route.batch { endpoint.put("allow_batch",obj([("v1",boolean(true))])) }
         endpoints.push(endpoint)
     }
@@ -249,10 +119,10 @@ pub fn ApiRoute.describe(route: ApiRoute, site: Site, full: bool) -> Val {
     }
     if full {
         let base = route.pattern.split("/").get_cloned(3) ?? ""
-        let properties = properties_for(base)
+        let properties = properties_for(site,base)
         if !properties.items.is_empty() {
             let schema = obj([(r"$schema",text("http://json-schema.org/draft-04/schema#")),("type",text("object")),
-                ("title",text(catalogue_name(base))), ("properties",properties)])
+                ("title",text(if base=="tags" { "tag" } else { catalogue_name(base) })), ("properties",properties)])
             if publication_resource(base) { schema.put("links",publication_actions(base,site)) }
             description.put("schema",schema)
         }

@@ -50,7 +50,7 @@ pub fn avatar_urls(site: Site, email: str) -> Val {
     if style.is_empty() || style == "mystery" || style == "mysteryman" { style = "mm" }
     if rating.is_empty() { rating = "g" }
     let urls = object()
-    for size in ["24","48","96"] {
+    for size in avatar_sizes() {
         urls.put(size,text("https://secure.gravatar.com/avatar/$hash?s=$size&d=${encode(style)}&r=${encode(rating)}"))
     }
     urls
