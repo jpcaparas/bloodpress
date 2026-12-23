@@ -1,12 +1,50 @@
 namespace bloodpress
 
+priv fn dispatch(raw: http.Request, cfg: Config) -> http.Response needs { Db } fails { DbError } {
+    let site = Site.load(cfg)?
+    let req = request(raw, site) ?? return http.Response.status(400)
+    front(req, site)?
+}
+
+priv fn handle_http(raw: http.Request, cfg: Config) -> http.Response needs { std.sys.Net, std.sys.Fs } fails { DbError } {
+    let path = std.text.from_utf8_slice(raw.path()) ?? return http.Response.status(400)
+    if path == "/bp-assets/folio.css" {
+        let css = std.sys.Fs.read_text("assets/folio.css") ?? return http.Response.status(404)
+        return http.Response.text(200, css).with_content_type("text/css; charset=UTF-8")
+    }
+    provide { MySQL(cfg) } { dispatch(raw, cfg)? }
+}
+
+priv layer Server(cfg: Config): http.App needs { std.sys.Net, std.sys.Fs, std.sys.Stdio } {
+    fn routes(mut _b: http.RouterBuilder) fails { http.RouteConflict } {}
+    fn handle(mut req: http.Request) -> http.Response {
+        handle_http(req, cfg) catch {
+            e => {
+                std.sys.Stdio.eprintln("Database error: $e")
+                http.Response.text(500, "Bloodpress could not load this site.")
+            }
+        }
+    }
+}
+
 pub fn main() -> u8 {
     provide { std.sys.Host } {
         try {
             let cfg = config()?
-            provide { MySQL(cfg) } {
-                let name = scalar("SELECT option_value FROM ${Db.prefix()}options WHERE option_name = ?", ["blogname"])?
-                std.sys.Stdio.write_out("$name\n")?
+            let args = std.os.args()
+            let command = args.get_cloned(0) ?? "serve"
+            if command == "serve" {
+                let port = number(args.get_cloned(1) ?? env("BP_PORT", "8080"))
+                if port == 0 || port > 65535 { fail DbError.Configuration }
+                provide { Server(cfg) } {
+                    std.sys.Stdio.eprintln("Bloodpress on http://127.0.0.1:$port")
+                    http.serve(port.to_u16()) ?? return 1
+                }
+            } else {
+                provide { MySQL(cfg) } {
+                    let site = Site.load(cfg)?
+                    std.sys.Stdio.write_out("${site.name}\n")?
+                }
             }
             0
         } catch {

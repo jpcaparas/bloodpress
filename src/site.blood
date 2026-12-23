@@ -1,0 +1,85 @@
+namespace bloodpress
+
+pub fn no_slash(s: str) -> str { std.text.strip_suffix(s, "/") ?? s.clone() }
+
+pub fn encode(value: str) -> str {
+    let out = ""
+    std.url.encode_component(mut out, value)
+    out
+}
+
+pub struct Site {
+    options: Map<str, str> = Map.new<str, str>()
+    home: str = ""
+    base: str = ""
+    mount: str = ""
+    name: str = ""
+    pattern: str = ""
+}
+
+pub fn Site.option(site: Site, key: str) -> str { site.options.get(key) ?? "" }
+
+pub fn Site.load(cfg: Config) -> Site needs { Db } fails { DbError } {
+    let t = Db.prefix()
+    let rows = query("SELECT option_name,option_value FROM ${t}options WHERE autoload IN ('yes','on','auto','auto-on') OR option_name IN ('siteurl','home','blogname','permalink_structure','active_plugins')", [])?
+    let site = Site {}
+    for row in rows { site.options.insert(row[0].clone(), row[1].clone()) }
+    site.base = no_slash(site.option("siteurl"))
+    site.home = no_slash(site.option("home"))
+    if !cfg.url.is_empty() {
+        site.home = no_slash(cfg.url)
+        site.base = site.home.clone()
+    }
+    if site.home.is_empty() { site.home = site.base.clone() }
+    let url = std.url.parse(site.home) ?? fail DbError.Configuration
+    site.mount = no_slash(url.path)
+    site.name = site.option("blogname")
+    site.pattern = site.option("permalink_structure")
+    site
+}
+
+pub fn Site.local(site: Site, path: str) -> str {
+    if path == site.mount { return "/" }
+    if !site.mount.is_empty() && path.starts_with("${site.mount}/") {
+        return path[site.mount.len()..path.len()].clone()
+    }
+    path.clone()
+}
+
+pub struct Request {
+    path: str = "/"
+    params: Vec<(str, str)> = []
+    method: http.Method = .Get
+}
+
+pub fn Request.get(req: Request, key: str) -> str {
+    let n = req.params.len()
+    while n > 0 {
+        n -= 1
+        if req.params[n].0 == key { return req.params[n].1.clone() }
+    }
+    ""
+}
+
+pub fn Request.has(req: Request, key: str) -> bool {
+    http.Form.get_view(req.params, key).is_some()
+}
+
+pub fn request(raw: http.Request, site: Site) -> Request fails { std.Malformed } {
+    let path = std.text.from_utf8_slice(raw.path())?
+    let params = http.Form.parse(std.text.from_utf8_slice(raw.query())?)
+    Request { path: site.local(path), params, method: raw.method() }
+}
+
+test "subdirectory mounts have a segment boundary" {
+    let site = Site { mount: "/blogs" }
+    assert site.local("/blogs") == "/"
+    assert site.local("/blogs/page/") == "/page/"
+    assert site.local("/blogspot/x") == "/blogspot/x"
+}
+
+test "last scalar query parameter wins" {
+    let req = Request { params: http.Form.parse("s=a&s=b+c&empty") }
+    assert req.get("s") == "b c"
+    assert req.has("empty")
+}

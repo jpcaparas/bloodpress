@@ -1,0 +1,184 @@
+namespace bloodpress
+
+pub fn esc(text: str) -> str {
+    let buf = http.HtmlBuf.new()
+    buf.text(text)
+    buf.finish().into_str()
+}
+
+pub fn strip_tags(html: str) -> str {
+    let out = ""
+    let at: u64 = 0
+    while at < html.len() {
+        let left = html.find_from("<", at) ?? html.len()
+        out.push(html[at..left])
+        if left == html.len() { break }
+        let right = html.find_from(">", left) ?? html.len()
+        if right == html.len() {
+            out.push(html[left..right])
+            break
+        }
+        at = right + 1
+    }
+    out
+}
+
+pub fn texturize(html: str) -> str {
+    let out = ""
+    let at: u64 = 0
+    let literal = false
+    while at < html.len() {
+        let left = html.find_from("<", at) ?? html.len()
+        let fragment = html[at..left].clone()
+        if literal {
+            out.push(fragment)
+        } else {
+            out.push(fragment.replace("...", "&#8230;").replace(" -- ", " &#8212; ")
+                .replace(" - ", " &#8211; ").replace("'", "&#8217;"))
+        }
+        if left == html.len() { break }
+        let right = html.find_from(">", left) ?? html.len()
+        if right == html.len() {
+            out.push(html[left..right])
+            break
+        }
+        let tag = html[left..right + 1]
+        if tag.starts_with("<code") || tag.starts_with("<pre") || tag.starts_with("<script") || tag.starts_with("<style") { literal = true }
+        if tag == "</code>" || tag == "</pre>" || tag == "</script>" || tag == "</style>" { literal = false }
+        out.push(tag)
+        at = right + 1
+    }
+    out
+}
+
+pub struct Block {
+    name: str = ""
+    raw: str = ""
+    attrs: str = ""
+    children: Vec<Block> = []
+}
+
+/// A cursor over block comments. Preserve all interstitial text byte for byte,
+/// including whitespace between an outer block and its children.
+priv fn parse_level(source: str, mut at: u64, depth: u64, parent: str) -> Vec<Block> {
+    let nodes: Vec<Block> = []
+    let start = at
+    while at < source.len() && depth < 96 {
+        let left = source.find_from("<!--", at) ?? source.len()
+        if left == source.len() { break }
+        let right = source.find_from("-->", left + 4) ?? source.len()
+        if right == source.len() { break }
+        let tag = source[left + 4..right].trim()
+        at = right + 3
+        if tag == "/wp:$parent" && depth > 0 {
+            if left > start { nodes.push(Block { raw: source[start..left].clone() }) }
+            return nodes
+        }
+        if !tag.starts_with("wp:") { continue }
+        let label = std.text.strip_suffix(tag, "/") ?? tag.clone()
+        let end = label.find(" ") ?? label.len()
+        if end <= 3 { continue }
+        let name = label[3..end].clone()
+        if left > start { nodes.push(Block { raw: source[start..left].clone() }) }
+        let attrs = label[end..label.len()].trim()
+        let children: Vec<Block> = if tag.ends_with("/") { [] } else { parse_level(source, mut at, depth + 1, name) }
+        nodes.push(Block { name, attrs, children })
+        start = at
+    }
+    if start < source.len() { nodes.push(Block { raw: source[start..source.len()].clone() }) }
+    at = source.len()
+    nodes
+}
+
+pub fn parse_blocks(source: str) -> Vec<Block> {
+    let at: u64 = 0
+    parse_level(source, mut at, 0, "")
+}
+
+priv fn classes(html: str, extra: str) -> str {
+    let end = html.find(">") ?? return html.clone()
+    let head = html[0..end]
+    if head.contains("class=\"") {
+        let pos = (head.find("class=\"") ?? 0) + 7
+        let last = html.find_from("\"", pos) ?? return html.clone()
+        return "${html[0..last]} $extra${html[last..html.len()]}"
+    }
+    let start = head.find("<") ?? return html.clone()
+    let pos = head.find_from(" ", start) ?? end
+    "${html[0..pos]} class=\"$extra\"${html[pos..html.len()]}"
+}
+
+pub fn render_blocks(blocks: Vec<Block>) -> str {
+    let out = ""
+    for b in blocks {
+        if b.name.is_empty() {
+            out.push(b.raw)
+            continue
+        }
+        let inner = render_blocks(b.children)
+        match b.name {
+            "paragraph" if !inner.contains("wp-block-paragraph") => out.push(classes(inner, "wp-block-paragraph"))
+            "quote" | "group" | "column" if !inner.contains("is-layout-") => {
+                out.push(classes(inner, "is-layout-flow wp-block-${b.name}-is-layout-flow"))
+            }
+            "separator" if inner.is_empty() => out.push("<hr class=\"wp-block-separator\">")
+            _ => out.push(inner)
+        }
+    }
+    out
+}
+
+pub fn paragraphs(text: str) -> str {
+    if text.is_empty() { return "" }
+    let out = ""
+    for para in text.replace("\r\n", "\n").trim().split("\n\n") {
+        let p = para.trim()
+        if p.is_empty() { continue }
+        if p.starts_with("<p>") || p.starts_with("<div") || p.starts_with("<h") || p.starts_with("<ul") || p.starts_with("<blockquote") {
+            out.push("$p\n")
+        } else {
+            out.push("<p>${p.replace("\n", "<br />\n")}</p>\n")
+        }
+    }
+    out
+}
+
+pub fn render_content(raw: str) -> str {
+    if raw.contains("<!-- wp:") { return texturize(render_blocks(parse_blocks(raw))) }
+    texturize(paragraphs(raw))
+}
+
+pub fn Post.render(p: Post) -> str {
+    if !p.password.is_empty() { return "" }
+    render_content(p.content)
+}
+
+pub fn Post.summary(p: Post) -> str {
+    if !p.password.is_empty() { return "" }
+    if !p.excerpt.is_empty() { return render_content(p.excerpt) }
+    let plain = strip_tags(p.render()).replace("\n", " ").replace("\r", " ").replace("\t", " ")
+    let words: Vec<str> = []
+    for word in plain.split(" ") {
+        if word.is_empty() { continue }
+        if words.len() == 55 {
+            words.push("[&hellip;]")
+            break
+        }
+        words.push(word.clone())
+    }
+    paragraphs(std.text.join(words, " "))
+}
+
+test "block parser keeps whitespace, nested content and unaffected markup" {
+    let html = "a<!-- wp:quote -->\n<blockquote class=\"wp-block-quote\"><!-- wp:paragraph -->\n<p>It's here...</p>\n<!-- /wp:paragraph --></blockquote><!-- /wp:quote -->b"
+    let tree = parse_blocks(html)
+    assert tree.len() == 3
+    assert tree[1].children.len() == 3
+    assert render_content(html) == "a\n<blockquote class=\"wp-block-quote is-layout-flow wp-block-quote-is-layout-flow\">\n<p class=\"wp-block-paragraph\">It&#8217;s here&#8230;</p>\n</blockquote>b"
+}
+
+test "generated summaries hide protected text and respect word count" {
+    let p = Post { content: "One\n\ntwo" }
+    assert p.summary() == "<p>One two</p>\n"
+    assert Post { content: "private", password: "set" }.summary().is_empty()
+}

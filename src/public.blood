@@ -1,0 +1,119 @@
+namespace bloodpress
+
+pub struct Archive {
+    posts: Vec<Post> = []
+    heading: str = ""
+    single: bool = false
+    missing: bool = false
+    redirect: str = ""
+    page: u64 = 1
+    more: bool = false
+}
+
+priv fn public_query(req: Request, site: Site) -> Archive needs { Db } fails { DbError } {
+    let out = Archive {}
+    let limit = std.num.clamp(number(site.option("posts_per_page")), 1, 100)
+    let sel = Selection { limit: limit + 1 }
+    sel.add("p.post_status='publish'")
+    let path = std.text.trim_matches(req.path, "/")
+    let id = number(req.get("p"))
+    if req.has("page_id") { id = number(req.get("page_id")) }
+    if path.is_empty() && id == 0 && !req.has("s") && site.option("show_on_front") == "page" { id = number(site.option("page_on_front")) }
+    if id > 0 {
+        sel.add("p.ID=$id AND p.post_type IN ('post','page')")
+        out.single = true
+    } else if req.has("s") || path.starts_with("search/") {
+        let q = if req.has("s") { req.get("s") } else { std.text.strip_prefix(path, "search/") ?? "" }
+        sel.search(q)
+        sel.add("p.post_type IN ('post','page') AND p.post_password=''")
+        out.heading = "Results for “$q”"
+    } else if path.is_empty() || path.starts_with("page/") {
+        sel.add("p.post_type='post'")
+        let page = if path.is_empty() { number(req.get("paged")) } else { number(std.text.strip_prefix(path, "page/") ?? "") }
+        out.page = std.num.clamp(page, 1, 1000000)
+        sel.offset = (out.page - 1) * limit
+    } else {
+        let pieces = path.split("/")
+        let last = pieces[pieces.len()-1].clone()
+        sel.filter("p.post_name=?", last)
+        sel.add("p.post_type IN ('post','page')")
+        out.single = true
+    }
+    out.posts = sel.posts()?
+    if out.single && !out.posts.is_empty() {
+        let link = out.posts[0].link(site)
+        if id > 0 && !site.pattern.is_empty() && (req.has("p") || req.has("page_id")) { out.redirect = link }
+        else if id == 0 && no_slash(link) != "${site.home}/$path" {
+            out.posts.clear()
+        } else if id == 0 && link.ends_with("/") && !req.path.ends_with("/") { out.redirect = link }
+    }
+    out.missing = out.posts.is_empty() && (out.single || out.page > 1)
+    if out.posts.len() > limit {
+        let _ = out.posts.pop() ?? fail DbError.Protocol
+        out.more = true
+    }
+    out
+}
+
+pub fn html(status: u16, move body: str) -> http.Response {
+    http.Response.text(status, body).with_content_type("text/html; charset=UTF-8")
+}
+
+pub fn redirect(status: u16, location: str) -> http.Response {
+    html(status, "").with_header("Location", location).with_header("X-Redirect-By", "Bloodpress")
+}
+
+priv fn masthead(site: Site, title: str) -> str needs { Db } fails { DbError } {
+    let home = esc(site.home)
+    let label = esc(site.name)
+    let out = "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><title>$title</title>"
+    out.push("<link rel=\"stylesheet\" href=\"/bp-assets/folio.css\"><link rel=\"alternate\" type=\"application/rss+xml\" href=\"$home/feed/\"></head><body>")
+    out.push("<header class=\"mast\"><a class=\"identity\" href=\"$home/\">$label</a><nav>")
+    let menu = Selection { where_sql: "p.post_type='page' AND p.post_status='publish' AND p.post_parent=0", order: "p.menu_order,p.post_title", limit: 12 }
+    for p in menu.posts()? {
+        out.push("<a href=\"${esc(p.link(site))}\">${esc(p.title)}</a>")
+    }
+    out.push("</nav><form role=\"search\" action=\"$home/\"><input type=\"search\" aria-label=\"Search\" name=\"s\" placeholder=\"Search\"><button aria-label=\"Submit search\">↗</button></form></header>")
+    out
+}
+
+pub fn front(req: Request, site: Site) -> http.Response needs { Db } fails { DbError } {
+    let a = public_query(req, site)?
+    if !a.redirect.is_empty() { return redirect(301, a.redirect) }
+    let home = esc(site.home)
+    let name = esc(site.name)
+    let title = if a.missing { "Missing page &#8211; $name" }
+        else if a.single { "${esc(a.posts[0].title)} &#8211; $name" }
+        else if !a.heading.is_empty() { "${esc(a.heading)} &#8211; $name" }
+        else { name.clone() }
+    let out = masthead(site, title)?
+    out.push("<main>")
+    if a.missing {
+        out.push("<h1>There’s no page here.</h1><p><a href=\"$home/\">Back to $name</a></p>")
+    } else if !a.single {
+        let heading = if a.heading.is_empty() { "Journal" } else { esc(a.heading) }
+        out.push("<section class=\"intro\"><h1>$heading</h1><p>${esc(site.option("blogdescription"))}</p></section>")
+        if a.posts.is_empty() { out.push("<p>Nothing to show here yet.</p>") }
+    }
+    for p in a.posts {
+        let href = esc(p.link(site))
+        let date = esc(p.date.split(" ")[0])
+        let level = if a.single { "h1" } else { "h2" }
+        let content = if a.single { p.render() } else { p.summary() }
+        out.push("<article id=\"post-${p.id}\"><time datetime=\"$date\">$date</time><section><$level><a href=\"$href\">${esc(p.title)}</a></$level><div class=\"entry\">$content</div>")
+        if !a.single { out.push("<a class=\"read\" href=\"$href\">Read entry <span>↗</span></a>") }
+        out.push("</section></article>")
+    }
+    if a.more { out.push("<a href=\"$home/page/${a.page+1}/\">Earlier entries →</a>") }
+    if a.page > 1 { out.push("<a href=\"$home/?paged=${a.page-1}\">← Later entries</a>") }
+    out.push("</main><footer><b>$name</b><a href=\"$home/feed/\">RSS</a><a href=\"${esc(site.base)}/wp-admin/\">Bloodpress</a></footer></body></html>")
+    let status: u16 = if a.missing { 404 } else { 200 }
+    let response = html(status, out).with_header("Link", "<${site.home}/wp-json/>; rel=\"https://api.w.org/\"")
+    if a.single && !a.missing {
+        let p = a.posts[0]
+        response = response.with_added_header("Link", "<${site.home}/wp-json/wp/v2/${p.kind}s/${p.id}>; rel=\"alternate\"; title=\"JSON\"; type=\"application/json\"")
+        response = response.with_added_header("Link", "<${site.home}/?p=${p.id}>; rel=shortlink")
+        if p.pings == "open" { response = response.with_header("X-Pingback", "${site.base}/xmlrpc.php") }
+    }
+    response
+}

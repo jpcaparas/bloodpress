@@ -1,0 +1,106 @@
+namespace bloodpress
+
+pub struct Post {
+    id: u64 = 0
+    author: u64 = 0
+    date: str = ""
+    gmt: str = ""
+    content: str = ""
+    title: str = ""
+    excerpt: str = ""
+    status: str = ""
+    comments: str = ""
+    pings: str = ""
+    password: str = ""
+    slug: str = ""
+    modified: str = ""
+    modified_gmt: str = ""
+    parent: u64 = 0
+    guid: str = ""
+    menu_order: i64 = 0
+    kind: str = "post"
+    mime: str = ""
+    comment_count: u64 = 0
+}
+
+priv const POST_FIELDS: str = "p.ID,p.post_author,p.post_date,p.post_date_gmt,p.post_content,p.post_title,p.post_excerpt,p.post_status,p.comment_status,p.ping_status,p.post_password,p.post_name,p.post_modified,p.post_modified_gmt,p.post_parent,p.guid,p.menu_order,p.post_type,p.post_mime_type,p.comment_count"
+
+pub fn Post.from_row(row: Vec<str>) -> Post fails { DbError } {
+    if row.len() != 20 { fail .Protocol }
+    Post {
+        id: number(row[0]), author: number(row[1]), date: row[2].clone(), gmt: row[3].clone()
+        content: row[4].clone(), title: row[5].clone(), excerpt: row[6].clone()
+        status: row[7].clone(), comments: row[8].clone(), pings: row[9].clone()
+        password: row[10].clone(), slug: row[11].clone(), modified: row[12].clone()
+        modified_gmt: row[13].clone(), parent: number(row[14]), guid: row[15].clone()
+        menu_order: std.num.parse_i64(row[16]) ?? 0, kind: row[17].clone()
+        mime: row[18].clone(), comment_count: number(row[19])
+    }
+}
+
+pub fn Post.link(p: Post, site: Site) -> str {
+    let base = site.home
+    if p.kind == "page" {
+        if site.option("show_on_front") == "page" && number(site.option("page_on_front")) == p.id { return "$base/" }
+        if site.pattern.is_empty() { return "$base/?page_id=${p.id}" }
+        let suffix = if site.pattern.ends_with("/") { "/" } else { "" }
+        return "$base/${p.slug}$suffix"
+    }
+    if site.pattern.is_empty() || p.date.len() < 19 || !p.date.is_ascii() { return "$base/?p=${p.id}" }
+    let path = site.pattern.replace("%year%", p.date[0..4]).replace("%monthnum%", p.date[5..7])
+        .replace("%day%", p.date[8..10]).replace("%hour%", p.date[11..13])
+        .replace("%minute%", p.date[14..16]).replace("%second%", p.date[17..19])
+        .replace("%postname%", p.slug).replace("%post_id%", "${p.id}")
+    "$base$path"
+}
+
+pub struct Selection {
+    where_sql: str = "1=1"
+    params: Vec<str> = []
+    order: str = "p.post_date DESC,p.ID DESC"
+    limit: u64 = 10
+    offset: u64 = 0
+}
+
+pub fn Selection.add(mut sel: Selection, expr: str) {
+    sel.where_sql.push(" AND ($expr)")
+}
+
+pub fn Selection.filter(mut sel: Selection, expr: str, value: str) {
+    sel.add(expr)
+    sel.params.push(value.clone())
+}
+
+pub fn Selection.search(mut sel: Selection, words: str) {
+    for word in words.split(" ") {
+        if word.is_empty() { continue }
+        let term = word.replace("!", "!!").replace("%", "!%").replace("_", "!_")
+        sel.add("p.post_title LIKE ? ESCAPE '!' OR p.post_excerpt LIKE ? ESCAPE '!' OR p.post_content LIKE ? ESCAPE '!'")
+        for _ in 0..3 { sel.params.push("%$term%") }
+    }
+}
+
+pub fn Selection.count(sel: Selection) -> u64 needs { Db } fails { DbError } {
+    number(scalar("SELECT COUNT(*) FROM ${Db.prefix()}posts p WHERE ${sel.where_sql}", sel.params)?)
+}
+
+pub fn Selection.posts(sel: Selection) -> Vec<Post> needs { Db } fails { DbError } {
+    let sql = "SELECT $POST_FIELDS FROM ${Db.prefix()}posts p WHERE ${sel.where_sql} ORDER BY ${sel.order} LIMIT ${sel.limit} OFFSET ${sel.offset}"
+    let rows = query(sql, sel.params)?
+    let posts: Vec<Post> = []
+    for row in rows { posts.push(Post.from_row(row)?) }
+    posts
+}
+
+pub fn get_post(id: u64) -> Option<Post> needs { Db } fails { DbError } {
+    let sel = Selection { where_sql: "p.ID=$id", limit: 1 }
+    let posts = sel.posts()?
+    posts.get_cloned(0)
+}
+
+test "permalinks respect the database's configured structure" {
+    let p = Post { id: 90, date: "2026-01-02 03:04:05", slug: "post-text" }
+    let site = Site { home: "https://journal.test/log", pattern: "/%year%/%day%/%postname%/" }
+    assert p.link(site) == "https://journal.test/log/2026/02/post-text/"
+    assert p.link(Site {}) == "/?p=90"
+}
