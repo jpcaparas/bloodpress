@@ -224,6 +224,35 @@ is still unverified.
   `?robots=1` redirected. Both SQLite and MariaDB served the two main
   feeds, robots policy and sitemap index with HTTP 200.
 
+## Local performance checks
+
+Optimized builds on one four-core host, with the Bloodpress page cache
+off. The ten-plugin site used the same SQLite journal for both builds,
+web cron off, and a single persistent HTTP connection. WP Super Cache
+was installed with its page serving disabled. We discarded the first
+request for each URL. These are short-run medians in milliseconds, with
+three repeats at `bf6843c` and five at `b3bca46`. Other build work overlapped
+the second sample, so use these numbers as a guide.
+
+| Ten plugins | Before PHP changes | Compiled files and indexed reads |
+| --- | ---: | ---: |
+| Home | 1,271 | 247 |
+| Login | 1,172 | 191 |
+| REST posts | 1,887 | 520 |
+| Signed dashboard | 2,314 | 636 |
+
+A separate 1,001-post MariaDB copy used the same URLs and no active
+plugins. From `33ad553` to `b3bca46`, home medians went from 34.0 to 24.3 ms
+on BlankSlate (35 repeats) and from 4.7 to 3.7 ms on Folio without PHP
+(50 repeats). The latter difference is small enough to be sensitive to
+machine load.
+
+On the pooled-connection build `33ad553` with Folio and eight concurrent
+requests, four workers served 698 REST post lists per second versus
+181 with one worker. Home served 1,013 versus 230. Each wrk sample used
+one client thread, a three-second warmup and a four-second measurement.
+No socket errors or unexpected statuses were reported.
+
 ## PHP and extensions
 
 The Blood interpreter executes PHP directly. It handles mixed templates,
