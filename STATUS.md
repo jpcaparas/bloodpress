@@ -144,6 +144,9 @@ PHP inserts and updates share the post store and dispatch save hooks.
 Plugin AJAX callbacks have separate signed-in and public actions. The
 Regenerate Thumbnails 3.1.6 REST callback and bulk screen rebuilt a
 deleted PNG size. PHP image editor methods and bulk options are partial.
+Redirection 5.10.1 installed its tables on SQLite through its REST API.
+A saved redirect returned the expected 301 and recorded a hit. Its admin
+app requires browser dependencies that are still missing.
 The runtime also handles anonymous classes, trait methods, object cloning,
 simple generators, PCRE matching, input filters, array callbacks, byte
 strings, URL and form parsing, file streams and local writes under the

@@ -15,16 +15,16 @@ own check against the running site.
 | Duplicate Post | 4.7 | Pass | Pass | Signed Clone created a new draft with matching title, content, excerpt, two categories, tag, and custom metadata. Source unchanged. Missing nonce returned 403 without a copy. Rewrite and republish untested. |
 | Hello Dolly | 1.7.2 | Pass | Pass | Six signed-in views of the overview and post list each showed a single styled, visible notice. Text varied. No notice on the public home page. |
 | Query Monitor | 4.2.0 | Fails | — | Web startup stops at PHP error constants. Checked that a failed activation leaves the site accessible. |
-| Redirection | 5.10.1 | Pass | Pass | Home, REST and dashboard load. The setup screen requires screen options. |
+| Redirection | 5.10.1 | Pass | Pass | Unauthenticated setup denied. Signed REST setup installed four tables and two groups. A saved rule returned 301 at the public URL with its configured destination. The hit count rose to one. The admin app still needs React. |
 | Regenerate Thumbnails | 3.1.6 | Pass | Pass | REST and All Attachments restored a deleted thumbnail byte for byte. Medium size unchanged. Anonymous regeneration denied. Featured image lookup returned the uploaded image and total. The bulk controls appeared in the desk. |
-| Yoast SEO | 29.1 | Fails | — | Migration needs relative date parsing |
+| Yoast SEO | 29.1 | Fails | — | Migration reaches database escaping |
 | WP Super Cache | 3.1.7 | Fails | — | Cache directory setup needs the HTTP client |
 
 All 2,683 PHP files across these versions passed the syntax check. A static
 inventory counted direct calls to built-in functions available in a local
 PHP 8.3 installation. It found 369 distinct names across 15,545 calls.
-At the post-copy checkpoint, 231 names had native dispatch in Bloodpress,
-covering 14,920 call sites. This count does not test arguments, return
+At the date parser checkpoint, 240 names had native dispatch in Bloodpress,
+covering 15,157 call sites. This count does not test arguments, return
 values or side effects. It excludes methods and indirect calls.
 
 ## Repeating the startup check
