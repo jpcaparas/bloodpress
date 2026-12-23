@@ -1,0 +1,102 @@
+namespace bloodpress
+
+pub fn Extension.status(ext: Extension) -> str {
+    if ext.active { "active" } else { "inactive" }
+}
+
+pub fn Extension.public_key(ext: Extension) -> str { std.text.strip_suffix(ext.key,".php") ?? ext.key.clone() }
+
+priv fn metadata_field(raw: str) -> Val {
+    obj([("raw",text(raw)),("rendered",text(esc(strip_tags(raw))))])
+}
+
+pub fn Extension.screenshot(ext: Extension, content: str, site: Site) -> str needs { std.sys.Fs } {
+    if ext.key == "folio" { return "" }
+    for kind in ["png","gif","jpg","jpeg","webp","avif"] {
+        let path = "themes/${ext.key}/screenshot.$kind"
+        if std.sys.Fs.exists("$content/$path") ?? false { return "${site.base}/wp-content/$path" }
+    }
+    ""
+}
+
+priv fn plugin_info(ext: Extension, site: Site) -> Val {
+    let key = ext.public_key()
+    let base = "${site.api()}/wp/v2/plugins"
+    let links = obj([("self",self_link("$base/$key",["GET","POST","PUT","PATCH","DELETE"])),("collection",arr([rest_link(base)]))])
+    obj([("plugin",text(key)),("status",text(ext.status())),("name",text(ext.name)),("plugin_uri",text(ext.uri)),
+        ("author",text(ext.author)),("author_uri",text(ext.author_uri)),("description",metadata_field(ext.description)),
+        ("version",text(ext.version)),("network_only",boolean(ext.network)),("requires_wp",text(ext.minimum)),
+        ("requires_php",text(ext.php)),("textdomain",text(ext.domain)),("_links",links)])
+}
+
+priv fn theme_info(ext: Extension, vm: Machine) -> Val needs { std.sys.Fs } {
+    let parent = if ext.parent.is_empty() { ext.key.clone() } else { ext.parent.clone() }
+    let url = "${vm.site.base}/wp-content/themes"
+    let base = "${vm.site.api()}/wp/v2/themes"
+    let style_uri = if ext.key == "folio" { "${vm.site.origin()}/bp-assets" } else { "$url/${ext.key}" }
+    let uri = if parent == ext.key { style_uri.clone() } else { "$url/$parent" }
+    let block = std.sys.Fs.exists("${vm.content}/themes/$parent/templates/index.html") ?? false
+    let info = obj([("stylesheet",text(ext.key)),("template",text(parent)),("stylesheet_uri",text(style_uri)),
+        ("template_uri",text(uri)),("author",metadata_field(ext.author)),("author_uri",metadata_field(ext.author_uri)),
+        ("description",metadata_field(ext.description)),("is_block_theme",boolean(block)),("name",metadata_field(ext.name)),
+        ("requires_php",text(ext.php)),("requires_wp",text(ext.minimum)),("screenshot",text(ext.screenshot(vm.content,vm.site))),
+        ("tags",obj([("raw",strings(ext.tags)),("rendered",text(esc(std.text.join(ext.tags,", "))))])),
+        ("textdomain",text(ext.domain)),("theme_uri",metadata_field(ext.uri)),("version",text(ext.version)),("status",text(ext.status()))])
+    if ext.active {
+        let features = object()
+        let supports = vm.data.get("supports")
+        for i in 0..supports.keys.len() {
+            let value = supports.at(i)
+            features.put(supports.keys[i],if value.kind is .Array { value.at(0) } else { value.clone() })
+        }
+        info.put("theme_supports",features)
+    }
+    info.put("_links",obj([("self",self_link("$base/${ext.key}",["GET"])),("collection",arr([rest_link(base)]))]))
+    info
+}
+
+pub fn extension_route(route: str) -> bool {
+    route == "/wp/v2/plugins" || route.starts_with("/wp/v2/plugins/") || route == "/wp/v2/themes" || route.starts_with("/wp/v2/themes/")
+}
+
+pub fn Machine.extension_rest(mut vm: Machine, route: str) -> Rest needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+    let path = std.text.trim_matches(route,"/").split("/")
+    if editorial_permission(path,vm.req) is .Some(error) { return error }
+    let theme = path[2] == "themes"
+    let key = std.text.strip_prefix(route,"/wp/v2/${path[2]}/") ?? ""
+    let read = vm.req.is_read()
+    if !read && (theme || !vm.req.can("activate_plugins")) { return no_route() }
+    let args = vm.req.payload()
+    if !read && key.is_empty() {
+        if !args.has("slug") { return missing_args(["slug"]) }
+        return rest_error(501,"rest_plugin_install_unavailable","Install a trusted plugin in the content directory first.")
+    }
+    let catalog = if theme { themes(vm.site,vm.content) } else { plugins(vm.site,vm.content) }
+    let query = std.text.lower(vm.req.get("search"))
+    let statuses = vm.req.values("status")
+    let list = array()
+    for ext in catalog {
+        if !key.is_empty() && ext.public_key() != key { continue }
+        if key.is_empty() {
+            if !statuses.is_empty() && !statuses.contains(ext.status()) { continue }
+            if !query.is_empty() && !std.text.lower("${ext.name} ${ext.description} ${ext.author}").contains(query) { continue }
+        }
+        let item = ext.clone()
+        if vm.req.method is .Delete { return rest_error(501,"rest_plugin_delete_unavailable","File removal is unavailable.") }
+        if !read && args.has("status") {
+            let selected = args.str_at("status")
+            if selected != "active" && selected != "inactive" { return rest_error(400,"rest_invalid_param","Invalid plugin status.") }
+            if !Db.writable() { return rest_error(403,"rest_forbidden","This site is open for reading only.") }
+            vm.plugin_status(ext.key,selected=="active")?
+            item.active = selected == "active"
+        }
+        let data = if theme { theme_info(item,vm) } else { plugin_info(item,vm.site) }
+        if !key.is_empty() { return rest_ok(data).allowed(if theme { "GET" } else { "GET, POST, PUT, PATCH, DELETE" }) }
+        list.push(data)
+    }
+    if !key.is_empty() {
+        if theme { return rest_error(404,"rest_theme_not_found","Theme not found.") }
+        return rest_error(404,"rest_plugin_not_found","Plugin not found.")
+    }
+    rest_ok(list).allowed(if theme { "GET" } else { "GET, POST" })
+}

@@ -10,6 +10,8 @@ pub struct Extension {
     author_uri: str = ""
     parent: str = ""
     minimum: str = ""
+    network: bool = false
+    tags: Vec<str> = []
     php: str = ""
     domain: str = ""
     active: bool = false
@@ -48,7 +50,12 @@ pub fn extension_info(source: str, key: str, theme: bool, active: bool) -> Optio
     let metadata = headers(source)
     let name = metadata.str_at(if theme { "theme name" } else { "plugin name" })
     if name.is_empty() { return .None }
+    let tags: Vec<str> = []
+    for tag in metadata.str_at("tags").split(",") {
+        if !tag.trim().is_empty() { tags.push(tag.trim()) }
+    }
     .Some(Extension {
+        tags,network:std.text.lower(metadata.str_at("network")) == "true",
         key:key.clone(),name,version:metadata.str_at("version"),description:metadata.str_at("description"),
         author:metadata.str_at("author"), author_uri:metadata.str_at("author uri"),
         uri:metadata.str_at(if theme { "theme uri" } else { "plugin uri" }),

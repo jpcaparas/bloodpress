@@ -131,7 +131,8 @@ pub fn Machine.switch_theme(mut vm: Machine, selected: Extension) needs { Db, st
 }
 
 pub fn web_machine(site: Site, req: Request, cfg: Config) -> Machine needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
-    if cfg.content.is_empty() || !(std.sys.Fs.exists(cfg.content) ?? false) { return Machine {} }
+    let manage = req.path == "/wp-admin/plugins.php" || req.path == "/wp-admin/themes.php" || extension_route(req.route() ?? "")
+    if !manage && (cfg.content.is_empty() || !(std.sys.Fs.exists(cfg.content) ?? false)) { return Machine {} }
     let vm = Machine.for_site(site,req,cfg)
     vm.load_extensions()?
     vm
