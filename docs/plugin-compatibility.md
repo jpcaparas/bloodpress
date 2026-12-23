@@ -9,15 +9,15 @@ own check against the running site.
 
 | Plugin | Version | Activate | Next CLI request | Workflow tested or next gap |
 | --- | --- | --- | --- | --- |
-| Advanced Custom Fields | 6.8.13.1 | Pass | Pass | Registered local text, number and true/false fields. Saved all three and verified get_field, get_fields and the_field in a second process. With a site-defined REST-visible group, signed writes, individual and collection reads, field selection, zero and false values passed. Anonymous mutation denied. The group editor remains untested. |
+| Advanced Custom Fields | 6.8.13.1 | Pass | Pass | Registered local text, number and true/false fields. Saved all three and verified get_field, get_fields and the_field in a second process. With a site-defined REST-visible group, signed writes, individual and collection reads, field selection, zero and false values passed. Anonymous mutation denied. Opened all six menu destinations. Changed and restored both an auto-saving switch and a text setting, verifying each after reload. The group editor remains untested. |
 | Akismet | 5.7.2 | Pass | Pass | PHP rendered its registered widget with the configured title and saved count. Comment classification is untested. Native desk screens load with its meta box and privacy policy registrations. The key setup screen rendered with external connections disabled. |
 | Contact Form 7 | 6.2.6 | Pass | Pass | Activation created the first form and upload directory. Its shortcode rendered on a published page. The schema exposed field rules. Missing and malformed fields returned separate errors without writing mail. Browser submission and direct multipart submission both saved messages. Checked the recipient, reply address, subject, body and private file mode. The dashboard, form list, new form and integrations pages opened. The list showed the default form, its author and date. |
 | Duplicate Post | 4.7 | Pass | Pass | Signed Clone created a new draft with matching title, content, excerpt, two categories, tag, and custom metadata. Source unchanged. Missing nonce returned 403 without a copy. Rewrite and republish untested. |
 | Hello Dolly | 1.7.2 | Pass | Pass | Six signed-in views of the overview and post list each showed a single styled, visible notice. Text varied. No notice on the public home page. |
 | Query Monitor | 4.2.0 | Pass | Pass | Guest views and REST reads succeeded. Opened the database panel on the signed dashboard and home page with SQLite and MariaDB. Verified elapsed time, query counts and reads from each site’s posts table. Guest responses omitted the panel data. SQL samples show placeholders for bound values. Caller attribution and other panels are incomplete. |
-| Redirection | 5.10.1 | Pass | Pass | Unauthenticated setup denied. Signed REST setup installed four tables and two groups. A saved rule returned 301 at the public URL with its configured destination. The hit count rose to one. The admin app still needs React. |
+| Redirection | 5.10.1 | Pass | Pass | Unauthenticated setup denied. Signed REST setup installed four tables and two groups. A saved rule returned 301 at the public URL with its configured destination. The hit count rose to one. The browser wizard reached Installation Complete and then opened the redirects table. A site with the saved rule displayed its source, destination and hit count. |
 | Regenerate Thumbnails | 3.1.6 | Pass | Pass | REST and All Attachments restored a deleted thumbnail byte for byte. Medium size unchanged. Anonymous regeneration denied. Featured image lookup returned the uploaded image and total. The bulk controls appeared in the desk. |
-| Yoast SEO | 29.1 | Pass | Pass | Browser activation persisted. Startup registers rewrite rules. Admin recovery and missing browser dependencies on individual pages still count as failures. |
+| Yoast SEO | 29.1 | Pass | Pass | Browser activation persisted. Startup registers rewrite rules. Eleven local menu destinations opened, including the dashboard, settings controls and the redirect from Tools. Two promotional links redirect off site. Indexing, saving settings and public SEO output still need workflow checks. |
 | WP Super Cache | 3.1.7 | Pass | Pass | Created the cache directory, configuration and drop-in and wrote a site directive. Browser activation and native desk pages passed. On a separate demo, all seven settings tabs opened. Enabling caching persisted. Guest requests reused the generated HTML. A signed request bypassed that cache and left the guest copy unchanged. Delete Cache replaced the stored timestamp on the next guest request. |
 
 All 2,683 PHP files across these versions passed the syntax check. A static
@@ -41,7 +41,22 @@ also reached an active row through the browser. All four Contact Form 7 menu lin
 content, including an accurate form count. The form editor loaded its browser dependencies without a script error.
 Akismet's setup panel opened. Field Groups, Post Types and Taxonomies
 now open distinct registered collections. The options preview loads. Tools displays the export and import forms.
-The interactive settings application needs more work.
+The settings app rendered and saved changes.
+
+The latest parallel browser run found all ten plugins active. Every journal,
+desk overview, Plugins and Posts request returned 200. The Redirection
+description mentions 404 errors, which the text check flagged. Its screen
+opened and the plugin installed its tables. The browser stopped following
+Yoast’s Upgrade link at a certificate warning on the external site. A
+separate run checked each of the eleven local destinations and the two
+outbound 302 responses. The remote pages are outside this result.
+
+The original browser adapters implement parts of the DOM, element, data,
+composition, translation and collection APIs. They are incomplete. Open
+the [form checks](../parity/browser/dom.html), [component checks](../parity/browser/element.html),
+[store checks](../parity/browser/component-api.html) and [utility checks](../parity/browser/collections.html)
+as local files in a browser. Each page prints a pass message on completion.
+The HTTP parity runner does not execute JavaScript.
 
 Desk recovery was exercised with Akismet's startup error and a local
 test plugin that failed in admin initialization, the footer or the

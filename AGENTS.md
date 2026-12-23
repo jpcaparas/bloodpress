@@ -86,6 +86,9 @@ from loading, set `BP_SKIP_PLUGINS=1` or `BP_SKIP_THEMES=1` while recovering.
   Small forms use the authenticated REST helper in `desk.js`.
   The editor keeps its block codec in `assets/block-codec.js` and its controls
   in `assets/editor.js`. The image dialog lives in `assets/media-picker.js`.
+  Extension scripts use the original adapters in `assets/extension-dom.js`,
+  `assets/element.js`, `assets/component-api.js` and `assets/extension-api.js`.
+  Open the local test pages in `parity/browser/` to check those in a browser.
   PHP filters can select `assets/classic-editor.js` for a visual and HTML
   editor. The logo, marks and tab icon live under `assets/brand/`.
 - `parity/` is an independent Blood package. Keep its HTTP client, cases and
