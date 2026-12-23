@@ -43,6 +43,10 @@ priv fn dispatch(raw: http.Request, cfg: Config, reg: Registry, keys: SigningKey
         let policy = if req.has("key") { "no-referrer" } else { "strict-origin" }
         return page.with_header("Referrer-Policy",policy)
     }
+    if req.path=="/wp-admin/admin-ajax.php" {
+        if !req.origin.is_empty() && req.origin!=site.origin() { return private_page(html(403,"-1")) }
+        return private_page(vm.ajax_response()?)
+    }
     if req.admin() {
         if req.user_id == 0 { return private_page(sign_in_redirect(raw,site)) }
         if req.path == "/wp-admin/authorize-application.php" { return private_page(authorize_app(site,req,keys)?) }

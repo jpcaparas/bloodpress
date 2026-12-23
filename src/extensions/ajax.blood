@@ -1,0 +1,76 @@
+namespace bloodpress
+
+pub fn Machine.ajax_response(mut vm: Machine) -> http.Response needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+    let key=vm.req.get("action")
+    if key.is_empty() || key.len()>255 { return html(400,"0") }
+    let tag=if vm.req.user_id==0 { "wp_ajax_nopriv_$key" } else { "wp_ajax_$key" }
+    if !vm.has_hook(tag,null()).truth() { return html(400,"0") }
+    vm.action(tag)?
+    if vm.flow is .Normal { vm.write("0")? }
+    vm.web_response()
+}
+
+priv fn Machine.json_exit(mut vm: Machine, name: str, args: Val) -> Val fails { PhpError } {
+    let data=args.at(0)
+    let payload=vm.export_value(data)
+    if name!="wp_send_json" {
+        let ok=name=="wp_send_json_success"
+        if !ok && vm.is_a(data,"WP_Error") {
+            let err=vm.deref(data)
+            payload=arr([obj([("code",err.get("code")),("message",err.get("message"))])])
+        }
+        let result=obj([("success",boolean(ok))])
+        if !(data.kind is .Null) { result.put("data",payload) }
+        payload=result
+    }
+    let _=vm.response_code(args.at(1).int())
+    let _=vm.send_header("Content-Type","application/json; charset=UTF-8",true)
+    vm.write(payload.json())?
+    vm.flow=.Exit
+    null()
+}
+
+pub fn Machine.ajax_api(mut vm: Machine, name: str, args: Val) -> Option<Val> needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+    let result=match name {
+        "wp_send_json" | "wp_send_json_success" | "wp_send_json_error" => vm.json_exit(name,args)?
+        "status_header" => { let _=vm.response_code(args.at(0).int()); null() }
+        "wp_get_nocache_headers" | "nocache_headers" => {
+            let standard=array()
+            standard.put("Expires",text("Wed, 11 Jan 1984 05:00:00 GMT"))
+            standard.put("Cache-Control",text("no-cache, must-revalidate, max-age=0, no-store, private"))
+            let values=vm.apply("nocache_headers",arr([standard]),true)?
+            values.put("Last-Modified",boolean(false))
+            if name=="wp_get_nocache_headers" { values }
+            else {
+                vm.headers.retain({ field => !field.0.eq_ignore_ascii_case("Last-Modified") })
+                for key in values.keys {
+                    if key!="Last-Modified" { let _=vm.send_header(key,values.get(key).php_string(),true) }
+                }
+                null()
+            }
+        }
+        _ => return .None
+    }
+    .Some(result)
+}
+
+test "AJAX dispatch selects only the hook for the current authentication state" {
+    provide { std.sys.Host, NoSite } {
+        for user in [0u64,4u64] {
+            let req=Request {path:"/wp-admin/admin-ajax.php",user_id:user,params:[("action","read_note")]}
+            let vm=Machine.for_site(Site {},req,Config {})
+            let _=vm.run_source(r#"<?php
+                if (defined('DOING_AJAX') && DOING_AJAX) {
+                    add_action('wp_ajax_read_note',function(){wp_send_json_success(['read'=>true],202);echo 'unreachable';});
+                }
+            "#,"ajax.php")?
+            let reply=vm.ajax_response()?
+            if user==0 { assert reply.status==400 }
+            else {
+                assert reply.status==202 && reply.content_type.starts_with("application/json")
+                if reply.body is .Text(payload) { assert payload==r#"{"success":true,"data":{"read":true}}"# }
+                else { assert false }
+            }
+        }
+    }
+}

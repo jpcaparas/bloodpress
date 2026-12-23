@@ -26,6 +26,17 @@ if (menu) {
   document.querySelector(".workspace").addEventListener("click", () => toggleMenu(false));
 }
 
+for (const notice of document.querySelectorAll(".notice.is-dismissible")) {
+  if (notice.querySelector(".notice-dismiss")) continue;
+  const dismiss = document.createElement("button");
+  dismiss.type = "button";
+  dismiss.className = "notice-dismiss";
+  dismiss.setAttribute("aria-label","Dismiss message");
+  dismiss.textContent = "×";
+  dismiss.addEventListener("click",() => { notice.hidden = true; });
+  notice.append(dismiss);
+}
+
 // A single submission path for small desk forms. Read their fields before
 // disabling controls so the chosen submit button can contribute its value.
 document.addEventListener("submit", async event => {

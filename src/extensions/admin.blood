@@ -65,6 +65,8 @@ pub fn Machine.decorate_desk(mut vm: Machine, move response: http.Response) -> h
         .Text(body) => body
         _ => return response
     }
+    let ajaxurl=text("${vm.site.base}/wp-admin/admin-ajax.php").json().replace("<","\\u003c")
+    vm.write("<script>window.ajaxurl=$ajaxurl</script>")?
     let hook=vm.get_global("hook_suffix").data
     let _=vm.apply("admin_enqueue_scripts",arr([text(hook)]),false)?
     for tag in ["admin_print_styles","admin_print_scripts","admin_head"] {
@@ -138,7 +140,7 @@ test "Desk hooks run in the selected screen and leave redirects clean" {
         assert moved.status==303 && !vm.actions.contains("action:admin_notices")
         let page=vm.decorate_desk(html(200,"<head></head><body><main class=\"workspace\">Page</main></body>"))?
         if page.body is .Text(body) {
-            assert body=="<head><script id=\"jquery-js\" src=\"/bp-assets/extension-dom.js\"></script>\n<style>.aside{display:none}</style></head><body><main class=\"workspace\"><aside>edit-page</aside>Page</main><script>ready()</script></body>"
+            assert body=="<head><script>window.ajaxurl=\"/wp-admin/admin-ajax.php\"</script><script id=\"jquery-js\" src=\"/bp-assets/extension-dom.js\"></script>\n<style>.aside{display:none}</style></head><body><main class=\"workspace\"><aside>edit-page</aside>Page</main><script>ready()</script></body>"
         } else { assert false }
     }
 }

@@ -23,6 +23,7 @@ pub fn Machine.for_site(site: Site, req: Request, cfg: Config) -> Machine {
     vm.constants.put("WP_ENVIRONMENT_TYPE",text("local"))
     vm.constants.put("WP_USE_THEMES",boolean(!req.admin() && req.route().is_none()))
     if req.admin() { vm.constants.put("WP_ADMIN",boolean(true)) }
+    if req.path=="/wp-admin/admin-ajax.php" { vm.constants.put("DOING_AJAX",boolean(true)) }
     if req.route().is_some() { vm.constants.put("REST_REQUEST",boolean(true)) }
     for (name,seconds) in [("MINUTE",60u64),("HOUR",3600u64),("DAY",86400u64),("WEEK",604800u64),("MONTH",2592000u64),("YEAR",31536000u64)] {
         vm.constants.put("${name}_IN_SECONDS",uint(seconds))
@@ -105,7 +106,8 @@ pub fn Machine.load_extensions(mut vm: Machine) needs { Db, std.sys.Fs, std.sys.
     vm.action("widgets_init")?
     vm.action("init")?
     vm.action("wp_loaded")?
-    if vm.req.admin() && vm.req.user_id!=0 && vm.req.can("read") { vm.start_admin()? }
+    if vm.req.path=="/wp-admin/admin-ajax.php" { vm.action("admin_init")? }
+    else if vm.req.admin() && vm.req.user_id!=0 && vm.req.can("read") { vm.start_admin()? }
     if vm.flow is .Throw { fail vm.error("Uncaught extension exception") }
 }
 

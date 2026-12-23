@@ -28,6 +28,10 @@ button[hidden],[hidden] {display:none!important}
 .button {min-height:40px; justify-content:center; border-radius:7px; font-size:.94rem; padding:.65em 1.1em; border:1px solid var(--rule); background:white; line-height:1.4}
 .primary {background:var(--red); color:white; border-color:var(--red)}
 .primary:hover {background:#a70923; color:white; border-color:#a70923}
+.notice.is-dismissible {position:relative; padding-right:42px; overflow-wrap:anywhere}
+.notice.is-dismissible[hidden] {display:none!important}
+.notice-dismiss {position:absolute; top:5px; right:5px; border:0; background:transparent; cursor:pointer; padding:2px 8px; color:var(--muted); font-size:1.35rem}
+.notice-dismiss:hover {color:var(--red)}
 .notice,.alert {border-left:3px solid #23804d; background:#edf5eb; padding:12px 14px; margin:18px 0 22px; font-size:.94rem}
 .alert {border-color:var(--red); background:var(--blush)}
 /* A broad ink impression facing the sign-in form. */
