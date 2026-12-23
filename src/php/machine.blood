@@ -1,0 +1,223 @@
+namespace bloodpress
+
+@derive(Copy, Eq)
+pub enum Flow { Normal, Break, Continue, Return, Exit, Throw }
+
+pub struct PhpFrame {
+    slots: Map<str,u64> = Map.new<str,u64>()
+    name: str = ""
+    owner: str = ""
+    scope: str = ""
+    args: Vec<Val> = []
+}
+
+pub struct PhpFunction {
+    node: u64
+    name: str
+    scope: str
+    owner: str = ""
+    captured: Map<str,u64> = Map.new<str,u64>()
+}
+
+pub struct PhpClass {
+    name: str
+    parent: str = ""
+    props: Val = object()
+    constants: Val = array()
+}
+
+pub struct PhpHook {
+    tag: str
+    callback: Val
+    priority: i64
+    accepted: u64
+    serial: u64
+}
+
+pub struct PhpRoute {
+    ns: str
+    pattern: str
+    endpoints: Val
+}
+
+/// A machine is owned by one request or CLI invocation. Named slots and
+/// closures refer to cells so reference arguments share the same write.
+pub struct Machine {
+    program: Program = Program {}
+    frames: Vec<PhpFrame> = []
+    cells: Vec<Val> = []
+    statics: Map<str,u64> = Map.new<str,u64>()
+    constants: Val = array()
+    functions: Map<str,PhpFunction> = Map.new<str,PhpFunction>()
+    classes: Map<str,PhpClass> = Map.new<str,PhpClass>()
+    aliases: Map<str,str> = Map.new<str,str>()
+    included: Map<str,u64> = Map.new<str,u64>()
+    output: str = ""
+    buffers: Vec<str> = []
+    headers: Vec<(str,str)> = []
+    response_status: u16 = 200
+    flow: Flow = .Normal
+    result: Val = null()
+    levels: u64 = 0
+    active: u64 = 0
+    depth: u64 = 0
+    remaining: u64 = 2000000
+    sequence: u64 = 0
+    hooks: Vec<PhpHook> = []
+    filters: Vec<str> = []
+    actions: Map<str,u64> = Map.new<str,u64>()
+    shortcodes: Val = array()
+    routes: Vec<PhpRoute> = []
+    site: Site = Site {}
+    req: Request = Request {}
+    content: str = ""
+    theme: str = ""
+    template: str = ""
+    archive: Archive = Archive {}
+    cursor: u64 = 0
+    post: Post = Post {}
+    data: Val = array()
+}
+
+pub fn Machine.new() -> Machine {
+    let vm = Machine {}
+    vm.frames.push(PhpFrame {})
+    vm.cells.push(null())
+    vm.program.code.push(Instruction {})
+    vm.constants.put("PHP_VERSION",text("8.3.0"))
+    vm.constants.put("PHP_VERSION_ID",uint(80300))
+    vm.constants.put("PHP_EOL",text("\n"))
+    vm.constants.put("DIRECTORY_SEPARATOR",text("/"))
+    vm.constants.put("PATH_SEPARATOR",text(":"))
+    vm.constants.put("PHP_INT_MAX",integer(9223372036854775807))
+    vm.constants.put("PHP_INT_SIZE",uint(8))
+    for (name,value) in [("ENT_QUOTES",3u64),("ENT_COMPAT",2u64),("ENT_NOQUOTES",0u64),("ENT_SUBSTITUTE",8u64),("JSON_PRETTY_PRINT",128u64),("JSON_UNESCAPED_UNICODE",256u64),("JSON_UNESCAPED_SLASHES",64u64),("ARRAY_FILTER_USE_KEY",2u64),("ARRAY_FILTER_USE_BOTH",1u64),("SORT_REGULAR",0u64),("SORT_NUMERIC",1u64),("SORT_STRING",2u64)] {
+        vm.constants.put(name,uint(value))
+    }
+    vm
+}
+
+pub fn Machine.error(vm: Machine, detail: str) -> PhpError {
+    let loc = vm.program.code[vm.active]
+    PhpError { file:vm.program.files.get_cloned(loc.file) ?? "runtime", line:loc.line, detail:detail.clone() }
+}
+
+pub fn Machine.spend(mut vm: Machine) fails { PhpError } {
+    if vm.remaining == 0 { fail vm.error("PHP execution limit exceeded") }
+    vm.remaining -= 1
+}
+
+pub fn Machine.write(mut vm: Machine, s: str) fails { PhpError } {
+    if vm.output.len() + s.len() > 16777216 { fail vm.error("Output limit exceeded") }
+    vm.output.push(s)
+}
+
+pub fn Machine.cell(mut vm: Machine, move value: Val) -> u64 {
+    let id = vm.cells.len()
+    vm.cells.push(value)
+    id
+}
+
+pub fn Machine.frame(vm: Machine) -> u64 { vm.frames.len() - 1 }
+
+pub fn Machine.scope(vm: Machine) -> str { vm.frames[vm.frame()].scope.clone() }
+
+pub fn Machine.qualified(vm: Machine, name: str) -> str {
+    if name.starts_with("\\") { return name[1..name.len()].clone() }
+    let first = name.find("\\") ?? name.len()
+    let scope = vm.scope()
+    if vm.aliases.lookup("$scope:${name[0..first]}") is .Some(alias) {
+        return "$alias${name[first..name.len()]}"
+    }
+    if scope.is_empty() { return name.clone() }
+    "$scope\\$name"
+}
+
+priv fn auto_global(name: str) -> bool {
+    match name {
+        "GLOBALS" | "_GET" | "_POST" | "_REQUEST" | "_SERVER" | "_COOKIE" | "_SESSION" | "_ENV" | "_FILES" => true
+        _ => false
+    }
+}
+
+pub fn Machine.slot(mut vm: Machine, frame: u64, name: str) -> u64 {
+    if vm.frames[frame].slots.lookup(name) is .Some(i) { return i }
+    let id = vm.cell(null())
+    vm.frames[frame].slots.insert(name.clone(),id)
+    id
+}
+
+pub fn Machine.store_global(mut vm: Machine, name: str, move value: Val) {
+    let i = vm.slot(0,name)
+    vm.cells[i] = value
+}
+
+pub fn Machine.local(mut vm: Machine, name: str) -> u64 {
+    let index = if auto_global(name) { 0u64 } else { vm.frame() }
+    vm.slot(index,name)
+}
+
+pub fn Machine.get_var(vm: Machine, name: str) -> Val {
+    let index = if auto_global(name) { 0u64 } else { vm.frame() }
+    let i = vm.frames[index].slots.lookup(name) ?? return null()
+    vm.cells[i].clone()
+}
+
+pub fn Machine.instance(mut vm: Machine, class: str, move props: Val) -> Val {
+    let data = Val { kind:.Object, data:class.clone(), ..props }
+    let id = vm.cell(data)
+    Val { kind:.Handle, data:"$id" }
+}
+
+pub fn Machine.deref(vm: Machine, value: Val) -> Val {
+    if value.kind is .Handle { return vm.cells.get_cloned(number(value.data)) ?? null() }
+    value.clone()
+}
+
+pub fn Machine.class_name(vm: Machine, value: Val) -> str {
+    if value.kind is .Handle {
+        let id = number(value.data)
+        if id >= vm.cells.len() { return "" }
+        return vm.cells[id].data.clone()
+    }
+    if value.kind is .Object { return value.data.clone() }
+    ""
+}
+
+pub struct Location {
+    cell: u64
+    keys: Vec<str> = []
+}
+
+pub fn Machine.read_at(vm: Machine, loc: Location) -> Val {
+    let current = vm.cells[loc.cell].clone()
+    for key in loc.keys { current = current.php_get(key) }
+    current
+}
+
+priv fn assign_path(mut item: Val, keys: Vec<str>, at: u64, move value: Val, remove: bool) {
+    let name = keys[at]
+    if at + 1 == keys.len() {
+        if remove { item.drop_key(name) }
+        else { item.put(name,value) }
+        return
+    }
+    if !item.has(name) { item.put(name,array()) }
+    let i = item.index(name) ?? return
+    assign_path(mut item.items[i],keys,at + 1,value,remove)
+}
+
+pub fn Machine.set_at(mut vm: Machine, loc: Location, move value: Val, remove: bool) {
+    if loc.keys.is_empty() { vm.cells[loc.cell] = value }
+    else { assign_path(mut vm.cells[loc.cell],loc.keys,0,value,remove) }
+}
+
+test "assigning through a PHP nested array location changes only that element" {
+    let vm = Machine.new()
+    let id = vm.local("prefs")
+    let path = Location { cell:id, keys:["ui","colors","accent"] }
+    vm.set_at(path,text("red"),false)
+    assert vm.get_var("prefs").get("ui").get("colors").str_at("accent") == "red"
+    vm.set_at(path,null(),true)
+    assert vm.read_at(path).kind is .Null
+}

@@ -1,0 +1,196 @@
+namespace bloodpress
+
+pub fn Val.truth(v: Val) -> bool {
+    match v.kind {
+        .Null => false
+        .Bool | .Int | .Text => !v.data.is_empty() && v.data != "0"
+        .Real => (std.num.parse_f64(v.data) ?? 0.0) != 0.0
+        .Array => !v.items.is_empty()
+        _ => true
+    }
+}
+
+pub fn Val.php_string(v: Val) -> str {
+    match v.kind {
+        .Null => ""
+        .Array => "Array"
+        .Object | .Handle => "Object"
+        .Callback => "Closure"
+        _ => v.data.clone()
+    }
+}
+
+pub fn Val.php_array(v: Val) -> Val {
+    if v.kind is .Array { return v.clone() }
+    if v.kind is .Object { return Val { kind:.Array, data:"", ..v.clone() } }
+    if v.kind is .Null { return array() }
+    arr([v.clone()])
+}
+
+pub fn Val.next_index(v: Val) -> str {
+    let next: u64 = 0
+    for key in v.keys {
+        let n = std.num.parse_u64(key) ?? continue
+        if n >= next && n < 9223372036854775807 { next = n + 1 }
+    }
+    "$next"
+}
+
+pub fn Val.php_get(v: Val, key: str) -> Val {
+    if v.kind is .Text {
+        let n = std.num.parse_i64(key) ?? return null()
+        let offset = if n < 0 { n + v.data.len().to_i64() } else { n }
+        if offset < 0 || offset.to_u64() >= v.data.len() { return null() }
+        let at = offset.to_u64()
+        if !v.data.is_char_boundary(at) || !v.data.is_char_boundary(at + 1) { return null() }
+        return text(v.data[at..at + 1].clone())
+    }
+    v.get(key)
+}
+
+priv fn numeric_prefix(s: str) -> str {
+    let source = s.trim()
+    let i: u64 = 0
+    if source.starts_with("-") || source.starts_with("+") { i += 1 }
+    while i < source.len() && std.text.is_ascii_digit(source.byte(i)) { i += 1 }
+    if i < source.len() && source.byte(i) == 46 {
+        i += 1
+        while i < source.len() && std.text.is_ascii_digit(source.byte(i)) { i += 1 }
+    }
+    source[0..i].clone()
+}
+
+pub fn Val.float(v: Val) -> f64 {
+    match v.kind {
+        .Array | .Object | .Handle | .Callback => if v.truth() { 1.0 } else { 0.0 }
+        _ => std.num.parse_f64(v.data.trim()) ?? (std.num.parse_f64(numeric_prefix(v.data)) ?? 0.0)
+    }
+}
+
+pub fn Val.int(v: Val) -> i64 {
+    let n = std.num.parse_i64(v.data.trim()) ?? return v.float().to_i64()
+    n
+}
+
+pub fn real(x: f64) -> Val { Val { kind:.Real, data:"$x" } }
+
+pub fn php_numeric(s: str) -> Val {
+    if s.len() > 1 && s.starts_with("0") {
+        let prefix = std.text.ascii_lower(s.byte(1))
+        let base: i64 = if prefix == 120 { 16 } else if prefix == 98 { 2 } else if prefix == 111 || std.text.is_ascii_digit(prefix) { 8 } else { 0 }
+        if base > 0 {
+            let start: u64 = if std.text.is_ascii_digit(prefix) { 1 } else { 2 }
+            let n: i64 = 0
+            for i in start..s.len() {
+                let digit = std.enc.hex_nibble(s.byte(i)) ?? return integer(0)
+                if digit.to_i64() >= base { return integer(0) }
+                let product = n.checked_mul(base) ?? return real(n.to_f64() * base.to_f64())
+                n = product.checked_add(digit.to_i64()) ?? return real(product.to_f64() + digit.to_f64())
+            }
+            return integer(n)
+        }
+    }
+    let n = std.num.parse_i64(s) ?? return real(std.num.parse_f64(s) ?? 0.0)
+    integer(n)
+}
+
+pub fn Val.numeric(v: Val) -> bool {
+    if v.kind is .Int | .Real { return true }
+    if !(v.kind is .Text) || v.data.trim().is_empty() { return false }
+    let _ = std.num.parse_f64(v.data.trim()) ?? return false
+    true
+}
+
+pub fn php_equal(a: Val, b: Val, strict: bool) -> bool {
+    if strict && a.kind != b.kind { return false }
+    if !strict {
+        if a.kind is .Bool || b.kind is .Bool { return a.truth() == b.truth() }
+        if a.kind is .Null && b.kind is .Text { return b.data.is_empty() }
+        if b.kind is .Null && a.kind is .Text { return a.data.is_empty() }
+        if a.kind is .Null || b.kind is .Null { return a.truth() == b.truth() }
+        if a.numeric() && b.numeric() { return a.float() == b.float() }
+    }
+    if a.kind is .Array | .Object {
+        if a.kind != b.kind || a.data != b.data || a.keys.len() != b.keys.len() { return false }
+        for i in 0..a.keys.len() {
+            if strict && a.keys[i] != b.keys[i] { return false }
+            let j = b.index(a.keys[i]) ?? return false
+            if !php_equal(a.items[i],b.items[j],strict) { return false }
+        }
+        return true
+    }
+    a.kind == b.kind && a.data == b.data
+}
+
+pub fn php_compare(a: Val, b: Val) -> i64 {
+    if php_equal(a,b,false) { return 0 }
+    if a.numeric() && b.numeric() { return if a.float() < b.float() { -1 } else { 1 } }
+    if a.kind is .Bool | .Null || b.kind is .Bool | .Null { return if a.truth() { 1 } else { -1 } }
+    if a.php_string() < b.php_string() { -1 } else { 1 }
+}
+
+pub fn php_binary(op: str, a: Val, b: Val) -> Option<Val> {
+    match op {
+        "." => {
+            let s = a.php_string()
+            if s.len() + b.data.len() > 16777216 { return .None }
+            s.push(b.php_string())
+            return .Some(text(s))
+        }
+        "===" | "!==" | "==" | "!=" | "<>" => {
+            let eq = php_equal(a,b,op.len() == 3)
+            return .Some(boolean(if op == "==" || op == "===" { eq } else { !eq }))
+        }
+        ">" => return .Some(boolean(php_compare(a,b) > 0))
+        "<" => return .Some(boolean(php_compare(a,b) < 0))
+        ">=" => return .Some(boolean(php_compare(a,b) >= 0))
+        "<=" => return .Some(boolean(php_compare(a,b) <= 0))
+        "<=>" => return .Some(integer(php_compare(a,b)))
+        "&&" | "and" => return .Some(boolean(a.truth() && b.truth()))
+        "||" | "or" => return .Some(boolean(a.truth() || b.truth()))
+        "xor" => return .Some(boolean(a.truth() != b.truth()))
+        "??" => return .Some(if a.kind is .Null { b.clone() } else { a.clone() })
+        "+" if a.kind is .Array && b.kind is .Array => {
+            let out = a.clone()
+            for i in 0..b.items.len() {
+                if !out.has(b.keys[i]) { out.put(b.keys[i],b.items[i].clone()) }
+            }
+            return .Some(out)
+        }
+        _ => ()
+    }
+    let x = a.int()
+    let y = b.int()
+    let fractional = a.kind is .Real || b.kind is .Real || a.data.contains(".") || b.data.contains(".")
+    let result = match op {
+        "+" if !fractional => integer(x.checked_add(y) ?? return .Some(real(a.float()+b.float())))
+        "-" if !fractional => integer(x.checked_sub(y) ?? return .Some(real(a.float()-b.float())))
+        "*" if !fractional => integer(x.checked_mul(y) ?? return .Some(real(a.float()*b.float())))
+        "+" => real(a.float()+b.float())
+        "-" => real(a.float()-b.float())
+        "*" => real(a.float()*b.float())
+        "**" => real(a.float().pow(b.float()))
+        "/" | "%" if b.float() == 0.0 => return .None
+        "/" if !fractional && y != -1 && y != 0 && x % y == 0 => integer(x/y)
+        "/" => real(a.float()/b.float())
+        "%" if y == 0 => return .None
+        "%" => integer(if y == -1 { 0 } else { x % y })
+        "&" => integer(x & y)
+        "|" => integer(x | y)
+        "^" => integer(x ^ y)
+        "<<" if y >= 0 && y < 64 => integer(x << y)
+        ">>" if y >= 0 && y < 64 => integer(x >> y)
+        _ => return .None
+    }
+    .Some(result)
+}
+
+test "PHP scalars and arrays follow strict and coercing comparisons" {
+    assert !text("0").truth() && text("00").truth()
+    assert php_numeric("0xf1").int() == 241
+    assert php_equal(text("04"),uint(4),false)
+    assert !php_equal(text("04"),uint(4),true)
+    assert !php_equal(text("0"),null(),false)
+    assert (php_binary(".",uint(42),boolean(false)) ?? fail NotFound {}).data == "42"
+    assert (php_binary("+",arr([uint(1)]),arr([uint(9),uint(8)])) ?? fail NotFound {}).json() == "[1,8]"
+}
