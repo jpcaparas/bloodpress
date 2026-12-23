@@ -158,7 +158,7 @@ pub fn Machine.catalog_api(mut vm: Machine, name: str, args: Val) -> Option<Val>
         "remove_post_type_support" | "get_all_post_type_supports" | "get_post_types_by_support" | "is_post_type_viewable" |
         "is_post_status_viewable" | "is_taxonomy_viewable" | "is_post_publicly_viewable" | "get_post_type_archive_link" |
         "is_post_type_hierarchical" | "register_taxonomy" | "unregister_taxonomy" | "taxonomy_exists" | "get_taxonomy" |
-        "get_taxonomies" | "is_taxonomy_hierarchical" | "get_object_taxonomies" | "register_taxonomy_for_object_type" |
+        "get_taxonomies" | "is_taxonomy_hierarchical" | "get_post_taxonomies" | "get_object_taxonomies" | "register_taxonomy_for_object_type" |
         "unregister_taxonomy_for_object_type" | "is_object_in_taxonomy" => ()
         _ => return .None
     }
@@ -245,8 +245,10 @@ pub fn Machine.catalog_api(mut vm: Machine, name: str, args: Val) -> Option<Val>
             }
             vm.apply("post_type_archive_link",arr([text(url),text(key)]),true)?
         }
-        "get_object_taxonomies" => {
-            let types=if a.kind is .Handle | .Object { arr([vm.deref(a).get("post_type")]) } else { a.php_array() }
+        "get_post_taxonomies" | "get_object_taxonomies" => {
+            let types=if a.kind is .Handle | .Object { arr([vm.deref(a).get("post_type")]) }
+                else if name=="get_post_taxonomies" { arr([text(vm.post_arg(a)?.kind)]) }
+                else { a.php_array() }
             let found=array()
             for slug in list.keys {
                 let related=vm.deref(list.get(slug)).get("object_type")
@@ -318,5 +320,18 @@ test "Registered post types expose labels, capabilities, features, related taxon
             return $info;
         "#,"registry.php")?
         assert result.json()==r#"["Books","edit_pages",false,true,["genre"],true,{"book":"book"},{"5":"Light","3":"Sound"},true,true,1,true,false]"#
+    }
+}
+
+test "taxonomies attached to a post follow registered object types" {
+    provide { std.sys.Host, NoSite } {
+        let vm=Machine.new()
+        vm.post=Post {id:45,kind:"post"}
+        let result=vm.run_source(r#"<?php
+            $before=get_post_taxonomies(45);
+            register_taxonomy('shelf',['post','book']);
+            return [$before,get_post_taxonomies(),get_post_taxonomies((object)['post_type'=>'book'])];
+        "#,"taxonomies.php")?
+        assert result.json()==r#"[["category","post_tag","post_format"],["category","post_tag","post_format","shelf"],["shelf"]]"#
     }
 }

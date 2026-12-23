@@ -189,7 +189,7 @@ pub fn intrinsic(name: str) -> bool {
         "is_post_status_viewable" | "is_taxonomy_viewable" | "is_post_publicly_viewable" | "get_post_type_archive_link" => true
         "is_post_type_viewable" | "is_post_type_hierarchical" | "register_taxonomy" | "unregister_taxonomy" => true
         "taxonomy_exists" | "get_taxonomy" | "get_taxonomies" | "is_taxonomy_hierarchical" => true
-        "get_object_taxonomies" | "register_taxonomy_for_object_type" | "unregister_taxonomy_for_object_type" | "is_object_in_taxonomy" => true
+        "get_post_taxonomies" | "get_object_taxonomies" | "register_taxonomy_for_object_type" | "unregister_taxonomy_for_object_type" | "is_object_in_taxonomy" => true
         "add_shortcode" | "remove_shortcode" | "remove_all_shortcodes" | "shortcode_exists" => true
         "shortcode_parse_atts" | "shortcode_atts" | "get_shortcode_regex" | "do_shortcode_tag" => true
         "do_shortcode" | "apply_shortcodes" | "has_shortcode" | "strip_shortcodes" => true
