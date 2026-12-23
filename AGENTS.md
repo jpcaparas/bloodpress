@@ -41,11 +41,20 @@ the desk, open Plugins and choose **Deactivate without hooks** when offered.
 Extensions run in the same process as the CMS. If one stops the site
 from loading, set `BP_SKIP_PLUGINS=1` or `BP_SKIP_THEMES=1` while recovering.
 
+For server setup, reverse proxies, Docker and restore checks, follow the
+[deploy-site skill](.agents/skills/deploy-site/SKILL.md) and
+[Ubuntu guide](docs/deploy.md). Run `bin/bloodpress doctor` with the
+same configuration as the server. The listener defaults to loopback.
+Use `/healthz` to check the database. Keep the environment file and the
+Compose secrets directory private.
+
 ## Where to work
 
 - `src/main.blood` wires the HTTP application and commands. `site.blood`
   resolves site settings and the request mount. `serving.blood` runs the
   HTTP worker pool. Keep request state local to the worker handling it.
+  `listener.blood`, `visitor.blood` and `auth/attempts.blood` handle bind
+  settings, trusted forwarding and the shared failed sign-in limit.
 - `src/storage.blood` defines the database service. Its implementations live in
   `mysql.blood` and `sqlite.blood`. `schema.blood` and `demo.blood` create
   fresh sites through `install.blood`. The setup form is in `src/admin/installer.blood`.
@@ -70,9 +79,12 @@ from loading, set `BP_SKIP_PLUGINS=1` or `BP_SKIP_THEMES=1` while recovering.
   comma-separated list of trusted origins, including scheme and port.
   Keep it empty for offline tests and use the `pre_http_request` filter
   to supply responses. Standalone PHP tests use the offline transport.
+- `src/doctor.blood` checks the site. `mail.blood` prepares private mail,
+  and `smtp.blood` sends it to a configured relay. Keep tests offline.
 - `src/cron.blood` stores scheduled actions, including future publication.
   `src/cron_runner.blood` claims due jobs in a transaction before calling
   extensions. Use `cron event list` to inspect pending work on a site.
+  Set `BP_WEB_CRON=0` when the system timer handles publication.
 - `src/content/` contains transactional post, revision and comment writes.
   Public forms, the desk and REST share the same persisted records.
 - `src/media/` parses uploads, checks types, creates image sizes and maps

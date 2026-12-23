@@ -7,12 +7,15 @@ description: Open an existing WordPress database with Bloodpress, preserving tab
 
 Start with a backed-up copy. Check the database name and the prefix on the
 posts, options and users tables. For MariaDB, supply BP_DB_HOST as an IP
-address, BP_DB_PORT, BP_DB_USER, BP_DB_PASSWORD, BP_DB_NAME and BP_TABLE_PREFIX
+address or private hostname, BP_DB_PORT, BP_DB_USER, BP_DB_PASSWORD_FILE,
+BP_DB_NAME and BP_TABLE_PREFIX
 via the environment. The current driver expects native password authentication
 and local TCP. For a compatible SQLite file set BP_SQLITE instead. Keep BP_WRITE
-unset for inspection.
+unset for inspection. Set BP_SKIP_PLUGINS=1 and BP_SKIP_THEMES=1 for a
+first preview. Disable web scheduling with BP_WEB_CRON=0 and keep the
+timer stopped when rehearsing writes.
 
-Run `make deps`, `make dev` and `bin/bloodpress serve` from the repository
+Run `make deps`, `make dev`, `bin/bloodpress doctor` and `bin/bloodpress serve` from the repository
 root. Check the site name, a published permalink, a page and a draft. When
 the database points to another server, set BP_URL to a full preview URL
 before launching. The override changes link generation in memory. Embedded

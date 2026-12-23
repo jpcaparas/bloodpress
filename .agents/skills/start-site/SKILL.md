@@ -10,6 +10,8 @@ Clang 16+ available. The first run fetches the pinned packages and builds
 the binary. Open http://127.0.0.1:8080/ once the server prints the URL.
 If that port is occupied, `BP_PORT=8090 make demo` uses port 8090.
 
+For a local Docker alternative, follow the [quick start](../../../README.md).
+Use `bin/bloodpress --demo doctor` to check a stopped native installation.
 Open a journal entry and a page, then search for a word from the entry.
 Follow the Bloodpress footer link to the desk. Sign in as `editor` using
 the password printed on first start. Start a new post, add a heading and a
