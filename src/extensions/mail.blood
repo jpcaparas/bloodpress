@@ -1,0 +1,123 @@
+namespace bloodpress
+
+priv fn mailbox(value: str) -> (str,str) {
+    let entry=value.trim()
+    if entry.ends_with(">") && (try entry.find("<")) is .Ok(i) {
+        return (entry[0..i].trim().clone(),entry[i+1..entry.len()-1].trim().clone())
+    }
+    ("",entry.clone())
+}
+
+priv fn mail_list(value: Val, sep: str) -> Vec<str> {
+    let out: Vec<str>=[]
+    let fields=if value.kind is .Array { value.clone() } else { arr([value.clone()]) }
+    for field in fields.items {
+        for item in field.php_string().replace("\r\n","\n").split(sep) {
+            if !item.trim().is_empty() { out.push(item.trim().clone()) }
+        }
+    }
+    out
+}
+
+priv fn Machine.deliver_message(mut vm: Machine, fields: Val) -> bool needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+    if !Db.writable() || vm.site.mail_dir.is_empty() { return false }
+    let message=Mail {recipient:"",subject:fields.get("subject").php_string(),body:fields.get("message").php_string()}
+    let from="site@localhost"
+    let label="Bloodpress"
+    let kind="text/plain"
+    let addresses: Vec<str>=[]
+    for entry in mail_list(fields.get("to"),",") {
+        let (_,address)=mailbox(entry)
+        if !clean_email(address) { return false }
+        if !addresses.contains(address) { addresses.push(address) }
+    }
+    for line in mail_list(fields.get("headers"),"\n") {
+        let colon=line.find(":") ?? continue
+        let key=line[0..colon].trim().clone()
+        let value=line[colon+1..line.len()].trim().clone()
+        if !mail_field(key) || !mail_field(value) { return false }
+        let tag=std.text.lower(key)
+        if tag=="from" {
+            let (name,address)=mailbox(value)
+            from=address
+            if !name.is_empty() { label=name }
+        } else if tag=="content-type" { kind=std.text.lower(value.split(";")[0].trim()) }
+        else if tag=="to" || tag=="cc" || tag=="bcc" || tag=="reply-to" {
+            for part in value.split(",") {
+                let (_,address)=mailbox(part)
+                if !clean_email(address) { return false }
+                if tag!="reply-to" && !addresses.contains(address) { addresses.push(address) }
+            }
+            if tag=="reply-to" || tag=="cc" { message.headers.push((key,value)) }
+        } else if tag.starts_with("x-") { message.headers.push((key,value)) }
+    }
+    if addresses.is_empty() || addresses.len()>100 { return false }
+    from=vm.apply("wp_mail_from",arr([text(from)]),true)?.php_string()
+    label=vm.apply("wp_mail_from_name",arr([text(label)]),true)?.php_string()
+    kind=vm.apply("wp_mail_content_type",arr([text(kind)]),true)?.php_string()
+    if from!="site@localhost" && !clean_email(from) { return false }
+    if label.contains("<") || label.contains(">") { return false }
+    message.sender=if label.is_empty() { from.clone() } else { "$label <$from>" }
+    message.html=kind=="text/html"
+    let capacity=16777216u64
+    for input in mail_list(fields.get("attachments"),"\n") {
+        let file=vm.local_path(input) ?? return false
+        let filename=std.path.file_name(file) ?? return false
+        let data=std.sys.Fs.read_regular_bounded_nofollow(file,capacity) ?? return false
+        capacity-=data.len()
+        message.attachments.push((filename.clone(),std.enc.base64_str(data.view_of(),.Standard)))
+    }
+    let now=std.sys.Clock.wall().ns/1000000000
+    for address in addresses {
+        message.recipient=address.clone()
+        if !(message.deliver(vm.site,now) ?? false) { return false }
+    }
+    true
+}
+
+pub fn Machine.mail_api(mut vm: Machine, name: str, args: Val) -> Option<Val> needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+    if name!="wp_mail" { return .None }
+    let fields=array()
+    for (key,index) in [("to",0u64),("subject",1u64),("message",2u64),("headers",3u64),("attachments",4u64)] {
+        fields.put(key,if args.has(key) { args.get(key) } else if args.items.len()>index { args.at(index) } else if index==4 { array() } else { text("") })
+    }
+    fields=vm.apply("wp_mail",arr([fields]),true)?
+    let short=vm.apply("pre_wp_mail",arr([null(),fields.clone()]),true)?
+    if !(short.kind is .Null) { return .Some(short) }
+    let sent=vm.deliver_message(fields)?
+    if sent { let _=vm.apply("wp_mail_succeeded",arr([fields]),false)? }
+    else {
+        let problem=vm.instance("WP_Error",obj([("code",text("wp_mail_failed")),("message",text("Could not save a message in the local outbox.")),("data",fields)]))
+        let _=vm.apply("wp_mail_failed",arr([problem]),false)?
+    }
+    .Some(boolean(sent))
+}
+
+test "extension mail delivers one private multipart message after filtering" {
+    provide { std.sys.Host } {
+        let tmp=std.r#test.TempDir.with_prefix("bp-plugin-outbox")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let root=tmp.path()
+        let cfg=Config {sqlite:"$root/journal",prefix:"bp_",writable:true,content:"$root/content"}
+        std.sys.Fs.make_dir_all(cfg.content)?
+        std.sys.write_text("$root/content/note.txt","Small note")?
+        std.sys.write_text("$root/private","Private")?
+        provide { SQLite(cfg) } {
+            let vm=Machine.for_site(Site {mail_dir:"$root/mail"},Request {},cfg)
+            let out=vm.run_source(r#"<?php
+                add_filter('wp_mail',function($fields){$fields['subject'].='!';return $fields;});
+                $to='Client <client@example.test>';
+                $ok=wp_mail($to,'Update','Read this',['Reply-To: inbox@example.test'],[WP_CONTENT_DIR.'/note.txt']);
+                $refused=wp_mail($to,'Notice','Restricted','',WP_CONTENT_DIR.'/../private');
+                $bad=wp_mail($to,"Note\nCc: other@example.test",'Message');
+                return [$ok,$refused,$bad,did_action('wp_mail_succeeded'),did_action('wp_mail_failed')];
+            "#,"mail.php")?
+            assert out.json()=="[true,false,false,1,2]"
+            let list=std.sys.Fs.list("$root/mail")?
+            assert list.len()==1
+            let file=std.sys.Fs.read_text("$root/mail/${list[0].name}")?
+            assert file.contains("Subject: Update!\r\n") && file.contains("Reply-To: inbox@example.test\r\n")
+            assert file.contains("filename=\"note.txt\"") && file.contains("U21hbGwgbm90ZQ==")
+        }
+    }
+}

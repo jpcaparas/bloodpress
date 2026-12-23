@@ -6,6 +6,16 @@ pub struct Mail {
     recipient: str
     subject: str
     body: str
+    sender: str = "Bloodpress <site@localhost>"
+    html: bool = false
+    headers: Vec<(str,str)> = []
+    attachments: Vec<(str,str)> = []
+}
+
+pub fn mail_field(value: str) -> bool {
+    if value.len()>900 { return false }
+    for c in value.chars() { if c<32 || c==127 { return false } }
+    true
 }
 
 priv fn prepare_outbox(dir: str) -> bool needs { std.sys.Fs } {
@@ -25,11 +35,34 @@ pub fn Mail.deliver(mail: Mail, site: Site, now: i64) -> bool needs { std.sys.Fs
         else { "=?UTF-8?B?${std.enc.base64_str(mail.subject,.Standard)}?=" }
     let id = random_alnum(24)?
     let date = date_text(sql_date(now),"r",0)
-    let out = "From: Bloodpress <site@localhost>\r\nTo: ${mail.recipient}\r\nDate: $date\r\n"
+    if !mail_field(mail.sender) { return false }
+    let out = "From: ${mail.sender}\r\nTo: ${mail.recipient}\r\nDate: $date\r\n"
+    for (key,value) in mail.headers {
+        if !mail_field(key) || !mail_field(value) || key.contains(":") { return false }
+        out.push("$key: $value\r\n")
+    }
     out.push("Message-ID: <$id@localhost>\r\nSubject: $subject\r\nMIME-Version: 1.0\r\n")
-    out.push("Content-Type: text/plain; charset=UTF-8\r\nContent-Transfer-Encoding: 8bit\r\n\r\n")
+    let separator="bp-$id"
+    if !mail.attachments.is_empty() {
+        out.push("Content-Type: multipart/mixed; boundary=\"$separator\"\r\n\r\n--$separator\r\n")
+    }
+    let kind=if mail.html { "html" } else { "plain" }
+    out.push("Content-Type: text/$kind; charset=UTF-8\r\nContent-Transfer-Encoding: 8bit\r\n\r\n")
     out.push(mail.body.replace("\r\n","\n").replace("\r","\n").replace("\n","\r\n"))
     out.push("\r\n")
+    for (filename,encoded) in mail.attachments {
+        if !mail_field(filename) || filename.contains("\"") || filename.contains("\\") { return false }
+        out.push("--$separator\r\nContent-Type: application/octet-stream\r\n")
+        out.push("Content-Disposition: attachment; filename=\"$filename\"\r\nContent-Transfer-Encoding: base64\r\n\r\n")
+        let at=0u64
+        while at<encoded.len() {
+            let end=std.num.min(at+76,encoded.len())
+            out.push(encoded[at..end])
+            out.push("\r\n")
+            at=end
+        }
+    }
+    if !mail.attachments.is_empty() { out.push("--$separator--\r\n") }
     let path = std.path.join(site.mail_dir,"$now-$id.eml")
     let file = std.sys.AtomicFile.create(path,384u32) ?? return false
     file.write_all(out) ?? { std.sys.AtomicFile.abort(move file); return false }
