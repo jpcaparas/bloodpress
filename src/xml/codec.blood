@@ -1,0 +1,136 @@
+namespace bloodpress
+
+pub struct RpcCall {
+    name: str
+    args: Val
+}
+
+pub struct RpcReply {
+    value: Val
+    fault: bool = false
+}
+
+pub fn result_rpc(move value: Val) -> RpcReply { RpcReply { value } }
+pub fn fault_rpc(code: i64, message: str) -> RpcReply {
+    RpcReply { fault:true, value:obj([("faultCode",integer(code)),("faultString",text(message))]) }
+}
+
+priv fn rpc_value(node: Element) -> Option<Val> {
+    if node.name != "value" { return .None }
+    if node.children.is_empty() { return .Some(text(node.value)) }
+    if node.children.len() != 1 { return .None }
+    let child = node.children[0]
+    let v = match child.name {
+        "i4" | "int" | "i8" => integer(std.num.parse_i64(child.value.trim()) ?? return .None)
+        "boolean" => boolean(child.value.trim() == "1")
+        "double" => real(std.num.parse_f64(child.value.trim()) ?? return .None)
+        "string" | "dateTime.iso8601" => text(child.value)
+        "base64" => {
+            let encoded = child.value.replace("\n","").replace("\r","").replace(" ","").replace("\t","")
+            let bytes = std.enc.base64_decode_vec(encoded,.Standard) ?? return .None
+            text(std.text.from_utf8_slice(bytes.view_of()) ?? return .None)
+        }
+        "nil" => null()
+        "array" => {
+            if child.children.len() != 1 || child.children[0].name != "data" { return .None }
+            let items = array()
+            for item in child.children[0].children { items.push(rpc_value(item) ?? return .None) }
+            items
+        }
+        "struct" => {
+            let record = object()
+            if child.children.len() > 1024 { return .None }
+            for member in child.children {
+                if member.name != "member" || member.children.len() != 2 { return .None }
+                let k = if member.children[0].name == "name" { 0u64 } else { 1u64 }
+                if member.children[k].name != "name" { return .None }
+                record.put(member.children[k].value,rpc_value(member.children[1-k]) ?? return .None)
+            }
+            record
+        }
+        _ => return .None
+    }
+    .Some(v)
+}
+
+pub fn rpc_request(input: [u8]) -> Option<RpcCall> {
+    let root = parse_xml(input) ?? return .None
+    if root.name != "methodCall" || root.children.is_empty() || root.children.len() > 2 { return .None }
+    let name = root.field("methodName").trim()
+    if name.is_empty() || name.len() > 255 { return .None }
+    let args = array()
+    for child in root.children {
+        if child.name == "methodName" { continue }
+        if child.name != "params" { return .None }
+        for param in child.children {
+            if param.name != "param" || param.children.len() != 1 { return .None }
+            args.push(rpc_value(param.children[0]) ?? return .None)
+        }
+    }
+    .Some(RpcCall { name, args })
+}
+
+pub fn rpc_date(sql: str) -> Val {
+    if sql.is_empty() || sql.starts_with("0000-") { return boolean(false) }
+    let v = Val { kind:.Object, data:"dateTime.iso8601" }
+    v.push(text(date_text(sql,"Ymd\\TH:i:s",0)))
+    v
+}
+
+priv fn encode_rpc(v: Val, mut out: str) {
+    match v.kind {
+        .Bool => out.push(if v.truth() { "<boolean>1</boolean>" } else { "<boolean>0</boolean>" })
+        .Int => out.push("<int>${v.data}</int>")
+        .Real => out.push("<double>${v.data}</double>")
+        .Object if v.data == "dateTime.iso8601" => out.push("<dateTime.iso8601>${xml_text(v.at(0).data)}</dateTime.iso8601>")
+        .Array if v.is_list() => {
+            out.push("<array><data>\n")
+            for item in v.items {
+                out.push("  <value>")
+                encode_rpc(item,mut out)
+                out.push("</value>\n")
+            }
+            out.push("</data></array>")
+        }
+        .Object | .Array => {
+            out.push("<struct>\n")
+            for i in 0..v.items.len() {
+                out.push("  <member><name>${xml_text(v.keys[i])}</name><value>")
+                encode_rpc(v.items[i],mut out)
+                out.push("</value></member>\n")
+            }
+            out.push("</struct>")
+        }
+        _ => out.push("<string>${xml_text(v.data)}</string>")
+    }
+}
+
+pub fn RpcReply.xml(reply: RpcReply) -> str {
+    let out = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<methodResponse>\n"
+    if reply.fault {
+        out.push("  <fault>\n    <value>\n      <struct>\n")
+        for i in 0..reply.value.items.len() {
+            out.push("        <member>\n          <name>${reply.value.keys[i]}</name>\n          <value>")
+            encode_rpc(reply.value.items[i],mut out)
+            out.push("</value>\n        </member>\n")
+        }
+        out.push("      </struct>\n    </value>\n  </fault>\n")
+    } else {
+        out.push("  <params>\n    <param>\n      <value>\n      ")
+        encode_rpc(reply.value,mut out)
+        out.push("\n      </value>\n    </param>\n  </params>\n")
+    }
+    out.push("</methodResponse>\n")
+    out
+}
+
+test "XML-RPC values keep nested types and escape output" {
+    let call = rpc_request(r#"<methodCall><methodName>wp.x</methodName><params><param><value><struct><member><name>test</name><value><array><data><value><i4>-20</i4></value><value><boolean>1</boolean></value><value><string>A&amp;B</string></value><value><base64>SGk=</base64></value></data></array></value></member></struct></value></param></params></methodCall>"#) ?? fail NotFound {}
+    assert call.name == "wp.x"
+    assert call.args.json() == r#"[{"test":[-20,true,"A&B","Hi"]}]"#
+    assert result_rpc(call.args).xml().contains("<string>A&amp;B</string>")
+    assert fault_rpc(400,"bad <data>").xml().contains("<string>bad &lt;data&gt;</string>")
+    assert result_rpc(rpc_date("2026-07-12 23:59:09")).xml().contains(">20260712T23:59:09<")
+    assert rpc_request("<methodCall/>").is_none()
+    assert rpc_request("<methodCall><methodName>x</methodName><params><param/></params></methodCall>").is_none()
+}

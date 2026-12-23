@@ -1,0 +1,86 @@
+namespace bloodpress
+
+/// An element tree for data formats such as XML-RPC and WXR. Text and CDATA
+/// are concatenated within each node. Mixed-content markup is not preserved.
+pub struct Element {
+    name: str = ""
+    value: str = ""
+    attrs: Val = Val {}
+    children: Vec<Element> = []
+}
+
+pub fn Element.field(e: Element, name: str) -> str {
+    for field in e.children {
+        if field.name == name { return field.value.clone() }
+    }
+    ""
+}
+
+priv fn read_element(mut s: xml.Scanner, mut node: Element, mut remaining: u64, depth: u64) -> bool {
+    if depth > 64 { return false }
+    loop {
+        let step = s.next() ?? return false
+        match step {
+            .Eof => return depth == 0
+            .NeedMore => return false
+            .Token { token } => match token.kind {
+                .Declaration => return false
+                .Comment | .Pi => ()
+                .Text => {
+                    let part = xml.decode(token.content(s.buffer()))
+                    if depth == 0 && !part.trim().is_empty() { return false }
+                    node.value.push(part)
+                }
+                .Cdata => {
+                    if depth == 0 { return false }
+                    node.value.push(std.text.from_utf8_slice(token.content(s.buffer())) ?? return false)
+                }
+                .EndTag => return depth > 0 && std.bytes.eq(token.qualified(s.buffer()),node.name)
+                .StartTag | .EmptyTag => {
+                    if remaining == 0 || (depth == 0 && !node.children.is_empty()) { return false }
+                    remaining -= 1
+                    let child = Element { name:std.text.from_utf8_slice(token.qualified(s.buffer())) ?? return false }
+                    let attrs = token.attrs(s.buffer())
+                    while attrs.next(s.buffer()) is .Some(a) {
+                        let key = std.text.from_utf8_slice(a.qualified(s.buffer())) ?? return false
+                        child.attrs.put(key,text(a.value(s.buffer())))
+                    }
+                    if token.kind is .StartTag && !read_element(mut s,mut child,mut remaining,depth + 1) { return false }
+                    node.children.push(child)
+                }
+            }
+        }
+    }
+}
+
+/// A single complete document. DTDs and entity declarations are disallowed.
+pub fn parse_xml(input: [u8]) -> Option<Element> {
+    let s = xml.Scanner.with_options(xml.Options { max_attributes:256, max_buffer_bytes:16_777_216 })
+    s.try_push(input) ?? return .None
+    s.finish()
+    let root = Element {}
+    let remaining:u64 = 65536
+    if !read_element(mut s,mut root,mut remaining,0) { return .None }
+    .Some(root.children.pop() ?? return .None)
+}
+
+pub fn xml_text(value: str) -> str {
+    let out = std.bytes.Bytes.new()
+    xml.escape_text(mut out,value)
+    std.text.from_utf8_slice(out.view_of()) ?? ""
+}
+
+test "XML data preserves CDATA, entities and namespaced metadata" {
+    let item = parse_xml(r#"<?xml version="1.0"?><item a="A &amp; B"><title>é &lt;b&gt;<![CDATA[ & <span>]]></title><wp:id>1</wp:id><empty/></item>"#) ?? fail NotFound {}
+    assert item.attrs.str_at("a") == "A & B"
+    assert item.field("title") == "é <b> & <span>"
+    assert item.field("wp:id") == "1"
+    assert xml_text("x & y < z") == "x &amp; y &lt; z"
+    for invalid in ["<a></b>","<a/>tail","<a>","<!DOCTYPE a><a/>","<a/><b/>","<a><!--",""] {
+        assert parse_xml(invalid).is_none()
+    }
+    let nested = ""
+    for _ in 0..65 { nested.push("<item>") }
+    for _ in 0..65 { nested.push("</item>") }
+    assert parse_xml(nested).is_none()
+}
