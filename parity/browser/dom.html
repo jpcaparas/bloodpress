@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Bloodpress extension DOM checks</title>
+<output>Running the extension DOM checks</output>
+<div id="panel"><form><input name="title" data-tag-id="24" value="New post">
+<input name="f[]" type="checkbox" checked value="one">
+<input name="f[]" type="checkbox" value="two">
+<select multiple name="parts"><option value="a">A</option><option value="b">B</option></select>
+</form></div>
+<script src="../../assets/extension-dom.js"></script>
+<script>
+"use strict";
+jQuery(async $=>{
+  function check(ok,description) { if (!ok) throw new Error(description); }
+  const fields=$("#panel").find(":input");
+  check(fields.length===4 && fields.filter(":checkbox:checked").val()==="one","Form selectors");
+  check(fields.not("select").last().prev().is(":checked"),"Traversal");
+  check(fields.first().data("tagId")===24,"Read data attributes");
+  fields.first().val((i,old)=>old+"!").data("post",{id:7});
+  check(fields.eq(0).data("post").id===7,"Keep node data between selections");
+  fields.last().val(["a","b"]);
+  check($("form").serialize()==="title=New+post%21&f%5B%5D=one&parts=a&parts=b","Serialize successful controls");
+  const panel=$("#panel"), log=[];
+  panel.on({"click.editor":function(event,id){log.push([this.id,id]);}},"button");
+  panel.one("click",()=>log.push("once"));
+  const button=$("<button>",{id:"publish",text:"Publish"}).appendTo(panel);
+  button.trigger("click",[1]).trigger("click.editor",[2]);
+  panel.off(".editor");
+  button.trigger("click");
+  check(JSON.stringify(log)==='[["publish",1],"once",["publish",2]]',"Event namespaces, delegates and removal");
+  check($(".missing").closest("form").length===0,"Empty selection");
+  check($("button").wrap("<div class=actions></div>").parent().is(".actions"),"Wrap a control");
+  const d=$.Deferred();
+  let value;
+  d.resolve(7).done(v=>{value=v;});
+  check(value===7 && await $.when(d)===7,"Deferred callbacks");
+  document.querySelector("output").textContent="Extension DOM checks passed.";
+  document.documentElement.dataset.complete="yes";
+});
+</script>
+</html>
