@@ -14,6 +14,28 @@ pub fn Machine.unregister_item(mut vm: Machine, group: str, key: str) -> bool {
     true
 }
 
+/// A dependency counts as queued even if only its parent was enqueued.
+/// Walk the current graph so a dequeue or deregistration takes effect now.
+priv fn Machine.asset_queued(vm: Machine, group: str, key: str) -> bool {
+    let queue=vm.data.get("enqueue_$group")
+    if queue.has(key) { return true }
+    if queue.keys.is_empty() { return false }
+    let entries=vm.data.get(group)
+    let pending=queue.keys.clone()
+    let seen=array()
+    while !pending.is_empty() {
+        let handle=pending.pop() ?? break
+        if seen.has(handle) { continue }
+        seen.put(handle,boolean(true))
+        let index=entries.index(handle) ?? continue
+        for dep in entries.items[index].at(1).items {
+            if dep.data==key { return true }
+            pending.push(dep.data.clone())
+        }
+    }
+    false
+}
+
 pub fn Machine.theme_setup_api(mut vm: Machine, name: str, args: Val) -> Option<Val> {
     let a = args.at(0)
     let key = a.php_string()
@@ -95,8 +117,12 @@ pub fn Machine.theme_setup_api(mut vm: Machine, name: str, args: Val) -> Option<
         }
         "wp_style_is" | "wp_script_is" => {
             let group = if name == "wp_style_is" { "styles" } else { "scripts" }
-            let queue = match b.data { "registered" => group.clone(), "done" => "printed_$group", _ => "enqueue_$group" }
-            boolean(vm.data.get(queue).has(key))
+            boolean(match b.data {
+                "registered" => vm.data.get(group).has(key)
+                "done" => vm.data.get("printed_$group").has(key)
+                "queue" | "enqueued" | "" => vm.asset_queued(group,key)
+                _ => false
+            })
         }
         _ => return .None
     }
@@ -125,3 +151,21 @@ test "theme setup records features, menu locations, sidebars and callbacks" {
     }
 }
 
+
+test "script and style queues include transitive dependencies until their last parent leaves" {
+    provide { std.sys.Host, NoSite } {
+        let vm=Machine.new()
+        let result=vm.run_source(r#"<?php
+            wp_register_script('pond','/pond.js');
+            wp_register_script('falls','/falls.js',['pond']);
+            wp_enqueue_script('river','/river.js',['falls']);
+            wp_enqueue_style('colors','/theme.css',['palette']);
+            wp_register_style('palette','/colors.css',['colors']);
+            $before=[wp_script_is('pond'),wp_script_is('falls','queue'),wp_script_is('pond','done'),
+                wp_script_is('river','to_do'),wp_style_is('palette'),wp_style_is('missing')];
+            wp_dequeue_script('river');
+            return [$before,wp_script_is('pond'),wp_script_is('pond','registered')];
+        "#,"queue.php")?
+        assert result.json()=="[[true,true,false,false,true,false],false,true]"
+    }
+}
