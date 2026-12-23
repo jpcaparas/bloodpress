@@ -1,0 +1,125 @@
+namespace bloodpress
+
+/// Requests may change files only on writable sites. Resolve the parent
+/// using the same rules as reads, reject links at the final component, and
+/// never treat the content root itself as a file or removable directory.
+pub fn Machine.writable_path(vm: Machine, input: str) -> Option<str> needs { Db, std.sys.Fs } {
+    if !Db.writable() || vm.content.is_empty() { return .None }
+    let leaf=php_trim(input,"/",false,true)
+    let file=vm.local_path(leaf) ?? return .None
+    let root=std.path.resolve(vm.content) ?? return .None
+    if file==root { return .None }
+    if (try std.sys.Fs.lstat(leaf)) is .Ok(st) && !(st.kind is .File | .Dir) { return .None }
+    .Some(file)
+}
+
+pub fn Machine.read_local(vm: Machine, source: str) -> Option<Vec<u8>> needs { std.sys.Fs } {
+    let path=vm.local_path(source) ?? return .None
+    let contents=std.sys.Fs.read_regular_bounded_nofollow(path,16777216) ?? return .None
+    .Some(std.bytes.Bytes.into_vec(move contents))
+}
+
+pub fn Machine.write_local(vm: Machine, input: str, data: [u8], append: bool) -> bool needs { Db, std.sys.Fs } {
+    let path=vm.writable_path(input) ?? return false
+    if data.len()>16777216 { return false }
+    if append && (std.sys.Fs.exists(path) ?? return false) {
+        let old=std.sys.Fs.read_regular_bounded_nofollow(path,16777216-data.len()) ?? return false
+        old.push_bytes(data)
+        return (try std.sys.Fs.write_atomic(path,old.view_of())).is_ok()
+    }
+    (try std.sys.Fs.write_atomic(path,data)).is_ok()
+}
+
+priv fn file_lines(bytes: [u8], flags: i64) -> Val {
+    let lines=array()
+    let start: u64=0
+    for pos in 0..bytes.len() {
+        if bytes[pos]!=10 { continue }
+        let end=pos+1
+        if (flags&2)!=0 {
+            end=pos
+            if end>start && bytes[end-1]==13 { end-=1 }
+        }
+        if end!=start || (flags&4)==0 { lines.push(php_bytes(bytes[start..end])) }
+        start=pos+1
+        if lines.items.len()>100000 { return boolean(false) }
+    }
+    if start<bytes.len() { lines.push(php_bytes(bytes[start..bytes.len()])) }
+    lines
+}
+
+pub fn Machine.file_change_api(vm: Machine, name: str, args: Val) -> Option<Val> needs { Db, std.sys.Fs } {
+    match name {
+        "file" => {
+            let bytes=vm.read_local(args.at(0).data) ?? return .Some(boolean(false))
+            return .Some(file_lines(bytes.view_of(),args.at(1).int()))
+        }
+        "clearstatcache" => return .Some(null())
+        "file_put_contents" | "mkdir" | "rmdir" | "unlink" | "rename" | "copy" => ()
+        _ => return .None
+    }
+    let source=args.at(0).php_string()
+    let b=args.at(1)
+    if name=="copy" {
+        let old=vm.read_local(source) ?? return .Some(boolean(false))
+        return .Some(boolean(vm.write_local(b.data,old.view_of(),false)))
+    }
+    let path=vm.writable_path(source) ?? return .Some(boolean(false))
+    let result=match name {
+        "mkdir" => {
+            if (std.sys.Fs.exists(path) ?? true) { return .Some(boolean(false)) }
+            let mode=if b.kind is .Null { 511u32 } else { (b.int()&511).to_u32() }
+            if args.at(2).truth() {
+                let dir=std.path.parent(path) ?? return .Some(boolean(false))
+                std.sys.Fs.make_dir_all(dir) ?? return .Some(boolean(false))
+            }
+            boolean((try std.sys.Fs.create_dir_mode(path,mode)).is_ok())
+        }
+        "rmdir" | "unlink" => {
+            let info=std.sys.Fs.lstat(path) ?? return .Some(boolean(false))
+            if name=="rmdir" && !(info.kind is .Dir) || name=="unlink" && !(info.kind is .File) { return .Some(boolean(false)) }
+            boolean((try std.sys.Fs.remove(path)).is_ok())
+        }
+        "rename" => {
+            let dest=vm.writable_path(b.php_string()) ?? return .Some(boolean(false))
+            boolean((try std.sys.Fs.rename(path,dest)).is_ok())
+        }
+        "file_put_contents" => {
+            let data=std.bytes.Bytes.new()
+            for value in b.php_array().items {
+                let raw=value.binary()
+                if raw.len()+data.len()>16777216 { return .Some(boolean(false)) }
+                data.push_bytes(raw.view_of())
+            }
+            let append=(args.at(2).int()&8)!=0
+            if vm.write_local(source,data.view_of(),append) { uint(data.len()) } else { boolean(false) }
+        }
+        _ => return .None
+    }
+    .Some(result)
+}
+
+test "Local PHP writes need a writable site and cannot replace the content root" {
+    provide { std.sys.Host } {
+        let tmp=std.r#test.TempDir.with_prefix("bp-changes")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let root=tmp.path()
+        let cfg=Config {content:"$root/content",sqlite:"$root/site.sqlite",writable:true}
+        std.sys.Fs.make_dir_all(cfg.content)?
+        let vm=Machine.for_site(Site {},Request {},cfg)
+        provide { SQLite(cfg) } {
+            let out=vm.run_source(r#"<?php
+                $file=WP_CONTENT_DIR.'/one/two/a';
+                $dir=dirname($file);
+                return [mkdir($dir,0750,true),file_put_contents($file,["hi\r\n","\n"]),
+                  file_put_contents($file,"next",FILE_APPEND),file($file,FILE_IGNORE_NEW_LINES|FILE_SKIP_EMPTY_LINES),
+                  copy($file,$file.'b'),rename($file.'b',$file.'c'),unlink($file),unlink($file.'c'),rmdir($dir),
+                  file_put_contents(WP_CONTENT_DIR.'/../outside','x'),rename(WP_CONTENT_DIR,WP_CONTENT_DIR.'/nowhere')];
+            "#,"$root/content/index.php")?
+            assert out.json()==r#"[true,5,4,["hi","next"],true,true,true,true,true,false,false]"#
+        }
+        provide { NoSite } {
+            assert !vm.write_local("$root/content/file","abc",false)
+        }
+    }
+}

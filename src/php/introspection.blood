@@ -10,6 +10,9 @@ pub fn native_class(name: str) -> bool {
 /// Keep in sync with the native PHP and site dispatchers.
 pub fn intrinsic(name: str) -> bool {
     match name {
+        "file" | "clearstatcache" | "mkdir" | "rmdir" => true
+        "unlink" | "copy" | "rename" | "file_put_contents" => true
+        "glob" | "fnmatch" => true
         "wp_list_pluck" | "wp_list_filter" | "wp_filter_object_list" | "register_post_type" => true
         "unregister_post_type" | "register_post_status" | "get_post_stati" | "get_post_status_object" => true
         "get_post_types" | "get_post_type_object" | "post_type_exists" | "post_type_supports" => true

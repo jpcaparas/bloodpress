@@ -1,0 +1,120 @@
+namespace bloodpress
+
+/// Compile a shell pattern without letting literals become regex operators.
+priv fn wildcard(pattern: str, pathname: bool, noescape: bool, insensitive: bool, period: bool) -> Option<regex.PcreMatcher> {
+    if pattern.len()>8192 { return .None }
+    let out="\\A"
+    let bracket=false
+    let first=false
+    let escape=false
+    let component=true
+    let single=if pathname { "[^/]" } else { "." }
+    for c in pattern.chars() {
+        let letter=std.text.from_scalar(c)
+        if component && period && c!=46 { out.push("(?!\\.)") }
+        component=pathname && c==47
+        if escape { out.push(preg_quote(letter,"")); escape=false; continue }
+        if !noescape && c==92 { escape=true; continue }
+        if bracket {
+            if first && (c==33 || c==94) { out.push("^") }
+            else if c==93 && !first { out.push("]"); bracket=false }
+            else if c==45 { out.push("-") }
+            else { out.push(preg_quote(letter,"")) }
+            first=false
+            continue
+        }
+        match c {
+            91 => { if pathname { out.push("(?!/)") }; out.push("["); bracket=true; first=true }
+            42 => { out.push(single); out.push("*") }
+            63 => out.push(single)
+            _ => out.push(preg_quote(letter,""))
+        }
+    }
+    if bracket || escape { return .None }
+    out.push("\\z")
+    .Some(regex.compile_pcre_with(out,regex.PcreOptions {case_insensitive:insensitive,dot_all:true}) ?? return .None)
+}
+
+priv fn brace_choices(pattern: str) -> Vec<str> {
+    let left=pattern.find("{") ?? return [pattern.clone()]
+    let right=pattern.find_from("}",left+1) ?? return [pattern.clone()]
+    let parts=pattern[left+1..right].clone().split(",")
+    if parts.len()<2 || parts.len()>64 { return [pattern.clone()] }
+    let out: Vec<str>=[]
+    for part in parts { out.push("${pattern[0..left]}$part${pattern[right+1..pattern.len()]}") }
+    out
+}
+
+priv fn Machine.glob_paths(vm: Machine, raw: str, flags: i64) -> Val needs { std.sys.Fs } {
+    if raw.len()>8192 || raw.contains("\u{0}") { return boolean(false) }
+    let output: Vec<str>=[]
+    let choices: Vec<str>=if (flags&1024)!=0 { brace_choices(raw) } else { [raw.clone()] }
+    let budget: u64=100000
+    for pattern in choices {
+        let components=pattern.split("/")
+        let pending: Vec<str>=[if pattern.starts_with("/") { "/" } else { "" }]
+        for part in components {
+            if part.is_empty() { continue }
+            if !part.contains("*") && !part.contains("?") && !part.contains("[") && !part.contains("\\") {
+                for i in 0..pending.len() {
+                    if !pending[i].is_empty() && pending[i]!="/" { pending[i].push("/") }
+                    pending[i].push(part)
+                }
+                continue
+            }
+            let matcher=wildcard(part,true,(flags&64)!=0,false,true) ?? return boolean(false)
+            let paths: Vec<str>=[]
+            for prefix in pending {
+                let dir=vm.local_path(if prefix.is_empty() { "." } else { prefix.clone() }) ?? continue
+                let entries=std.sys.Fs.list(dir) ?? continue
+                if entries.len()>budget { return boolean(false) }
+                budget-=entries.len()
+                for item in entries {
+                    if !matcher.is_match(item.name) { continue }
+                    let name=if prefix.is_empty() { item.name.clone() } else { std.path.join(prefix,item.name) }
+                    if name.len()<=8192 { paths.push(name) }
+                }
+            }
+            pending=paths
+            if pending.is_empty() { break }
+        }
+        for result in pending {
+            let path=vm.local_path(result) ?? continue
+            let info=std.sys.Fs.stat(path) ?? continue
+            if !(info.kind is .Dir) && ((flags&8192)!=0 || pattern.ends_with("/")) { continue }
+            if info.kind is .Dir && ((flags&2)!=0 || pattern.ends_with("/")) && !result.ends_with("/") {
+                output.push("$result/")
+            } else { output.push(result.clone()) }
+        }
+    }
+    if output.is_empty() && (flags&16)!=0 { output.push(raw.clone()) }
+    if (flags&4)==0 { output.sort() }
+    strings(output)
+}
+
+pub fn Machine.glob_api(vm: Machine, name: str, args: Val) -> Option<Val> needs { std.sys.Fs } {
+    if name=="glob" { return .Some(vm.glob_paths(args.at(0).php_string(),args.at(1).int())) }
+    if name!="fnmatch" { return .None }
+    let flags=args.at(2).int()
+    let matcher=wildcard(args.at(0).php_string(),(flags&1)!=0,(flags&2)!=0,(flags&16)!=0,(flags&4)!=0) ?? return .Some(boolean(false))
+    .Some(boolean(matcher.is_match(args.at(1).php_string())))
+}
+
+test "Glob resolves nested names inside the content tree and skips dot files" {
+    provide { std.sys.Host, NoSite } {
+        let tmp=std.r#test.TempDir.with_prefix("bp-glob")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let root=tmp.path()
+        std.sys.Fs.make_dir_all("$root/content/parts")?
+        for f in ["a.php","b.php","file.txt",".secret.php"] { std.sys.write_text("$root/content/parts/$f","data")? }
+        std.sys.write_text("$root/outer.php","data")?
+        let vm=Machine.new()
+        vm.content="$root/content"
+        let result=vm.run_source(r#"<?php
+            return [array_map('basename',glob(__DIR__ . '/p*/*.php')),glob(__DIR__ . '/../*.php'),
+                fnmatch('*.php', 'part.PHP', FNM_CASEFOLD),fnmatch('*.php','dir/file.php',FNM_PATHNAME),
+                fnmatch('[!a-d]??','fox')];
+        "#,"$root/content/index.php")?
+        assert result.json()==r#"[["a.php","b.php"],[],true,false,true]"#
+    }
+}
