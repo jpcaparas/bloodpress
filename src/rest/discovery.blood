@@ -76,11 +76,7 @@ priv fn properties_for(base: str) -> Val {
             groups.push(("string","description link name slug taxonomy"))
             groups.push(("object","meta"))
         }
-        "settings" => {
-            groups.push(("string","title description url email timezone date_format time_format language default_comment_status default_ping_status show_on_front"))
-            groups.push(("integer","start_of_week default_category default_post_format posts_per_page page_on_front page_for_posts page_for_privacy_policy site_logo site_icon"))
-            groups.push(("boolean","use_smilies"))
-        }
+        "settings" => return settings_schema(false)
         "search" => {
             groups.push(("integer","id"))
             groups.push(("string","title url type subtype"))
@@ -210,6 +206,7 @@ priv fn ApiRoute.arguments(route: ApiRoute, group: str) -> Val {
     let parts = path.split("/")
     let base = parts.get_cloned(3) ?? ""
     let item = parts.len() > 4
+    if base == "settings" && group != "GET" { return settings_schema(true) }
     if path.contains("(?P<id>") { args.put("id",argument("integer",false)) }
     if path.contains("(?P<parent>") { args.put("parent",argument("integer",false)) }
     if group == "GET" {

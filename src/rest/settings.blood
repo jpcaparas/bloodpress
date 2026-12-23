@@ -1,0 +1,172 @@
+namespace bloodpress
+
+/// One allowlist maps public REST fields to the option names used by both
+/// stores. Keep private options, credentials and extension state out of it.
+pub fn site_settings() -> Vec<(str,str,str,str,str)> {
+    [
+        ("title","blogname","string","Title","The name shown to readers."),
+        ("description","blogdescription","string","Description","A short introduction to the site."),
+        ("url","siteurl","string","Site address","Canonical URL of the installation."),
+        ("email","admin_email","string","Contact email","Where site notices should go."),
+        ("timezone","timezone_string","string","Time zone","Local time zone identifier."),
+        ("date_format","date_format","string","Date format","Pattern used for calendar dates."),
+        ("time_format","time_format","string","Time format","Pattern used for times of day."),
+        ("start_of_week","start_of_week","integer","Week begins","First weekday, counting Sunday as zero."),
+        ("language","WPLANG","string","Language","Site locale code."),
+        ("use_smilies","use_smilies","boolean","Smilies","Convert written smileys when displaying text."),
+        ("default_category","default_category","integer","Default category","Category for posts filed without a category."),
+        ("default_post_format","default_post_format","string","Default format","Post format used for new entries."),
+        ("posts_per_page","posts_per_page","integer","Entries per page","Maximum entries on each archive page."),
+        ("show_on_front","show_on_front","string","Home view","Choose between recent posts and a page."),
+        ("page_on_front","page_on_front","integer","Home page","Page to display at the root URL."),
+        ("page_for_posts","page_for_posts","integer","Posts page","Page used for the posts archive."),
+        ("page_for_privacy_policy","wp_page_for_privacy_policy","integer","Privacy page","Page describing how reader data is used."),
+        ("default_ping_status","default_ping_status","string","Link notifications","Accept link notifications on new posts."),
+        ("default_comment_status","default_comment_status","string","Comments","Allow readers to comment on new posts."),
+        ("site_logo","site_logo","integer","Site logo","Attachment selected as the site logo."),
+        ("site_icon","site_icon","integer","Site icon","Attachment used for the browser icon.")
+    ]
+}
+
+priv fn setting_default(field: str) -> Val {
+    match field {
+        "posts_per_page" => uint(10)
+        "language" => text("en_US")
+        "use_smilies" => boolean(true)
+        _ => null()
+    }
+}
+
+pub fn settings_schema(args: bool) -> Val {
+    let fields = object()
+    for (key,_,kind,title,help) in site_settings() {
+        let info = obj([("title",text(title)),("description",text(help)),("type",text(kind))])
+        if key == "email" { info.put("format",text("email")) }
+        if key == "url" { info.put("format",text("uri")) }
+        if key == "default_ping_status" || key == "default_comment_status" { info.put("enum",strings(["open","closed"])) }
+        if args { info.put("required",boolean(false)) }
+        else { info.put("default",setting_default(key)) }
+        fields.put(key,info)
+    }
+    fields
+}
+
+pub fn read_settings() -> Val needs { Db } fails { DbError } {
+    let specs = site_settings()
+    let names: Vec<str> = []
+    let marks: Vec<str> = []
+    for (_,name,_,_,_) in specs { names.push(name.clone()); marks.push("?") }
+    let rows = query("SELECT option_name,option_value FROM ${Db.prefix()}options WHERE option_name IN (${std.text.join(marks,",")})",names)?
+    let found = object()
+    for row in rows { found.put(row[0],text(row[1])) }
+    let data = object()
+    for (key,option,kind,_,_) in specs {
+        let raw = found.str_at(option)
+        let value = if !found.has(option) { setting_default(key) }
+            else if kind == "integer" { integer(std.num.parse_i64(raw) ?? 0) }
+            else if kind == "boolean" { boolean(truthy(raw)) }
+            else if key == "language" && raw.is_empty() { text("en_US") }
+            else { text(raw) }
+        data.put(key,value)
+    }
+    data
+}
+
+priv fn check_settings(args: Val) -> Issues {
+    let issues = Issues {}
+    for (key,_,kind,_,_) in site_settings() {
+        if args.get(key).kind is .Null { continue }
+        if kind == "integer" { issues.int_input(args,key) }
+        else if kind == "boolean" { issues.bool_input(args,key) }
+        else if key == "email" && args.get(key).kind is .Text && !clean_email(args.str_at(key)) {
+            issues.add(key,"rest_invalid_email","Invalid email address.",null())
+        } else if key == "default_ping_status" || key == "default_comment_status" {
+            issues.enum_input(args,key,["open","closed"])
+        } else { issues.str_input(args,key) }
+    }
+    issues
+}
+
+pub fn site_address(input: str) -> bool {
+    if !(input.starts_with("https://") || input.starts_with("http://")) || input.contains("\\") { return false }
+    if input.contains("?") || input.contains("#") || input.contains("\n") || input.contains("\r") { return false }
+    let url = std.url.parse(input) ?? return false
+    url.userinfo.is_empty() && !url.host.is_empty()
+}
+
+priv fn save_settings(args: Val) needs { Db } fails { DbError } {
+    begin_write()?
+    errdefer rollback_write()
+    for (key,option,kind,_,_) in site_settings() {
+        if !args.has(key) { continue }
+        if args.get(key).kind is .Null {
+            let _ = Db.query("DELETE FROM ${Db.prefix()}options WHERE option_name=?",[option.clone()])?
+            continue
+        }
+        let value = args.str_at(key)
+        if kind == "boolean" { value = if args.flag(key) { "1" } else { "0" } }
+        else if kind == "integer" {
+            let n = std.num.parse_i64(value.trim()) ?? 0
+            if key == "posts_per_page" && n == 0 { n = 1 }
+            if key == "start_of_week" && (n < 0 || n > 6) { n = 0 }
+            value = "$n"
+        } else if key == "url" { value = no_slash(value.trim()) }
+        else { value = strip_tags(value).trim() }
+        put_option(option,value)?
+    }
+    commit_write()?
+}
+
+pub fn rest_settings(req: Request) -> Rest needs { Db } fails { DbError } {
+    let allow = if req.can("manage_options") { "GET, POST, PUT, PATCH" } else { "" }
+    if req.bad_body { return bad_json().allowed(allow) }
+    let args = req.payload()
+    if !req.is_read() {
+        let issues = check_settings(args)
+        if issues.any() { return issues.response().allowed(allow) }
+    }
+    if !req.can("manage_options") { return rest_error(req.auth_status(),"rest_forbidden","Sorry, you are not allowed to do that.") }
+    if !req.is_read() {
+        if !Db.writable() { return rest_error(403,"rest_forbidden","This site is open for reading only.") }
+        if args.has("url") && !site_address(args.str_at("url").trim()) {
+            return rest_error(400,"rest_invalid_url","Invalid URL.").allowed(allow)
+        }
+        save_settings(args)?
+    }
+    rest_ok(read_settings()?).allowed(allow)
+}
+
+test "settings validate an entire update before writing and only touch registered options" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("bp-preferences")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let cfg = Config { sqlite:std.path.join(tmp.path(),"journal.sqlite"),prefix:"journal_",writable:true,url:"http://localhost:8080",demo_password:"test passphrase" }
+        prepare_demo(cfg)?
+        provide { SQLite(cfg) } {
+            let req = Request {method:.Patch,json:obj([("title",text("New heading")),("email",text("bad"))])}
+            assert rest_settings(req)?.status == 400
+            req.json.drop_key("email")
+            assert rest_settings(req)?.status == 401
+            req.identify(Site.load(cfg)?,1)?
+            req.json.put("posts_per_page",text("many"))
+            assert rest_settings(req)?.status == 400
+            assert read_settings()?.str_at("title") == "Estuary"
+            req.json.put("posts_per_page",uint(12))
+            req.json.put("use_smilies",boolean(false))
+            req.json.put("active_plugins",text("not an option"))
+            let updated = rest_settings(req)?
+            assert updated.status == 200
+            assert updated.data.get("posts_per_page").kind is .Int
+            assert !updated.data.get("use_smilies").truth()
+            assert !updated.data.has("active_plugins")
+            req.json = obj([("url",text("javascript:example"))])
+            assert rest_settings(req)?.status == 400
+        }
+        provide { SQLite(cfg) } {
+            let site = Site.load(cfg)?
+            assert site.name == "New heading"
+            assert site.option("posts_per_page") == "12"
+            assert site.option("active_plugins") == "a:0:{}"
+        }
+    }
+}

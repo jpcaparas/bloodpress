@@ -22,6 +22,7 @@ pub fn api_request(reg: Registry, site: Site, req: Request, route: str) -> Rest 
     if reg.routes[i].ns == "oembed/1.0" {
         if req.missing(["url"]) is .Some(e) { return e.allowed("GET") }
     }
+    if route == "/wp/v2/settings" { return rest_settings(req)? }
     if req.is_read() && editorial_permission(path,req) is .Some(denial) { return denial }
     if path.len() >= 3 && path[0] == "wp" && path[1] == "v2" {
         let id: Option<u64> = if path.len() == 4 && digits(path[3]) { .Some(number(path[3])) } else { .None }
