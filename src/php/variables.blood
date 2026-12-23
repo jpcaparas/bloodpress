@@ -70,6 +70,7 @@ pub fn Machine.variable_api(mut vm: Machine, name: str, args: Arguments) -> Opti
             let class=if a.kind is .Text { a.data.clone() } else { vm.class_name(a) }
             let _=vm.load_class(class)?
             let out=array()
+            class=vm.actual_class(class)
             for _ in 0..64 {
                 if class.is_empty() { break }
                 let lower=std.text.lower(class)
@@ -95,7 +96,7 @@ pub fn Machine.variable_api(mut vm: Machine, name: str, args: Arguments) -> Opti
                 a=Val {kind:.Object,data:class}
             }
             let expected=std.text.strip_prefix(target,"\\") ?? target.clone()
-            boolean(vm.is_a(a,expected) && (!sub || !vm.class_name(a).eq_ignore_ascii_case(expected)))
+            boolean(vm.is_a(a,expected) && (!sub || !vm.actual_class(vm.class_name(a)).eq_ignore_ascii_case(vm.actual_class(expected))))
         }
         "settype" => {
             let a=args.items.at(0)

@@ -113,3 +113,20 @@ test "binding a closure preserves captured variables and creates independent rec
         assert result.json()==r#"["first!","second!",true,false]"#
     }
 }
+
+test "class aliases share methods, identity and static property slots" {
+    provide { std.sys.Host, NoSite } {
+        let vm=Machine.new()
+        let output=vm.run_source(r#"<?php
+            class Paths {
+                public static $count=0;
+                public function add(){ return ++self::$count; }
+            }
+            $ok=class_alias(Paths::class,'Route');
+            $r=new Route;
+            Route::$count=6;
+            return [$ok,get_class($r),$r instanceof Paths,$r instanceof Route,$r->add(),Paths::$count,Route::$count,is_subclass_of('Route','Paths'),method_exists('Route','add')];
+        "#,"autoload.php")?
+        assert output.json()==r#"[true,"Paths",true,true,7,7,7,false,true]"#
+    }
+}

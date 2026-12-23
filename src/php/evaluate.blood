@@ -152,7 +152,8 @@ pub fn Machine.location(mut vm: Machine, id: u64) -> Location needs { Db, std.sy
         .StaticMember => {
             let class = vm.resolve_class(ins.kids[0])?
             let key = if ins.data=="indirect" { vm.eval(ins.kids[1])?.php_string() } else { vm.program.code[ins.kids[1]].data.clone() }
-            Location { cell:vm.static_cell("$class::$key") }
+            let _=vm.load_class(class)?
+            Location { cell:vm.static_cell("${vm.actual_class(class)}::$key") }
         }
         .Unary if ins.data == "&" => vm.location(ins.kids[0])?
         .Unary if ins.data == r#"$"# => {

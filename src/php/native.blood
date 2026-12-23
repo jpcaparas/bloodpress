@@ -114,6 +114,16 @@ pub fn Machine.builtin(mut vm: Machine, name: str, args: Arguments) -> Val needs
             let fn_name = std.text.lower(std.text.strip_prefix(a.data,"\\") ?? a.data.clone())
             boolean(vm.functions.contains(fn_name) || intrinsic(fn_name))
         }
+        "class_alias" => {
+            let source=std.text.strip_prefix(a.data,"\\") ?? a.data.clone()
+            let alias=std.text.lower(std.text.strip_prefix(b.data,"\\") ?? b.data.clone())
+            if alias.is_empty() || native_class(alias) || vm.classes.contains(alias) { return boolean(false) }
+            if args.items.items.len()<3 || args.items.at(2).truth() { let _=vm.load_class(source)? }
+            let entry=vm.classes.lookup(std.text.lower(source)) ?? return boolean(false)
+            vm.class_aliases.insert(alias.clone(),entry.name.clone())
+            vm.classes.insert(alias,entry)
+            boolean(true)
+        }
         "class_exists" | "interface_exists" | "trait_exists" | "enum_exists" => {
             let class = std.text.strip_prefix(a.data,"\\") ?? a.data.clone()
             if args.items.items.len()<2 || b.truth() { let _ = vm.load_class(class)? }

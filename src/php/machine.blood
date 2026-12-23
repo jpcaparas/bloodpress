@@ -62,6 +62,7 @@ pub struct Machine {
     classes: Map<str,PhpClass> = Map.new<str,PhpClass>()
     loaders: Vec<Val> = []
     loading: Vec<str> = []
+    class_aliases: Map<str,str> = Map.new<str,str>()
     aliases: Map<str,str> = Map.new<str,str>()
     included: Map<str,u64> = Map.new<str,u64>()
     output: str = ""
