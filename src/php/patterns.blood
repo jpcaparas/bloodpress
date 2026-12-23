@@ -1,0 +1,262 @@
+namespace bloodpress
+
+priv struct PhpMatch {
+    start: u64
+    end: u64
+    groups: Val
+}
+
+priv fn preg_quote(value: str, delimiter: str) -> str {
+    let out=""
+    for c in value.chars() {
+        let ch=std.text.from_scalar(c)
+        if c==0 { out.push("\\000"); continue }
+        if r#".\+*?[^]$(){}=!<>|:-#"#.contains(ch) || ch==delimiter { out.push("\\") }
+        out.push(ch)
+    }
+    out
+}
+
+priv fn delimited_pattern(source: str) -> Option<regex.PcreMatcher> {
+    let raw=source.trim()
+    if raw.len()<3 || raw.byte(0)>=128 || php_name_byte(raw.byte(0)) && raw.byte(0)!=95 { return .None }
+    let open=raw[0..1]
+    let close=match open { "("=>")", "{"=>"}", "["=>"]", "<"=>">", _=>open.clone() }
+    let last=std.text.rfind(raw,close) ?? return .None
+    if last==0 { return .None }
+    let flags=raw[last+1..raw.len()]
+    let pattern=raw[1..last].clone()
+    for c in flags.chars() {
+        if !"imsxADSUXJun \r\n".contains(std.text.from_scalar(c)) { return .None }
+    }
+    if flags.contains("A") { pattern="\\A(?:$pattern)" }
+    if flags.contains("D") && !flags.contains("m") && pattern.ends_with(r#"$"#) && !pattern.ends_with(r#"\$"#) {
+        pattern="${pattern[0..pattern.len()-1]}\\z"
+    }
+    if flags.contains("x") { pattern="(?x)$pattern" }
+    if flags.contains("U") { pattern="(?U)$pattern" }
+    let opts=regex.PcreOptions {case_insensitive:flags.contains("i"),multi_line:flags.contains("m"),dot_all:flags.contains("s")}
+    .Some(regex.compile_pcre_with(pattern,opts) ?? return .None)
+}
+
+priv fn Machine.pattern_index(mut vm: Machine, pattern: str) -> Option<u64> {
+    if vm.pattern_ids.lookup(pattern) is .Some(id) { return .Some(id) }
+    let re=delimited_pattern(pattern) ?? return .None
+    if vm.patterns.len()>=96 {
+        vm.pattern_ids=Map.new<str,u64>()
+        vm.patterns=[]
+    }
+    let id=vm.patterns.len()
+    vm.pattern_ids.insert(pattern.clone(),id)
+    vm.patterns.push(re)
+    .Some(id)
+}
+
+priv fn capture_value(value: Val, at: i64, offsets: bool) -> Val {
+    if offsets { arr([value.clone(),integer(at)]) } else { value.clone() }
+}
+
+priv fn Machine.capture_rows(mut vm: Machine, id: u64, subject: str, offset: u64, limit: i64, flags: i64, full: bool) -> Option<Vec<PhpMatch>> {
+    let result: Vec<PhpMatch> = []
+    let pos=offset
+    let bytes: u64=0
+    while pos<=subject.len() && (limit<0 || result.len().to_i64()<limit) {
+        if result.len()>=100000 || bytes>16777216 { vm.pattern_error=2; return .None }
+        let spans=vm.patterns[id].try_captures_at(subject,pos) ?? { vm.pattern_error=2; return .None }
+        let hits=spans ?? break
+        let span=hits[0] ?? break
+        let n=hits.len()
+        if !full && (flags&512)==0 {
+            while n>1 && hits[n-1].is_none() { n-=1 }
+        }
+        let values=array()
+        let names=vm.patterns[id].capture_names()
+        for i in 0..n {
+            let value=if (flags&512)!=0 { null() } else { text("") }
+            let index= -1i64
+            if hits[i] is .Some(item) {
+                if !subject.is_char_boundary(item.lo) || !subject.is_char_boundary(item.hi) { vm.pattern_error=4; return .None }
+                value=text(subject[item.lo..item.hi].clone())
+                index=item.lo.to_i64()
+                bytes+=item.hi-item.lo
+            }
+            let field=capture_value(value,index,(flags&256)!=0)
+            if i>0 && i<=names.len && !names[i-1].is_empty() { values.put(names[i-1],field.clone()) }
+            values.put("$i",field)
+        }
+        result.push(PhpMatch {start:span.lo,end:span.hi,groups:values})
+        pos=span.hi
+        if span.lo==span.hi {
+            pos+=1
+            while pos<subject.len() && !subject.is_char_boundary(pos) { pos+=1 }
+        }
+    }
+    .Some(result)
+}
+
+priv fn Machine.preg_match(mut vm: Machine, all: bool, args: Arguments) -> Val {
+    let pattern=args.items.at(0).php_string()
+    let id=vm.pattern_index(pattern) ?? { vm.pattern_error=1; return boolean(false) }
+    let s=args.items.at(1).php_string()
+    let flags=args.items.at(3).int()
+    let start=php_range(s.len(),args.items.at(4).int(),null()).0
+    let columns=all && (flags&2)==0
+    let rows=vm.capture_rows(id,s,start,if all { -1i64 } else { 1i64 },flags,columns) ?? return boolean(false)
+    let matches=array()
+    if columns {
+        let names=vm.patterns[id].capture_names()
+        for i in 0..names.len+1 {
+            let group=array()
+            for row in rows { group.push(row.groups.get("$i")) }
+            if i>0 && !names[i-1].is_empty() { matches.put(names[i-1],group.clone()) }
+            matches.put("$i",group)
+        }
+    } else if all {
+        for row in rows { matches.push(row.groups.clone()) }
+    } else if !rows.is_empty() { matches=rows[0].groups.clone() }
+    vm.return_arg(args,2,matches)
+    uint(rows.len())
+}
+
+priv fn replacement_text(template: str, groups: Val) -> str {
+    let out=""
+    let i: u64=0
+    while i<template.len() {
+        let first=i
+        while i<template.len() && template.byte(i)!=36 && template.byte(i)!=92 { i+=1 }
+        out.push(template[first..i])
+        if i==template.len() { break }
+        let mark=i
+        i+=1
+        if template.byte(mark)==92 && i<template.len() && (template.byte(i)==92 || template.byte(i)==36) {
+            out.push(template[i..i+1])
+            i+=1
+            continue
+        }
+        let brace=template.byte(mark)==36 && i<template.len() && template.byte(i)==123
+        if brace { i+=1 }
+        let start=i
+        while i<template.len() && i-start<2 && std.text.is_ascii_digit(template.byte(i)) { i+=1 }
+        if start<i && (!brace || (i<template.len() && template.byte(i)==125)) {
+            let group=number(template[start..i])
+            out.push(groups.str_at("$group"))
+            if brace { i+=1 }
+        } else { out.push(template[mark..i]) }
+    }
+    out
+}
+
+priv fn Machine.preg_replace(mut vm: Machine, name: str, args: Arguments) -> Val needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+    let patterns=args.items.at(0).php_array()
+    let replacement=args.items.at(1)
+    let source=args.items.at(2)
+    let subjects=if source.kind is .Array { source.clone() } else { arr([source.clone()]) }
+    let limit=if args.items.items.len()<4 { -1i64 } else { args.items.at(3).int() }
+    let callback=name=="preg_replace_callback"
+    let count: u64=0
+    let result=array()
+    for i in 0..subjects.items.len() {
+        let s=subjects.items[i].php_string()
+        let before=count
+        for j in 0..patterns.items.len() {
+            let pattern=patterns.items[j].php_string()
+            let id=vm.pattern_index(pattern) ?? { vm.pattern_error=1; return null() }
+            let rows=vm.capture_rows(id,s,0,limit,if callback { args.items.at(5).int() } else { 0i64 },false) ?? return null()
+            if rows.is_empty() { continue }
+            let template=if replacement.kind is .Array && !callback { replacement.at(j).php_string() } else { replacement.php_string() }
+            let out=""
+            let at: u64=0
+            for row in rows {
+                out.push(s[at..row.start])
+                if callback { out.push(vm.invoke(replacement,arr([row.groups.clone()]))?.php_string()) }
+                else { out.push(replacement_text(template,row.groups)) }
+                if out.len()>16777216 { fail vm.error("Replacement exceeds string limit") }
+                at=row.end
+                count+=1
+            }
+            out.push(s[at..s.len()])
+            s=out
+        }
+        if name!="preg_filter" || before!=count { result.put(subjects.keys[i],text(s)) }
+    }
+    vm.return_arg(args,4,uint(count))
+    if source.kind is .Array { result } else { result.at(0) }
+}
+
+priv fn Machine.preg_split(mut vm: Machine, args: Val) -> Val {
+    let pattern=args.at(0).php_string()
+    let id=vm.pattern_index(pattern) ?? { vm.pattern_error=1; return boolean(false) }
+    let s=args.at(1).php_string()
+    let max=args.at(2).int()
+    let flags=args.at(3).int()
+    let skip=(flags&1)!=0
+    let offsets=(flags&4)!=0
+    let rows=vm.capture_rows(id,s,0,-1,256,false) ?? return boolean(false)
+    let out=array()
+    let at: u64=0
+    let pieces: i64=0
+    for row in rows {
+        if max>0 && pieces>=max-1 { break }
+        if !skip || at!=row.start {
+            out.push(capture_value(text(s[at..row.start].clone()),at.to_i64(),offsets))
+            pieces+=1
+        }
+        if (flags&2)!=0 {
+            for j in 1..row.groups.keys.len() {
+                if !is_integer(row.groups.keys[j]) { continue }
+                let pair=row.groups.at(j)
+                if skip && pair.at(0).data.is_empty() { continue }
+                out.push(if offsets { pair.clone() } else { pair.at(0) })
+            }
+        }
+        at=row.end
+    }
+    if !skip || at!=s.len() { out.push(capture_value(text(s[at..s.len()].clone()),at.to_i64(),offsets)) }
+    out
+}
+
+pub fn Machine.pattern_api(mut vm: Machine, name: str, args: Arguments) -> Option<Val> needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+    if !name.starts_with("preg_") { return .None }
+    if name=="preg_last_error" { return .Some(uint(vm.pattern_error)) }
+    if name=="preg_last_error_msg" {
+        let msg=match vm.pattern_error { 0=>"No error", 2=>"Backtrack limit exhausted", 4=>"Malformed UTF-8 characters", _=>"Internal error" }
+        return .Some(text(msg))
+    }
+    vm.pattern_error=0
+    let result=match name {
+        "preg_match" | "preg_match_all" => vm.preg_match(name=="preg_match_all",args)
+        "preg_replace" | "preg_replace_callback" | "preg_filter" => vm.preg_replace(name,args)?
+        "preg_quote" => text(preg_quote(args.items.at(0).php_string(),args.items.at(1).php_string()))
+        "preg_split" => vm.preg_split(args.items)
+        "preg_grep" => {
+            let id=vm.pattern_index(args.items.at(0).php_string()) ?? { vm.pattern_error=1; return .Some(boolean(false)) }
+            let values=args.items.at(1)
+            let invert=(args.items.at(2).int()&1)!=0
+            let out=array()
+            for i in 0..values.items.len() {
+                let matched=vm.patterns[id].try_is_match(values.items[i].php_string()) ?? { vm.pattern_error=2; return .Some(boolean(false)) }
+                if invert!=matched { out.put(values.keys[i],values.at(i)) }
+            }
+            out
+        }
+        _ => return .None
+    }
+    .Some(result)
+}
+
+test "PCRE named and offset captures, callback replacement, lookbehind and splitting" {
+    provide { std.sys.Host, NoSite } {
+        let vm=Machine.new()
+        let output=vm.run_source(r#"<?php
+            $n=preg_match('/^(?<prefix>[a-z]+)(?:-([0-9]+))?$/iD','Tea',$parts,PREG_UNMATCHED_AS_NULL);
+            $all=preg_match_all('#(a)(b)?#','abab a',$sets,PREG_SET_ORDER|PREG_OFFSET_CAPTURE);
+            $replaced=preg_replace('/(?<!^)[A-Z]/','-$0','LeafPressTest',-1,$count);
+            $callback=preg_replace_callback('/\d+/',fn($row)=>$row[0]+1,'item 9, 20');
+            return [$n,$parts['prefix'],$parts[2],$all,$sets,$replaced,$count,$callback,
+                preg_replace('/([a-z])-(\d+)/','${2}-$1','b-21'),
+                preg_split('/([,;])/',',a,b;c',-1,PREG_SPLIT_NO_EMPTY|PREG_SPLIT_DELIM_CAPTURE),
+                preg_quote('(/a.).','/'),preg_last_error()];
+        "#,"patterns.php")?
+        assert output.json()==r#"[1,"Tea",null,3,[[["ab",0],["a",0],["b",1]],[["ab",2],["a",2],["b",3]],[["a",5],["a",5]]],"Leaf-Press-Test",2,"item 10, 21","21-b",[",","a",",","b",";","c"],"\\(\\/a\\.\\)\\.",0]"#
+    }
+}

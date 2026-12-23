@@ -50,6 +50,9 @@ pub struct Machine {
     generators: Vec<PhpGenerator> = []
     generator_ids: Map<u64,u64> = Map.new<u64,u64>()
     cells: Vec<Val> = []
+    patterns: Vec<regex.PcreMatcher> = []
+    pattern_ids: Map<str,u64> = Map.new<str,u64>()
+    pattern_error: u64 = 0
     array_positions: Map<u64,i64> = Map.new<u64,i64>()
     statics: Map<str,u64> = Map.new<str,u64>()
     constants: Val = array()
