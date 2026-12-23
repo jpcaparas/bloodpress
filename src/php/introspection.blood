@@ -17,6 +17,8 @@ pub fn native_class(name: str) -> bool {
 /// Keep in sync with the native PHP and site dispatchers.
 pub fn intrinsic(name: str) -> bool {
     match name {
+        "wp_is_valid_utf8" | "wp_scrub_utf8" => true
+        "memory_get_usage" | "memory_get_peak_usage" => true
         "wp_filesystem" | "request_filesystem_credentials" | "get_filesystem_method" | "chmod" => true
         "wp_trigger_error" => true
         "get_theme_root" | "get_theme_root_uri" => true

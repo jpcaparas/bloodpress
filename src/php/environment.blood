@@ -46,9 +46,25 @@ pub fn Machine.runtime_constants(mut vm: Machine) {
         ("memory_limit",text("-1")),("date.timezone",text("UTC"))]))
 }
 
-pub fn Machine.runtime_api(mut vm: Machine, name: str, args: Val) -> Option<Val> needs { std.sys.Clock } {
+/// Read only the requested field, in KiB, from the current Linux process.
+priv fn process_memory(peak: bool) -> u64 needs { std.sys.Fs } {
+    let raw=std.sys.Fs.read_text("/proc/self/status") ?? return 0
+    let key=if peak { "VmHWM:" } else { "VmRSS:" }
+    for line in raw.split("\n") {
+        if !line.starts_with(key) { continue }
+        let value=line[key.len()..].trim().replace("kB","").trim()
+        return number(value)*1024
+    }
+    0
+}
+
+pub fn Machine.runtime_api(mut vm: Machine, name: str, args: Val) -> Option<Val> needs { std.sys.Clock, std.sys.Fs } {
     let key = args.at(0).php_string()
     let result = match name {
+        // The host reports process RSS and its high-water mark. The
+        // interpreter shares the CMS heap and has no separate allocator.
+        "memory_get_usage" => uint(process_memory(false))
+        "memory_get_peak_usage" => uint(process_memory(true))
         "phpversion" => {
             if key.is_empty() || php_extension(key) { vm.constants.get("PHP_VERSION") } else { boolean(false) }
         }

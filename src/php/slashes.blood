@@ -153,10 +153,11 @@ pub fn Machine.escaping_api(mut vm: Machine, name: str, args: Val) -> Option<Val
             for i in 0..value.len() { if chars.contains(value[i]) { return .Some(php_bytes(value.view_of()[i..value.len()])) } }
             boolean(false)
         }
-        "wp_check_invalid_utf8" => {
+        "wp_is_valid_utf8" => boolean(!(args.at(0).kind is .Bytes))
+        "wp_check_invalid_utf8" | "wp_scrub_utf8" => {
             let a=args.at(0)
             if !(a.kind is .Bytes) { text(a.php_string()) }
-            else if !args.at(1).truth() { text("") }
+            else if name=="wp_check_invalid_utf8" && !args.at(1).truth() { text("") }
             else { let raw=a.binary(); text(std.text.from_utf8_lossy(raw.view_of())) }
         }
         "esc_js" => {
