@@ -54,7 +54,7 @@ pub fn Machine.unregister_loader(mut vm: Machine, callback: Val) -> bool {
 }
 
 pub fn Machine.implements_method(vm: Machine, class: str, method: str) -> bool {
-    if vm.functions.contains(vm.method_name(class,method)) { return true }
+    if vm.functions.contains(vm.method_name(class,method)) || rewrite_method_known(class,method) { return true }
     list_method_name(method) && vm.is_a(Val {kind:.Object,data:class.clone()},"WP_List_Table")
 }
 

@@ -9,6 +9,7 @@ pub fn intrinsic_interface(name: str) -> bool {
 
 pub fn native_class(name: str) -> bool {
     match std.text.lower(name) {
+        "wp" | "wp_rewrite" => true
         "datetime" | "datetimeimmutable" | "datetimezone" => true
         "arrayiterator" | "arrayobject" | "wpdb" | "closure" | "generator" | "stdclass" | "exception" | "runtimeexception" | "wp_error" | "wp_role" | "wp_roles" | "wp_post_type" | "wp_taxonomy" | "wp_screen" | "wp_block_type" | "wp_filesystem_base" | "wp_filesystem_direct" | "wp_query" | "wp_user" | "wp_post" | "wp_term" | "wp_comment" | "wp_image_editor" | "wp_rest_controller" | "wp_rest_response" | "wp_rest_server" | "wp_rest_request" | "wp_admin_bar" | "wp_widget" | "wp_widget_factory" | "wp_http" | "wp_http_response" => true
         _ => intrinsic_interface(name) || !exception_parent(name).is_empty()
@@ -18,6 +19,8 @@ pub fn native_class(name: str) -> bool {
 /// Keep in sync with the native PHP and site dispatchers.
 pub fn intrinsic(name: str) -> bool {
     match name {
+        "add_rewrite_rule" | "add_rewrite_tag" | "remove_rewrite_tag" | "add_rewrite_endpoint" => true
+        "add_permastruct" | "remove_permastruct" | "flush_rewrite_rules" | "user_trailingslashit" => true
         "gzencode" | "gzdecode" | "gzcompress" | "gzuncompress" => true
         "gzdeflate" | "gzinflate" | "zlib_encode" | "zlib_decode" => true
         "umask" => true

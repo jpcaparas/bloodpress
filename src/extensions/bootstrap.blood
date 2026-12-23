@@ -70,6 +70,7 @@ pub fn Machine.for_site(site: Site, req: Request, cfg: Config) -> Machine {
     let cache=vm.instance("WP_Object_Cache",obj([("cache_hits",uint(0)),("cache_misses",uint(0))]))
     vm.store_global("wp_object_cache",cache)
     vm.store_global("table_prefix",text(cfg.prefix))
+    vm.setup_rewrites()
     let main=vm.instance("WP_Query",query_properties())
     vm.store_global("wp_query",main.clone())
     vm.store_global("wp_the_query",main)

@@ -1,0 +1,208 @@
+namespace bloodpress
+
+priv fn query_capture(n: u64) -> str {
+    let prefix=r#"$matches"#
+    "$prefix[$n]"
+}
+
+priv fn endpoint_rules(mut rules: Val, fields: Val, mask: i64, base: str, target: str, n: u64) {
+    for ep in fields.get("endpoints").items {
+        if (ep.at(0).int()&mask)==0 { continue }
+        let name=ep.at(1).php_string()
+        if name.is_empty() { continue }
+        let param=ep.at(2)
+        let query=target.clone()
+        if param.truth() {
+            if !query.ends_with("?") { query.push("&") }
+            query.push("${param.php_string()}=${query_capture(n+1)}")
+        }
+        let pattern=if base.is_empty() { "" } else { "$base/" }
+        pattern.push("$name(?:/(.*))?/?$")
+        rules.put(pattern,text(query))
+    }
+}
+
+pub fn structure_rules(fields: Val, structure: str, mask: i64) -> Val {
+    let result=array()
+    let codes=fields.get("rewritecode")
+    let capture=fields.get("rewritereplace")
+    let targets=fields.get("queryreplace")
+    let parts=std.text.trim_matches(structure,"/").split("%")
+    let pattern=""
+    let query="${fields.str_at("index")}?"
+    let n: u64=0
+    for i in 0..parts.len() {
+        if i%2==0 { pattern.push(parts[i]); continue }
+        let tag="%${parts[i]}%"
+        let found=false
+        for k in 0..codes.items.len() {
+            if codes.items[k].data!=tag { continue }
+            found=true
+            pattern.push(capture.items[k].data)
+            if n!=0 { query.push("&") }
+            n+=1
+            query.push(targets.items[k].data)
+            query.push(query_capture(n))
+            break
+        }
+        if !found { return result }
+    }
+    if pattern.is_empty() { return result }
+    endpoint_rules(mut result,fields,mask,pattern,query,n)
+    let page=fields.str_at("pagination_base")
+    let sep=if n>0 { "&" } else { "" }
+    result.put("$pattern/$page/?([0-9]{1,})/?$",text("$query${sep}paged=${query_capture(n+1)}"))
+    result.put("$pattern/?$",text(query))
+    result
+}
+
+pub fn Machine.collect_rules(mut vm: Machine, rewrite: Val) -> Val needs { PhpHost } fails { PhpError } {
+    let id=number(rewrite.data)
+    let groups=array()
+    groups.push(vm.cells[id].get("extra_rules_top"))
+    let endpoints=array()
+    endpoint_rules(mut endpoints,vm.cells[id],64,"","index.php?",0)
+    groups.push(endpoints)
+    let structs=vm.cells[id].get("extra_permastructs")
+    for name in structs.keys {
+        let settings=structs.get(name)
+        let rules=structure_rules(vm.cells[id],settings.str_at("struct"),settings.get("ep_mask").int())
+        groups.push(vm.apply("${name}_rewrite_rules",arr([rules]),true)?)
+    }
+    let rule_sets=[("post_rewrite_rules","permalink_structure",1i64),("page_rewrite_rules","page",4096i64)]
+    for (hook,key,mask) in rule_sets {
+        let needed=vm.has_hook(hook,null()).truth()
+        for endpoint in vm.cells[id].get("endpoints").items { if (endpoint.at(0).int()&mask)!=0 { needed=true } }
+        if !needed { continue }
+        let structure=if key=="page" { "%pagename%" } else { vm.cells[id].str_at(key) }
+        let routes=structure_rules(vm.cells[id],structure,mask)
+        let built_in=structure_rules(vm.cells[id],structure,0)
+        // Leave standard post/page lookups to the native query unless a
+        // filter or endpoint has actually contributed a route.
+        let extra=vm.apply(hook,arr([routes.clone()]),true)?
+        for k in built_in.keys {
+            if extra.str_at(k)==built_in.str_at(k) { extra.drop_key(k) }
+        }
+        groups.push(extra)
+    }
+    groups.push(vm.cells[id].get("extra_rules"))
+    vm.cells[id].put("rules",merge_arrays(groups,true))
+    let _=vm.apply("generate_rewrite_rules",arr([rewrite.clone()]),false)?
+    let combined=vm.cells[id].get("rules")
+    let filtered=vm.apply("rewrite_rules_array",arr([combined]),true)?
+    vm.cells[id].put("rules",filtered.clone())
+    filtered
+}
+
+/// Substitute only capture placeholders, never PHP expressions. Decode
+/// the query pairs first so a capture cannot inject another variable.
+priv fn expand_capture(source: str, groups: Val) -> str {
+    let result=""
+    let parts=source.split(r#"$matches["#)
+    result.push(parts[0])
+    for i in 1..parts.len() {
+        let part=parts[i]
+        let end=part.find("]") ?? part.len()
+        if end==part.len() || !digits(part[0..end]) {
+            result.push(r#"$matches["#)
+            result.push(part)
+            continue
+        }
+        result.push(groups.str_at(part[0..end]))
+        result.push(part[end+1..])
+    }
+    result
+}
+
+priv fn Machine.match_rule(mut vm: Machine, wp: u64, path: str, rules: Val) -> Val {
+    for i in 0..rules.keys.len() {
+        let expression=rules.keys[i]
+        let target=rules.items[i].php_string()
+        let pos=target.find("?") ?? continue
+        if target[0..pos]!="index.php" { continue }
+        let pattern=vm.pattern_index("~$expression~A") ?? continue
+        let rows=vm.capture_rows(pattern,path,0,1,0,false) ?? continue
+        if rows.is_empty() && path.contains("%") { rows=vm.capture_rows(pattern,url_value(path),0,1,0,false) ?? continue }
+        if rows.is_empty() { continue }
+        let matched=array()
+        for (key,value) in http.Form.parse(target[pos+1..]) {
+            if !key.is_empty() { matched.put(key,text(expand_capture(value,rows[0].groups))) }
+        }
+        vm.cells[wp].put("matched_rule",text(expression))
+        vm.cells[wp].put("matched_query",text(php_query_string(matched,"","&",true)))
+        return matched
+    }
+    array()
+}
+
+pub fn Machine.parse_front_request(mut vm: Machine) -> bool needs { PhpHost } fails { PhpError } {
+    let wp=vm.get_global("wp")
+    let rewrite=vm.get_global("wp_rewrite")
+    if !(wp.kind is .Handle) || !(rewrite.kind is .Handle) { return false }
+    let id=number(wp.data)
+    let path=std.text.trim_matches(vm.req.path,"/")
+    vm.cells[id].put("request",text(path))
+    vm.cells[id].put("did_permalink",boolean(!vm.site.pattern.is_empty()))
+    let registered=vm.collect_rules(rewrite)?
+    let rules=vm.apply("option_rewrite_rules",arr([registered,text("rewrite_rules")]),true)?
+    let matched=vm.match_rule(id,path,rules)
+    let names=vm.cells[id].get("public_query_vars")
+    let public=vm.apply("query_vars",arr([names]),true)?
+    vm.cells[id].put("public_query_vars",public.clone())
+    let vars=array()
+    let given=vm.req.payload()
+    for key in public.items {
+        if given.has(key.data) { vars.put(key.data,given.get(key.data)) }
+        else if matched.has(key.data) { vars.put(key.data,matched.get(key.data)) }
+    }
+    vars=vm.apply("request",arr([vars]),true)?
+    vm.cells[id].put("query_vars",vars)
+    let _=vm.apply("parse_request",arr([wp.clone()]),false)?
+    let values=vm.cells[id].get("query_vars")
+    let _=vm.wp_method(wp,"build_query_string",array())?
+    for key in values.keys {
+        let value=values.get(key)
+        if !(value.kind is .Array | .Object | .Handle) && (!vm.req.has(key) || vm.req.get(key)!=value.php_string()) {
+            vm.req.params.push((key.clone(),value.php_string()))
+        }
+    }
+    !matched.keys.is_empty()
+}
+
+test "Public rewrites preserve rule order, explicit query input and request filter changes" {
+    provide { std.sys.Host, NoSite } {
+        let site=Site {pattern:"/index.php/%postname%/"}
+        let vm=Machine.for_site(site,Request {path:"/read/tea&milk/",params:[("paged","8")]},Config {})
+        let api=vm.run_source(r#"<?php
+            global $wp_rewrite;
+            add_rewrite_tag('%flavour%', '([^/]+)');
+            add_rewrite_rule('read/.*','index.php?flavour=other');
+            add_rewrite_rule('^read/([^/]+)/?$','index.php?flavour=$matches[1]&paged=2&internal=yes','top');
+            add_filter("request",function($vars){$vars['page_id']=3;return $vars;});
+            add_action('parse_request',function($wp){$wp->set_query_var('stamp',$wp->request);});
+            return [$wp_rewrite->using_index_permalinks(),$wp_rewrite->using_permalinks(),user_trailingslashit("news")];
+        "#,"routes.php")?
+        assert api.json()==r#"[true,true,"news/"]"#
+        assert vm.parse_front_request()?
+        assert vm.req.get("flavour")=="tea&milk"
+        assert !vm.req.has("milk") && !vm.req.has("internal")
+        assert vm.req.get("paged")=="8" && vm.req.get("page_id")=="3"
+        assert vm.req.get("stamp")=="read/tea&milk"
+        assert vm.deref(vm.get_global("wp")).str_at("matched_query")=="flavour=tea%26milk&paged=2&internal=yes"
+    }
+}
+
+test "Custom structures and endpoints share query variables with the main loop" {
+    provide { std.sys.Host, NoSite } {
+        let vm=Machine.for_site(Site {pattern:"/%postname%/"},Request {path:"/shelf/paper/notes/blue/"},Config {})
+        let _=vm.run_source(r#"<?php
+            add_rewrite_tag('%edition%','([a-z]+)');
+            add_permastruct('book','shelf/%edition%',['ep_mask'=>EP_PERMALINK]);
+            add_rewrite_endpoint('notes', EP_PERMALINK);
+        "#,"books.php")?
+        assert vm.parse_front_request()?
+        vm.prepare_loop()
+        let result=vm.run_source(r#"<?php return [get_query_var("edition"),get_query_var("notes"),$wp->request];"#,"loop.php")?
+        assert result.json()==r#"["paper","blue","shelf/paper/notes/blue"]"#
+    }
+}

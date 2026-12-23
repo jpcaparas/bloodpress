@@ -4,6 +4,8 @@ pub fn Machine.construct_native(mut vm: Machine, name: str, args: Val) -> Option
     let props = object()
     match std.text.lower(name) {
         "arrayiterator" | "arrayobject" => props=array_container_fields(args)
+        "wp" => props=wp_fields()
+        "wp_rewrite" => props=rewrite_fields(vm.site)
         "wp_admin_bar" => props=obj([("nodes",array())])
         "wp_http" => ()
         "wp_widget_factory" => props=obj([("widgets",array())])
@@ -33,6 +35,8 @@ pub fn Machine.native_method(mut vm: Machine, receiver: Val, class: str, method:
     let key = std.text.lower(method)
     if class.eq_ignore_ascii_case("WP_Filesystem_Direct") { return vm.direct_files(key,args)? }
     if container_class(class) { return vm.container_method(receiver,key,args)? }
+    if class.eq_ignore_ascii_case("WP_Rewrite") { return vm.rewrite_method(receiver,key,args)? }
+    if class.eq_ignore_ascii_case("WP") { return vm.wp_method(receiver,key,args)? }
     if class.eq_ignore_ascii_case("WP_Query") { return vm.query_method(receiver,key,args)? }
     if class.eq_ignore_ascii_case("wpdb") { return vm.database_method(receiver,key,args)? }
     let object = vm.deref(receiver)

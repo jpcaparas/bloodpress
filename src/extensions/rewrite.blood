@@ -1,0 +1,259 @@
+namespace bloodpress
+
+pub fn wp_fields() -> Val {
+    let names="m p posts w cat withcomments withoutcomments s search exact sentence calendar page paged more tb pb author order orderby year monthnum day hour minute second name category_name tag feed author_name pagename page_id error attachment attachment_id subpost subpost_id preview robots favicon taxonomy term cpage post_type embed random post_format rest_route sitemap sitemap-subtype"
+    obj([("public_query_vars",strings(names.split(" "))),("private_query_vars",array()),("query_vars",array()),
+        ("extra_query_vars",array()),("query_string",text("")),("request",text("")),("matched_rule",text("")),
+        ("matched_query",text("")),("did_permalink",boolean(false))])
+}
+
+pub fn rewrite_fields(site: Site) -> Val {
+    let pattern=site.pattern
+    let indexed=std.text.trim_matches(pattern,"/").starts_with("index.php")
+    let front=pattern.split("%")[0].clone()
+    let first=std.text.strip_prefix(pattern,front) ?? ""
+    let verbose=first.starts_with("%postname%") || first.starts_with("%category%") || first.starts_with("%tag%") || first.starts_with("%author%")
+    let props=obj([("index",text("index.php")),("permalink_structure",text(pattern)),
+        ("front",text(front)),("root",text(if indexed { "index.php/" } else { "" })),
+        ("use_trailing_slashes",boolean(pattern.ends_with("/"))),("use_verbose_page_rules",boolean(verbose)),
+        ("pagination_base",text("page")),("comments_pagination_base",text("comment-page")),
+        ("feed_base",text("feed")),("author_base",text("author")),("search_base",text("search")),
+        ("comments_base",text("comments")),("feeds",strings(["feed","rdf","rss","rss2","atom"])),
+        ("matches",text("")),("rules",array()),("extra_rules",array()),("extra_rules_top",array()),
+        ("non_wp_rules",array()),("extra_permastructs",array()),("endpoints",array())])
+    let tags=array()
+    let matches=array()
+    let queries=array()
+    for (key,expr,param) in [("year","([0-9]{4})","year"),("monthnum","([0-9]{1,2})","monthnum"),("day","([0-9]{1,2})","day"),
+        ("hour","([0-9]{1,2})","hour"),("minute","([0-9]{1,2})","minute"),("second","([0-9]{1,2})","second"),
+        ("postname","([^/]+)","name"),("post_id","([0-9]+)","p"),("author","([^/]+)","author_name"),
+        ("category","(.+?)","category_name"),("post_tag","([^/]+)","tag"),("search","(.+)","s"),("pagename","(.?.+?)","pagename")] {
+        tags.push(text("%$key%"))
+        matches.push(text(expr))
+        queries.push(text("$param="))
+    }
+    props.put("rewritecode",tags)
+    props.put("rewritereplace",matches)
+    props.put("queryreplace",queries)
+    props
+}
+
+pub fn Machine.setup_rewrites(mut vm: Machine) {
+    let wp=vm.instance("WP",wp_fields())
+    let rewrite=vm.instance("WP_Rewrite",rewrite_fields(vm.site))
+    vm.store_global("wp",wp)
+    vm.store_global("wp_rewrite",rewrite)
+    for (key,mask) in [("NONE",0u64),("PERMALINK",1),("ATTACHMENT",2),("DATE",4),("YEAR",8),("MONTH",16),
+        ("DAY",32),("ROOT",64),("COMMENTS",128),("SEARCH",256),("CATEGORIES",512),("TAGS",1024),("AUTHORS",2048),
+        ("PAGES",4096),("ALL_ARCHIVES",3644),("ALL",8191)] { vm.constants.put("EP_$key",uint(mask)) }
+}
+
+
+pub fn rewrite_method_known(class: str, method: str) -> bool {
+    if class.eq_ignore_ascii_case("WP") {
+        return match std.text.lower(method) {
+            "add_query_var" | "remove_query_var" | "set_query_var" | "build_query_string" => true
+            _ => false
+        }
+    }
+    if !class.eq_ignore_ascii_case("WP_Rewrite") { return false }
+    match std.text.lower(method) {
+        "using_permalinks" | "using_index_permalinks" | "using_mod_rewrite_permalinks" | "preg_index" |
+        "add_rule" | "add_external_rule" | "add_rewrite_tag" | "remove_rewrite_tag" | "add_endpoint" |
+        "add_permastruct" | "remove_permastruct" | "get_extra_permastruct" | "get_page_permastruct" |
+        "get_category_permastruct" | "get_tag_permastruct" | "get_date_permastruct" | "get_year_permastruct" |
+        "get_month_permastruct" | "get_author_permastruct" | "get_search_permastruct" | "get_feed_permastruct" |
+        "get_comment_feed_permastruct" | "wp_rewrite_rules" | "rewrite_rules" | "flush_rules" |
+        "generate_rewrite_rules" | "generate_rewrite_rule" => true
+        _ => false
+    }
+}
+
+priv fn Machine.query_var(mut vm: Machine, id: u64, key: str, remove: bool) {
+    let items=vm.cells[id].get("public_query_vars")
+    let result=array()
+    for entry in items.items {
+        if entry.data==key { if !remove { return }; continue }
+        result.push(entry.clone())
+    }
+    if !remove { result.push(text(key)) }
+    vm.cells[id].put("public_query_vars",result)
+}
+
+pub fn Machine.wp_method(mut vm: Machine, receiver: Val, key: str, args: Val) -> Val fails { PhpError } {
+    let id=number(receiver.data)
+    let arg=args.at(0).php_string()
+    match key {
+        "add_query_var" | "remove_query_var" => vm.query_var(id,arg,key=="remove_query_var")
+        "set_query_var" => {
+            let vars=vm.cells[id].get("query_vars")
+            vars.put(arg,args.at(1))
+            vm.cells[id].put("query_vars",vars)
+        }
+        "build_query_string" => {
+            let query=php_query_string(vm.cells[id].get("query_vars"),"","&",true)
+            vm.cells[id].put("query_string",text(query))
+        }
+        _ => fail vm.error("Unknown method WP::$key")
+    }
+    null()
+}
+
+priv fn query_template(index: str, input: Val) -> str {
+    if !(input.kind is .Array) { return input.php_string() }
+    let query=php_query_string(input,"","&",true).replace("%24","$").replace("%5B","[").replace("%5D","]")
+    "$index?$query"
+}
+
+priv fn Machine.tag_rule(mut vm: Machine, id: u64, args: Val, remove: bool) {
+    let tag=args.at(0).php_string()
+    if tag.len()<3 || !tag.starts_with("%") || !tag.ends_with("%") { return }
+    let query=args.at(2).php_string()
+    if query.is_empty() && !remove {
+        let key=tag[1..tag.len()-1].clone()
+        let wp=vm.get_global("wp")
+        if wp.kind is .Handle { vm.query_var(number(wp.data),key,false) }
+        query="$key="
+    }
+    let tags=vm.cells[id].get("rewritecode")
+    let values=[("rewritecode",tag.clone()),("rewritereplace",args.at(1).php_string()),("queryreplace",query)]
+    for (name,replacement) in values {
+        let old=vm.cells[id].get(name)
+        let fresh=array()
+        let found=false
+        for i in 0..tags.items.len() {
+            if tags.items[i].data==tag {
+                found=true
+                if !remove { fresh.push(text(replacement)) }
+            } else { fresh.push(old.at(i)) }
+        }
+        if !found && !remove { fresh.push(text(replacement)) }
+        vm.cells[id].put(name,fresh)
+    }
+}
+
+
+priv fn Machine.add_early_rule(mut vm: Machine, id: u64, args: Val, external: bool) {
+    let pattern=args.at(0).php_string()
+    let index=vm.cells[id].str_at("index")
+    let target=query_template(index,args.at(1))
+    let collection=if external || !target.starts_with("$index?") { "non_wp_rules" }
+        else if args.at(2).data=="top" { "extra_rules_top" } else { "extra_rules" }
+    let rules=vm.cells[id].get(collection)
+    rules.put(pattern,text(target))
+    vm.cells[id].put(collection,rules)
+}
+
+priv fn Machine.add_structure(mut vm: Machine, id: u64, name: str, args: Val) {
+    let group=vm.cells[id].get("extra_permastructs")
+    let key=args.at(0).php_string()
+    if name=="remove_permastruct" { group.drop_key(key) }
+    else {
+        let options=args.at(2)
+        if !(options.kind is .Array) { options=obj([("with_front",boolean(args.items.len()<3 || options.truth())),("ep_mask",args.at(3))]).php_array() }
+        let prefix=if options.has("with_front") && !options.get("with_front").truth() { "root" } else { "front" }
+        let structure=vm.cells[id].str_at(prefix)
+        structure.push(args.at(1).php_string())
+        options.put("struct",text(structure))
+        group.put(key,options)
+    }
+    vm.cells[id].put("extra_permastructs",group)
+}
+
+
+priv fn rewrite_structure(site: Site, fields: Val, method: str, arg: str) -> Val {
+    let front=fields.str_at("front")
+    let root=fields.str_at("root")
+    if method=="get_extra_permastruct" {
+        let named=fields.get("extra_permastructs").get(arg)
+        if named.has("struct") { return named.get("struct") }
+        if arg=="category" { return text("$front${category_base(site,"category")}/%category%") }
+        if arg=="post_tag" { return text("$front${category_base(site,"post_tag")}/%post_tag%") }
+        return boolean(false)
+    }
+    if fields.str_at("permalink_structure").is_empty() { return boolean(false) }
+    let unit=match method {
+        "get_category_permastruct" => "$front${category_base(site,"category")}/%category%"
+        "get_tag_permastruct" => "$front${category_base(site,"post_tag")}/%post_tag%"
+        "get_date_permastruct" => "${front}%year%/%monthnum%/%day%"
+        "get_month_permastruct" => "${front}%year%/%monthnum%/"
+        "get_year_permastruct" => "${front}%year%/"
+        "get_author_permastruct" => "$front${fields.str_at("author_base")}/%author%"
+        "get_search_permastruct" => "$root${fields.str_at("search_base")}/%search%"
+        "get_page_permastruct" => "${root}%pagename%"
+        "get_feed_permastruct" => "$root${fields.str_at("feed_base")}/%feed%"
+        "get_comment_feed_permastruct" => "$root${fields.str_at("comments_base")}/${fields.str_at("feed_base")}/%feed%"
+        _ => ""
+    }
+    text(unit)
+}
+
+priv fn Machine.endpoint(mut vm: Machine, id: u64, args: Val) {
+    let name=args.at(0).php_string()
+    let param=if args.items.len()<3 || args.at(2).kind is .Bool && args.at(2).truth() { text(name) } else { args.at(2) }
+    let endpoints=vm.cells[id].get("endpoints")
+    endpoints.push(arr([args.at(1),text(name),param.clone()]))
+    vm.cells[id].put("endpoints",endpoints)
+    let wp=vm.get_global("wp")
+    if wp.kind is .Handle && param.truth() { vm.query_var(number(wp.data),param.php_string(),false) }
+}
+
+
+pub fn Machine.rewrite_method(mut vm: Machine, receiver: Val, name: str, args: Val) -> Val needs { PhpHost } fails { PhpError } {
+    if !(receiver.kind is .Handle) { fail vm.error("Rewrite method needs an instance") }
+    let id=number(receiver.data)
+    let arg=args.at(0).php_string()
+    let pretty=!vm.cells[id].str_at("permalink_structure").is_empty()
+    let indexed=!vm.cells[id].str_at("root").is_empty()
+    match name {
+        "using_permalinks" => return boolean(pretty)
+        "using_index_permalinks" => return boolean(indexed)
+        "using_mod_rewrite_permalinks" => return boolean(pretty && !indexed)
+        "preg_index" => {
+            let group=vm.cells[id].str_at("matches")
+            let prefix=r#"$"#
+            return text(if group.is_empty() { "$prefix$arg" } else { "$prefix$group[$arg]" })
+        }
+        "add_rule" | "add_external_rule" => vm.add_early_rule(id,args,name=="add_external_rule")
+        "add_endpoint" => vm.endpoint(id,args)
+        "add_permastruct" | "remove_permastruct" => vm.add_structure(id,name,args)
+        "add_rewrite_tag" | "remove_rewrite_tag" => vm.tag_rule(id,args,name=="remove_rewrite_tag")
+        "generate_rewrite_rule" | "generate_rewrite_rules" => return structure_rules(vm.cells[id],arg,args.at(1).int())
+        "wp_rewrite_rules" | "rewrite_rules" => return vm.collect_rules(receiver)?
+        "flush_rules" => {
+            // Native routes are always current. Invalidate the shared
+            // generated option so a returning PHP installation rebuilds
+            // its own rules instead of reading an incomplete table.
+            if Db.writable() && vm.site.options.contains("rewrite_rules") {
+                let _=vm.options_api("delete_option",arr([text("rewrite_rules")]))?
+            }
+            let _=vm.collect_rules(receiver)?
+        }
+        _ => {
+            if !rewrite_method_known("WP_Rewrite",name) { fail vm.error("Unknown method WP_Rewrite::$name") }
+            return rewrite_structure(vm.site,vm.cells[id],name,arg)
+        }
+    }
+    null()
+}
+
+
+pub fn Machine.rewrite_api(mut vm: Machine, name: str, args: Val) -> Option<Val> needs { PhpHost } fails { PhpError } {
+    let method=match name {
+        "add_rewrite_rule" => "add_rule"
+        "add_rewrite_endpoint" => "add_endpoint"
+        "add_rewrite_tag" | "remove_rewrite_tag" | "add_permastruct" | "remove_permastruct" => name.clone()
+        "flush_rewrite_rules" => "flush_rules"
+        "user_trailingslashit" => {
+            let url=no_slash(args.at(0).php_string())
+            let rewrite=vm.deref(vm.get_global("wp_rewrite"))
+            if rewrite.get("use_trailing_slashes").truth() { url.push("/") }
+            let kind=if args.items.len()>1 { args.at(1) } else { text("") }
+            return .Some(vm.apply(name,arr([text(url),kind]),true)?)
+        }
+        _ => return .None
+    }
+    let object=vm.get_global("wp_rewrite")
+    if !(object.kind is .Handle) { fail vm.error("Rewrite service unavailable") }
+    .Some(vm.rewrite_method(object,method,args)?)
+}

@@ -23,13 +23,20 @@ priv fn masthead(site: Site, title: str, head: str, opening: str) -> str needs {
 }
 
 pub fn front(req: Request, site: Site, mut vm: Machine) -> http.Response needs { PhpHost } fails { DbError, PhpError } {
-    let a = public_query(req, site)?
     let extensions = !vm.content.is_empty()
+    let matched=extensions && vm.parse_front_request()?
+    if extensions && vm.flow is .Exit { return vm.web_response() }
+    let a=if matched {
+        let query=vm.req.clone()
+        query.path="/"
+        public_query(query,site)?
+    } else if extensions { public_query(vm.req,site)? } else { public_query(req,site)? }
+    if matched { a.redirect="" }
     if extensions {
         vm.archive = a.clone()
         if a.missing { vm.response_status = 404 }
         vm.prepare_loop()
-        vm.action("wp")?
+        let _=vm.apply("wp",arr([vm.get_global("wp")]),false)?
         vm.action("template_redirect")?
         if vm.flow is .Exit { return vm.web_response() }
     }
