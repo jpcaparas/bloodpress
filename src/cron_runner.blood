@@ -1,0 +1,176 @@
+namespace bloodpress
+
+pub fn scheduled_events(list: Val, until: u64) -> Vec<CronEvent> {
+    let out: Vec<CronEvent>=[]
+    for stamp in cron_times(list) {
+        if until>0 && stamp>until { break }
+        let hooks=list.get("$stamp")
+        for hook in hooks.keys {
+            let group=hooks.get(hook)
+            for fields in group.items { out.push(cron_decode(stamp,hook,fields)) }
+        }
+    }
+    out
+}
+
+/// Claim each task under the option lock and commit before entering PHP.
+/// A second worker may have selected the same timestamp before we acquired
+/// the lock. It must recheck the individual task, including its arguments.
+priv fn claim_cron_event(event: CronEvent, now: u64) -> (bool,str,Post) needs { Db } fails { DbError } {
+    begin_write()?
+    errdefer rollback_write()
+    let jobs=cron_option(true)?
+    let post=Post {}
+    if event.timestamp>now || cron_forget(mut jobs,event,false)==0 {
+        commit_write()?
+        return (false,"",post)
+    }
+    if event.interval>0 && event.interval<=9223372036 && !event.schedule.is_empty() {
+        let next=event.clone()
+        next.timestamp=event.next(now)
+        cron_add(mut jobs,next)
+    }
+    if event.hook=="publish_future_post" {
+        let id=number(event.args.at(0).data)
+        let p=get_post(id)? ?? Post {}
+        if p.status=="future" {
+            let when=post_time(p.gmt)
+            if when>now {
+                let retry=event.clone()
+                retry.timestamp=when
+                cron_add(mut jobs,retry)
+            } else if when>0 {
+                let result=Db.query("UPDATE ${Db.prefix()}posts SET post_status='publish' WHERE ID=$id AND post_status='future' AND post_date_gmt=?",[p.gmt.clone()])?
+                if result.affected==1 {
+                    for term in post_taxonomies(id)? { recount_term(term)? }
+                    post=p
+                }
+            }
+        }
+    }
+    let raw=cron_store(jobs)?
+    commit_write()?
+    (true,raw,post)
+}
+
+pub fn Machine.run_due(mut vm: Machine, now: u64) -> u64 needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { DbError, PhpError } {
+    if !Db.writable() { fail DbError.ReadOnly }
+    let queue=scheduled_events(cron_option(false)?,now)
+    let count: u64=0
+    for task in queue {
+        if count>=256 || !(vm.flow is .Normal) { break }
+        // Preserve tasks belonging to an unavailable plugin or service.
+        if task.hook!="publish_future_post" && !vm.has_hook(task.hook,null()).truth() { continue }
+        let (claimed,raw,before)=claim_cron_event(task,now)?
+        if !claimed { continue }
+        vm.site.options.insert("cron",raw)
+        if before.id>0 {
+            let p=before.clone()
+            p.status="publish"
+            vm.post_saved(p,before,true)?
+        }
+        let _=vm.apply(task.hook,task.args,false)?
+        count+=1
+        if vm.flow is .Throw { fail vm.error("Uncaught exception during scheduled action") }
+    }
+    count
+}
+
+/// Avoid booting a second PHP request when no job could be due. The cron
+/// option is sorted numerically and the final version key is a string.
+pub fn Site.cron_due(site: Site, now: u64) -> bool {
+    let raw=site.options.lookup("cron") ?? return false
+    let at=raw.find(":{i:") ?? return false
+    let end=raw.find_from(";",at+4) ?? return false
+    let stamp=number(raw[at+4..end])
+    stamp>0 && stamp<=now
+}
+
+pub fn run_cron(site: Site, cfg: Config, now: i64) -> u64 needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { DbError, PhpError } {
+    if !cfg.writable { return 0 }
+    let req=Request {path:"/wp-cron.php",original_path:"${site.mount}/wp-cron.php",now}
+    let vm=Machine.for_site(site,req,cfg)
+    vm.constants.put("PHP_SAPI",text("cli-server"))
+    vm.load_extensions()?
+    vm.run_due((now/1000000000).to_u64())?
+}
+
+pub fn cron_cli(site: Site, cfg: Config, action: str, flag: str) -> u8 needs { Db, std.sys.Clock, std.sys.Random, std.sys.Fs, std.sys.Stdio } fails { DbError, PhpError, std.sys.IoError } {
+    if action=="list" {
+        std.sys.Stdio.write_out("hook\tnext_run_gmt\trecurrence\n")?
+        for item in scheduled_events(cron_option(false)?,0) {
+            let time=if item.timestamp<=9223372036 { sql_date(item.timestamp.to_i64()*1000000000) } else { "${item.timestamp}" }
+            let repeat=if item.schedule.is_empty() { "once" } else { item.schedule.clone() }
+            std.sys.Stdio.write_out("${item.hook}\t$time\t$repeat\n")?
+        }
+        return 0
+    }
+    if action=="run" && flag=="--due-now" {
+        if !cfg.writable { fail DbError.ReadOnly }
+        let count=run_cron(site,cfg,std.sys.Clock.wall().ns)?
+        std.sys.Stdio.write_out("Ran $count scheduled actions.\n")?
+        return 0
+    }
+    cli_help()
+    1
+}
+
+test "cron survives reopening, advances periodic events once and publishes only due posts" {
+    provide { std.sys.Host } {
+        let tmp=std.r#test.TempDir.with_prefix("bp-events")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let cfg=Config {sqlite:"${tmp.path()}/site.sqlite",prefix:"journal_",writable:true,demo_password:"example for tests",url:"http://journal.test"}
+        prepare_demo(cfg)?
+        let now: i64=1798041600000000000
+        let id: u64=0
+        provide { SQLite(cfg) } {
+            let site=Site.load(cfg)?
+            let vm=Machine.for_site(site,Request {user_id:1,now},cfg)
+            let result=vm.run_source(r#"<?php
+                $t=1798041610;
+                add_filter('cron_schedules',function($s){$s['quick']=['interval'=>15,'display'=>'Quick'];return $s;});
+                $ok=wp_schedule_event($t,'quick','write_note',['one']);
+                $once=wp_schedule_single_event($t,'write_note',['two']);
+                $duplicate=wp_schedule_single_event($t+300,'write_note',['two'],true);
+                wp_schedule_single_event($t,'another_task');
+                $removed=wp_clear_scheduled_hook('another_task');
+                return [$ok,$once,is_wp_error($duplicate),$removed,wp_next_scheduled('write_note',['two']),
+                    wp_get_schedule('write_note',['one']),wp_get_scheduled_event('write_note',['one'])->interval];
+            "#,"events.php")?
+            assert result.json()==r#"[true,true,true,1,1798041610,"quick",15]"#
+            let p=new_post(site,"post",1,now)
+            p.title="A scheduled post"
+            p.status="future"
+            p.gmt=sql_date(now+120000000000)
+            p.date=p.gmt.clone()
+            let stored=save_post(p,site,array(),1)?
+            id=stored.id
+            let changed=stored.clone()
+            changed.gmt=sql_date(now+240000000000)
+            changed.date=changed.gmt.clone()
+            let _=save_post(changed,site,array(),1)?
+            assert scheduled_events(cron_option(false)?,0).len()==3
+        }
+        provide { SQLite(cfg) } {
+            let site=Site.load(cfg)?
+            assert !site.cron_due(1798041608) && site.cron_due(1798041610)
+            let vm=Machine.for_site(site,Request {now,path:"/wp-cron.php"},cfg)
+            let _=vm.run_source(r#"<?php
+                add_action('write_note',function($name){echo $name;});
+                add_action('future_to_publish',function($post){echo $post->post_status;});
+            "#,"worker.php")?
+            assert vm.run_due(1798041608)?==0
+            assert vm.run_due(1798041720)?==2
+            assert vm.run_due(1798041720)?==0
+            assert vm.drain()=="onetwo"
+            let first=get_post(id)? ?? fail DbError.Missing
+            assert first.status=="future"
+            assert vm.run_due(1798041840)?==2
+            assert vm.drain()=="onepublish"
+            let published=get_post(id)? ?? fail DbError.Missing
+            assert published.status=="publish" && published.guid==first.guid
+            let remaining=scheduled_events(cron_option(false)?,0)
+            assert remaining.len()==1 && remaining[0].timestamp==1798041850
+        }
+    }
+}

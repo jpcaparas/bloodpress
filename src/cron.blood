@@ -1,0 +1,164 @@
+namespace bloodpress
+
+/// One event is identified by a UTC second, hook name and the serialized
+/// argument array. Keep the option readable by installations sharing a DB.
+pub struct CronEvent {
+    timestamp: u64 = 0
+    hook: str = ""
+    args: Val = array()
+    schedule: str = ""
+    interval: u64 = 0
+}
+
+pub fn CronEvent.key(event: CronEvent) -> str { std.enc.hex_str(std.crypto.md5(event.args.serialized())) }
+
+pub fn CronEvent.fields(event: CronEvent) -> Val {
+    let fields=array()
+    fields.put("schedule",if event.schedule.is_empty() { boolean(false) } else { text(event.schedule) })
+    fields.put("args",event.args.clone())
+    if event.interval!=0 { fields.put("interval",uint(event.interval)) }
+    fields
+}
+
+pub fn CronEvent.object(event: CronEvent) -> Val {
+    let fields=event.fields()
+    fields.kind=.Object
+    fields.data="stdClass"
+    fields.put("hook",text(event.hook))
+    fields.put("timestamp",uint(event.timestamp))
+    fields
+}
+
+pub fn CronEvent.next(event: CronEvent, now: u64) -> u64 {
+    if event.interval==0 { return 0 }
+    if event.timestamp>=now { return event.timestamp+event.interval }
+    now+event.interval-((now-event.timestamp)%event.interval)
+}
+
+pub fn cron_option(lock: bool) -> Val needs { Db } fails { DbError } {
+    let suffix=if lock && !Db.sqlite() { " FOR UPDATE" } else { "" }
+    let raw=scalar("SELECT option_value FROM ${Db.prefix()}options WHERE option_name='cron'$suffix",[])?
+    if raw.is_empty() { return array() }
+    let entries=unserialize(raw) ?? fail DbError.Encoding
+    if !(entries.kind is .Array) { fail .Encoding }
+    entries.drop_key("version")
+    entries
+}
+
+pub fn cron_times(list: Val) -> Vec<u64> {
+    let times: Vec<u64>=[]
+    for key in list.keys {
+        let stamp=number(key)
+        if stamp>0 { times.push(stamp) }
+    }
+    times.sort()
+    times
+}
+
+pub fn cron_store(list: Val) -> str needs { Db } fails { DbError } {
+    let sorted=array()
+    for stamp in cron_times(list) { sorted.put("$stamp",list.get("$stamp")) }
+    sorted.put("version",uint(2))
+    let raw=sorted.serialized()
+    put_option("cron",raw)?
+    raw
+}
+
+pub fn cron_decode(stamp: u64, hook: str, fields: Val) -> CronEvent {
+    CronEvent {timestamp:stamp,hook:hook.clone(),args:fields.get("args").php_array(),
+        schedule:fields.str_at("schedule"),interval:number(fields.str_at("interval"))}
+}
+
+pub fn cron_find(list: Val, match_event: CronEvent) -> Option<CronEvent> {
+    let key=match_event.key()
+    for stamp in cron_times(list) {
+        if match_event.timestamp!=0 && match_event.timestamp!=stamp { continue }
+        let events=list.get("$stamp").get(match_event.hook)
+        if events.has(key) { return .Some(cron_decode(stamp,match_event.hook,events.get(key))) }
+    }
+    .None
+}
+
+pub fn cron_add(mut list: Val, event: CronEvent) {
+    let stamp="${event.timestamp}"
+    let hooks=list.get(stamp).php_array()
+    let events=hooks.get(event.hook).php_array()
+    events.put(event.key(),event.fields())
+    hooks.put(event.hook,events)
+    list.put(stamp,hooks)
+}
+
+pub fn cron_forget(mut list: Val, event: CronEvent, all_args: bool) -> u64 {
+    let count: u64=0
+    let key=event.key()
+    for when in cron_times(list) {
+        if event.timestamp!=0 && when!=event.timestamp { continue }
+        let hooks=list.get("$when")
+        let events=hooks.get(event.hook)
+        if events.items.is_empty() { continue }
+        if all_args { count+=events.items.len(); events=array() }
+        else if events.has(key) { events.drop_key(key); count+=1 }
+        else { continue }
+        if events.items.is_empty() { hooks.drop_key(event.hook) } else { hooks.put(event.hook,events) }
+        if hooks.items.is_empty() { list.drop_key("$when") } else { list.put("$when",hooks) }
+    }
+    count
+}
+
+pub fn cron_change(event: CronEvent, add: bool, all_args: bool, now: u64) -> (u64,str) needs { Db } fails { DbError } {
+    begin_write()?
+    errdefer rollback_write()
+    let list=cron_option(true)?
+    let changed: u64=0
+    if add {
+        if event.schedule.is_empty() {
+            let key=event.key()
+            let first=if event.timestamp<now+600 { 0u64 } else { event.timestamp-600 }
+            let last=std.num.max(event.timestamp,now)+600
+            for time in cron_times(list) {
+                if time>=first && time<=last && list.get("$time").get(event.hook).has(key) {
+                    commit_write()?
+                    return (0,"")
+                }
+            }
+        }
+        cron_add(mut list,event)
+        changed=1
+    } else { changed=cron_forget(mut list,event,all_args) }
+    let raw=if changed==0 { "" } else { cron_store(list)? }
+    commit_write()?
+    (changed,raw)
+}
+
+pub fn post_time(gmt: str) -> u64 {
+    let t=std.time.parse_rfc3339("${gmt.replace(" ","T")}Z") ?? return 0
+    if t.ns<0 { return 0 }
+    (t.ns/1000000000).to_u64()
+}
+
+/// Call inside the post transaction. Editing, moving to trash or deleting
+/// a future entry must invalidate the previous publication time.
+pub fn schedule_publication(p: Post) needs { Db } fails { DbError } {
+    let list=cron_option(true)?
+    let event=CronEvent {hook:"publish_future_post",args:arr([uint(p.id)])}
+    let removed=cron_forget(mut list,event,false)
+    if p.status=="future" {
+        event.timestamp=post_time(p.gmt)
+        if event.timestamp==0 { fail .Parameters }
+        cron_add(mut list,event)
+    } else if removed==0 { return }
+    let _=cron_store(list)?
+}
+
+test "cron entries use PHP argument identity and preserve a recurring schedule after a delay" {
+    let list=array()
+    let e=CronEvent {timestamp:2000,hook:"notice",args:arr([uint(4)]),schedule:"hourly",interval:3600}
+    cron_add(mut list,e)
+    assert e.next(9250)==12800
+    e.args=arr([text("4")])
+    assert cron_find(list,e).is_none()
+    cron_add(mut list,e)
+    e.timestamp=0
+    assert cron_forget(mut list,e,false)==1
+    assert cron_forget(mut list,e,true)==1 && list.items.is_empty()
+}

@@ -60,6 +60,9 @@ from loading, set `BP_SKIP_PLUGINS=1` or `BP_SKIP_THEMES=1` while recovering.
   `shortcodes.blood` and desk hooks and menus in `admin.blood` and
   `admin_menu.blood`. Update `src/php/introspection.blood` when adding a native function.
   Keep interpreter state scoped to a single request or CLI invocation.
+- `src/cron.blood` stores scheduled actions, including future publication.
+  `src/cron_runner.blood` claims due jobs in a transaction before calling
+  extensions. Use `cron event list` to inspect pending work on a site.
 - `src/content/` contains transactional post, revision and comment writes.
   Public forms, the desk and REST share the same persisted records.
 - `src/media/` parses uploads, checks types, creates image sizes and maps

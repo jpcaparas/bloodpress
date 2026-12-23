@@ -10,6 +10,9 @@ pub fn native_class(name: str) -> bool {
 /// Keep in sync with the native PHP and site dispatchers.
 pub fn intrinsic(name: str) -> bool {
     match name {
+        "wp_get_schedules" | "wp_schedule_single_event" | "wp_schedule_event" | "wp_reschedule_event" => true
+        "wp_unschedule_event" | "wp_clear_scheduled_hook" | "wp_unschedule_hook" | "wp_get_scheduled_event" => true
+        "wp_next_scheduled" | "wp_get_schedule" | "_get_cron_array" | "wp_get_ready_cron_jobs" => true
         "wp_generate_attachment_metadata" | "wp_update_attachment_metadata" | "wp_update_image_subsizes" | "wp_create_image_subsizes" => true
         "wp_delete_file" => true
         "wp_basename" | "wp_get_mime_types" | "get_allowed_mime_types" | "wp_check_filetype" => true

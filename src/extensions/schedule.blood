@@ -1,0 +1,109 @@
+namespace bloodpress
+
+priv fn Machine.schedules(mut vm: Machine) -> Val needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+    let names=vm.apply("cron_schedules",arr([array()]),true)?.php_array()
+    for (key,duration,label) in [("hourly",3600u64,"Hourly"),("twicedaily",43200,"Every twelve hours"),("daily",86400,"Daily"),("weekly",604800,"Weekly")] {
+        names.put(key,obj([("interval",uint(duration)),("display",text(label))]).php_array())
+    }
+    names
+}
+
+priv fn Machine.cron_failure(mut vm: Machine, enabled: bool, code: str) -> Val {
+    if !enabled { return boolean(false) }
+    let message=match code {
+        "invalid_timestamp" => "Provide a positive Unix timestamp."
+        "invalid_schedule" => "Choose a registered recurrence."
+        "duplicate_event" => "An event with these arguments is already scheduled."
+        _ => "The schedule could not be saved."
+    }
+    vm.registration_error(code,message)
+}
+
+priv fn Machine.php_schedule(mut vm: Machine, name: str, args: Val, now: u64) -> Val needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+    let recurring=name!="wp_schedule_single_event"
+    let index=if recurring { 2u64 } else { 1u64 }
+    let errors=args.at(index+2).truth()
+    let stamp=number(args.at(0).data)
+    if stamp==0 || stamp>9223372036854775807 { return vm.cron_failure(errors,"invalid_timestamp") }
+    let event=CronEvent {timestamp:stamp,hook:args.at(index).php_string(),args:vm.export_value(args.at(index+1)).php_array()}
+    if recurring {
+        event.schedule=args.at(1).php_string()
+        event.interval=number(vm.schedules()?.get(event.schedule).str_at("interval"))
+        if event.interval==0 || event.interval>9223372036 { return vm.cron_failure(errors,"invalid_schedule") }
+    }
+    let reschedule=name=="wp_reschedule_event"
+    let tag=if reschedule { "pre_reschedule_event" } else { "pre_schedule_event" }
+    let item=vm.instance("stdClass",event.object())
+    let pre=vm.apply(tag,arr([null(),item.clone(),boolean(errors)]),true)?
+    if !(pre.kind is .Null) { return pre }
+    if reschedule {
+        let next=args.clone()
+        next.put("0",uint(event.next(now)))
+        return vm.php_schedule("wp_schedule_event",next,now)?
+    }
+    let filtered=vm.apply("schedule_event",arr([item]),true)?
+    if !filtered.truth() { return vm.cron_failure(errors,"schedule_event_false") }
+    let fields=vm.deref(filtered)
+    event=cron_decode(number(fields.str_at("timestamp")),fields.str_at("hook"),fields)
+    if event.timestamp==0 || event.timestamp>9223372036854775807 { return vm.cron_failure(errors,"invalid_timestamp") }
+    let (count,raw)=cron_change(event,true,false,now) ?? return vm.cron_failure(errors,"could_not_set")
+    if count==0 { return vm.cron_failure(errors,"duplicate_event") }
+    vm.site.options.insert("cron",raw)
+    boolean(true)
+}
+
+priv fn Machine.php_unschedule(mut vm: Machine, name: str, args: Val) -> Val needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+    let all=name=="wp_unschedule_hook"
+    let one=name=="wp_unschedule_event"
+    let i=if one { 1u64 } else { 0u64 }
+    let errors=args.at(if all { 1 } else { i+2 }).truth()
+    let event=CronEvent {hook:args.at(i).php_string(),args:vm.export_value(args.at(i+1)).php_array()}
+    let tag=if one { "pre_unschedule_event" } else if all { "pre_unschedule_hook" } else { "pre_clear_scheduled_hook" }
+    let params=arr([null()])
+    if one {
+        event.timestamp=number(args.at(0).data)
+        if event.timestamp==0 { return vm.cron_failure(errors,"invalid_timestamp") }
+        params.push(uint(event.timestamp))
+    }
+    params.push(text(event.hook))
+    if !all { params.push(event.args.clone()) }
+    params.push(boolean(errors))
+    let pre=vm.apply(tag,params,true)?
+    if !(pre.kind is .Null) { return pre }
+    let (count,raw)=cron_change(event,false,all,0) ?? return vm.cron_failure(errors,"could_not_set")
+    if !raw.is_empty() { vm.site.options.insert("cron",raw) }
+    if one { boolean(count!=0) } else { uint(count) }
+}
+
+pub fn Machine.schedule_api(mut vm: Machine, name: str, args: Val) -> Option<Val> needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+    let result=match name {
+        "wp_get_schedules" => vm.schedules()?
+        "wp_schedule_single_event" | "wp_schedule_event" | "wp_reschedule_event" => vm.php_schedule(name,args,(vm.req.now/1000000000).to_u64())?
+        "wp_unschedule_event" | "wp_clear_scheduled_hook" | "wp_unschedule_hook" => vm.php_unschedule(name,args)?
+        "wp_get_scheduled_event" | "wp_next_scheduled" | "wp_get_schedule" => {
+            let query=CronEvent {hook:args.at(0).php_string(),args:vm.export_value(args.at(1)).php_array()}
+            if name=="wp_get_scheduled_event" { query.timestamp=number(args.at(2).data) }
+            let match_time=if query.timestamp>0 { uint(query.timestamp) } else { boolean(false) }
+            let event=vm.apply("pre_get_scheduled_event",arr([null(),text(query.hook),query.args.clone(),match_time]),true)?
+            if event.kind is .Null {
+                let entries=cron_option(false) ?? fail vm.error("Could not read scheduled events")
+                let found=cron_find(entries,query) ?? return .Some(boolean(false))
+                event=vm.instance("stdClass",found.object())
+            }
+            if name=="wp_get_scheduled_event" || !event.truth() { return .Some(event) }
+            if name=="wp_get_schedule" {
+                vm.apply("get_schedule",arr([vm.deref(event).get("schedule"),text(query.hook),query.args]),true)?
+            } else { vm.apply(name,arr([vm.deref(event).get("timestamp"),event,text(query.hook),query.args]),true)? }
+        }
+        "_get_cron_array" | "wp_get_ready_cron_jobs" => {
+            let jobs=cron_option(false) ?? fail vm.error("Could not read scheduled events")
+            if name=="wp_get_ready_cron_jobs" {
+                let now=(vm.req.now/1000000000).to_u64()
+                for stamp in cron_times(jobs) { if stamp>now { jobs.drop_key("$stamp") } }
+            }
+            jobs
+        }
+        _ => return .None
+    }
+    .Some(result)
+}

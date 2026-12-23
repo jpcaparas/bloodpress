@@ -23,6 +23,7 @@ pub fn Machine.for_site(site: Site, req: Request, cfg: Config) -> Machine {
     vm.constants.put("WP_ENVIRONMENT_TYPE",text("local"))
     vm.constants.put("WP_USE_THEMES",boolean(!req.admin() && req.route().is_none()))
     if req.admin() { vm.constants.put("WP_ADMIN",boolean(true)) }
+    if req.path=="/wp-cron.php" { vm.constants.put("DOING_CRON",boolean(true)) }
     if req.path=="/wp-admin/admin-ajax.php" { vm.constants.put("DOING_AJAX",boolean(true)) }
     if req.route().is_some() { vm.constants.put("REST_REQUEST",boolean(true)) }
     for (name,seconds) in [("MINUTE",60u64),("HOUR",3600u64),("DAY",86400u64),("WEEK",604800u64),("MONTH",2592000u64),("YEAR",31536000u64)] {
@@ -118,7 +119,7 @@ pub fn Machine.load_extensions(mut vm: Machine) needs { Db, std.sys.Fs, std.sys.
 priv fn Machine.check_activation(vm: Machine, encoded: str) needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
     let candidate=vm.site.clone()
     candidate.options.insert("active_plugins",encoded.clone())
-    let cfg=Config {content:vm.content.clone(),skip_themes:vm.theme.is_empty()}
+    let cfg=Config {content:vm.content.clone(),prefix:Db.prefix(),skip_themes:vm.theme.is_empty()}
     let req=Request {now:vm.req.now,original_path:"/"}
     let instance=Machine.for_site(candidate,req,cfg)
     instance.constants.put("PHP_SAPI",text("cli-server"))

@@ -102,7 +102,15 @@ is still unverified.
   It edits paragraphs, headings, quotes, simple lists, images, code,
   dividers and HTML. Source view preserves unfamiliar blocks for manual
   editing. Simple formatting, ordering, version loading, status, excerpt and
-  taxonomy selection are available. Scheduled publication still needs cron.
+  taxonomy selection are available.
+- On writable sites, scheduled posts publish when a public page request or
+  `/wp-cron.php` runs due jobs. The scheduler stores single and recurring
+  plugin actions in the serialized cron option. Check the queue with
+  `bin/bloodpress --demo cron event list` or run it with
+  `bin/bloodpress --demo cron event run --due-now`. Omit `--demo` for
+  another site. There is no background worker. A pass takes up to 256
+  tasks, leaves unregistered hooks pending and runs callbacks synchronously.
+  A callback failure after a claim can lose a single event.
 - The editor respects PHP editor selection filters. Classic mode shares the
   draft, publishing, history and media tools. It supports visual editing of
   simple markup and keeps complex entries in HTML view. The Writing screen
