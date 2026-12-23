@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Bloodpress component API checks</title>
+<output>Running component API checks</output>
+<main></main>
+<script src="../../assets/element.js"></script>
+<script src="../../assets/component-api.js"></script>
+<script>
+"use strict";
+(async()=>{
+  const {createElement:h,createRoot}=wp.element;
+  const {SlotFillProvider,createSlotFill,Button}=wp.components;
+  const {createReduxStore,combineReducers,register,select,useSelect,useDispatch,dispatch,subscribe}=wp.data;
+  const {Slot,Fill}=createSlotFill("Publish");
+  const assert=(ok,msg)=>{if (!ok) throw new Error(msg);};
+  const journal=createReduxStore("example/journal",{
+    initialState:{drafts:2},
+    reducer:combineReducers({drafts:(count=0,action)=>action.type==="remove" ? count-action.by : count}),
+    actions:{
+      remove:by=>({type:"remove",by}),
+      *publish(){const by=yield {type:"amount"};yield {type:"remove",by};}
+    },
+    controls:{amount:async()=>1},
+    selectors:{drafts:state=>state.drafts}
+  });
+  register(journal);
+  const pause=()=>new Promise(resolve=>setTimeout(resolve,0));
+  let notifications=0;
+  const stop=subscribe(()=>notifications++,journal);
+  function View(){
+    const count=useSelect(read=>read(journal).drafts(),[]);
+    const {publish}=useDispatch(journal);
+    return h(Fill,null,h(Button,{onClick:publish},String(count)));
+  }
+  const root=createRoot(document.querySelector("main"));
+  root.render(h(SlotFillProvider,null,h(Slot),h(View)));
+  await pause();
+  const label=()=>document.querySelector("main button").textContent;
+  assert(label()==="2","Fill registered with sibling slot");
+  document.querySelector("main button").click();
+  await pause();
+  assert(label()==="1" && notifications===1,"Asynchronous control and reducer notified subscribers");
+  stop();
+  await dispatch(journal).remove(1);
+  await pause();
+  assert(label()==="0" && select(journal).drafts()===0 && notifications===1,"Unsubscribe and select");
+  root.unmount();
+  assert(wp.htmlEntities.decodeEntities("x &amp; 4 &lt; 5")==="x & 4 < 5","Entity decoding");
+  document.querySelector("output").textContent="Component API checks passed.";
+  document.documentElement.dataset.complete="yes";
+})();
+</script>
+</html>

@@ -95,6 +95,10 @@ pub fn Machine.for_site(site: Site, req: Request, cfg: Config) -> Machine {
     for name in ["wp-url","wp-api-fetch","wp-hooks","wp-dom-ready","wp-a11y"] {
         vm.register_item("scripts",name,arr([text(""),strings(["bp-extension-api"]),null()]))
     }
+    vm.register_item("scripts","bp-component-api",arr([text("/bp-assets/component-api.js"),strings(["wp-element","wp-hooks","wp-i18n"]),null()]))
+    for name in ["wp-components","wp-compose","wp-data","wp-dom","wp-html-entities","wp-is-shallow-equal"] {
+        vm.register_item("scripts",name,arr([text(""),strings(["bp-component-api"]),null()]))
+    }
     vm.register_item("scripts","bp-blocks",arr([text("/bp-assets/block-codec.js"),array(),null()]))
     vm.register_item("scripts","media-editor",arr([text("/bp-assets/media-picker.js"),strings(["bp-blocks","wp-api-fetch"]),null()]))
     for name in ["media-views","media-models","media-upload"] {
