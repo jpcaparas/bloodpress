@@ -1,6 +1,6 @@
 # Bloodpress parity
 
-**313 passed, 16 failed** across 329 paired requests.
+**322 passed, 16 failed** across 338 paired requests.
 
 Both servers receive the same method, path, query, supplied headers and body. Redirects stay visible. Each row compares status, Content-Type and Location. Transport ends there. Title compares the HTML title, with a content marker when indicated. Exact compares the UTF-8 body. REST checks Allow, pagination, robots, nosniff, Link, Vary and CORS headers. JSON compares the entire decoded body, including error messages, ignoring object order. HEAD checks for empty bodies. Differences show reference first and the first divergent JSON path where applicable.
 
@@ -72,6 +72,7 @@ These rows are a sample. They do not certify complete route or schema coverage, 
 | pass | `GET /wp-admin/profile.php` | transport |  |
 | pass | `GET /wp-admin/user-edit.php?user_id=1` | transport |  |
 | pass | `GET /wp-admin/user-new.php` | transport |  |
+| pass | `GET /wp-admin/authorize-application.php` | transport |  |
 | pass | `GET /wp-admin/options-reading.php` | transport |  |
 | pass | `GET /wp-admin/options-writing.php` | transport |  |
 | pass | `GET /wp-admin/options-privacy.php` | transport |  |
@@ -163,6 +164,10 @@ These rows are a sample. They do not certify complete route or schema coverage, 
 | pass | `GET /wp-json/wp/v2/users/1` | REST JSON |  |
 | pass | `GET /wp-json/wp/v2/users/me` | REST JSON |  |
 | pass | `GET /wp-json/wp/v2/users/1/application-passwords` | REST JSON |  |
+| pass | `GET /wp-json/wp/v2/users/me/application-passwords` | REST JSON |  |
+| pass | `GET /wp-json/wp/v2/users/99999999/application-passwords` | REST JSON |  |
+| pass | `GET /wp-json/wp/v2/users/1/application-passwords/introspect` | REST JSON |  |
+| pass | `GET /wp-json/wp/v2/users/me/application-passwords/abc` | REST JSON |  |
 | FAIL | `GET /wp-json/wp/v2/types` | REST JSON | body.wp_template.description value |
 | pass | `GET /wp-json/wp/v2/types/post` | REST JSON |  |
 | pass | `GET /wp-json/wp/v2/types/page` | REST JSON |  |
@@ -318,6 +323,9 @@ These rows are a sample. They do not certify complete route or schema coverage, 
 | pass | `POST /wp-json/wp/v2/users/1 {"locale":"unknown"}` | REST JSON |  |
 | pass | `POST /wp-json/wp/v2/users/1 {"roles":"invalid"}` | REST JSON |  |
 | pass | `POST /wp-json/wp/v2/users/99999 {"email":"invalid"}` | REST JSON |  |
+| pass | `POST /wp-json/wp/v2/users/me/application-passwords {}` | REST JSON |  |
+| pass | `POST /wp-json/wp/v2/users/1/application-passwords {"name":true}` | REST JSON |  |
+| pass | `POST /wp-json/wp/v2/users/1/application-passwords {"name":"Local notebook","app_id":"wrong"}` | REST JSON |  |
 | pass | `POST /wp-json/wp/v2/settings {}` | REST JSON |  |
 | pass | `POST /wp-json/wp/v2/settings {"email":"invalid","default_comment_status":"disabled"}` | REST JSON |  |
 | pass | `POST /wp-json/wp/v2/settings {"use_smilies":42}` | REST JSON |  |
@@ -331,6 +339,7 @@ These rows are a sample. They do not certify complete route or schema coverage, 
 | pass | `POST /wp-json/wp/v2/wp_pattern_category {"name":"Sample"}` | REST JSON |  |
 | pass | `POST /wp-json/wp/v2/categories/1 {}` | REST JSON |  |
 | pass | `POST /wp-json/wp/v2/categories/99999999 {}` | REST JSON |  |
+| pass | `PATCH /wp-json/wp/v2/users/1/application-passwords/abc {}` | REST JSON |  |
 | pass | `PATCH /wp-json/wp/v2/settings {"posts_per_page":"none"}` | REST JSON |  |
 | pass | `DELETE /wp-json/wp/v2/users/me` | REST JSON |  |
 | pass | `DELETE /wp-json/wp/v2/users/99999` | REST JSON |  |

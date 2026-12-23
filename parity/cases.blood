@@ -35,7 +35,7 @@ pub fn cases_for(base: str) -> Vec<Case> needs { http.Client } {
         "/?name=hello-world","/?pagename=sample-page","/wrong/sample-page/","/hello-world/","/sample-page",
         "/search/hello/","/search/hello/page/2/","/index.php/","/wp-admin/themes.php","/wp-admin/plugins.php",
         "/wp-admin/edit-comments.php","/wp-admin/install.php","/wp-admin/options-general.php","/wp-admin/users.php","/wp-admin/profile.php",
-        "/wp-admin/user-edit.php?user_id=1","/wp-admin/user-new.php",
+        "/wp-admin/user-edit.php?user_id=1","/wp-admin/user-new.php","/wp-admin/authorize-application.php",
         "/wp-admin/options-reading.php","/wp-admin/options-writing.php","/wp-admin/options-privacy.php",
         "/wp-admin/options-discussion.php","/wp-admin/edit-tags.php?taxonomy=category"] {
         cases.push(Case {path:path.clone(),check:.Transport})
@@ -73,7 +73,9 @@ pub fn cases_for(base: str) -> Vec<Case> needs { http.Client } {
         "posts/1/revisions", "posts/1/autosaves", "posts/1/revisions/3", "posts/1/autosaves/3", "pages/2/revisions", "pages/3/autosaves", "pages", "pages/2", "pages/3", "pages?parent=0",
         "media", "media/1", "categories", "categories/1", "tags", "tags/1", "comments", "comments/1",
         "comments?post=1", "comments?status=hold", "search", "search?search=hello", "search?type=term",
-        "users", "users/1", "users/me", "users/1/application-passwords", "types", "types/post", "types/page",
+        "users", "users/1", "users/me", "users/1/application-passwords",
+        "users/me/application-passwords","users/99999999/application-passwords",
+        "users/1/application-passwords/introspect","users/me/application-passwords/abc", "types", "types/post", "types/page",
         "statuses", "statuses/publish", "taxonomies", "taxonomies/category", "settings", "plugins", "themes",
         "widgets", "sidebars", "menus", "menu-items", "menu-locations", "navigation", "templates", "template-parts",
         "blocks", "block-types", "block-renderer/core/archives", "block-patterns/patterns", "font-families",
@@ -120,6 +122,8 @@ pub fn cases_for(base: str) -> Vec<Case> needs { http.Client } {
         ("users","{}"),("users",r#"{"email":"invalid"}"#),("users/1","{}"),("users/99999999","{}"),("users/me","{}"),
         ("users/1",r#"{"email":"not-valid"}"#),("users/1",r#"{"description":123,"name":1}"#),("users/1",r#"{"locale":"unknown"}"#),
         ("users/1",r#"{"roles":"invalid"}"#),("users/99999",r#"{"email":"invalid"}"#),
+        ("users/me/application-passwords","{}"),("users/1/application-passwords",r#"{"name":true}"#),
+        ("users/1/application-passwords",r#"{"name":"Local notebook","app_id":"wrong"}"#),
         ("settings","{}"),("settings",r#"{"email":"invalid","default_comment_status":"disabled"}"#),
         ("settings",r#"{"use_smilies":42}"#),("settings",r#"{"default_post_format":0}"#),
         ("settings",r#"{"title":false,"description":[],"language":22}"#),
@@ -129,6 +133,7 @@ pub fn cases_for(base: str) -> Vec<Case> needs { http.Client } {
     ] {
         cases.push(Case {path:"/wp-json/wp/v2/$route",method:.Post,body:body.clone()})
     }
+    cases.push(Case {path:"/wp-json/wp/v2/users/1/application-passwords/abc",method:.Patch,body:"{}"})
     cases.push(Case {path:"/wp-json/wp/v2/settings",method:.Patch,body:r#"{"posts_per_page":"none"}"#})
     for route in ["users/me","users/99999","users/99999?reassign=1&force=true","users/99999?reassign=bad",
         "categories/1?force=bad","tags/9999999","categories/9999999"] {
