@@ -15,7 +15,7 @@ pub fn Machine.eval(mut vm: Machine, id: u64) -> Val needs { PhpHost } fails { P
         .Number => php_numeric(ins.data)
         .Variable => vm.get_var(ins.data)
         .Name => vm.name_value(ins)?
-        .Interpolate => vm.interpolate(ins.data)
+        .Interpolate => vm.join_interpolation(ins)?
         .Html => { vm.write(ins.data)?; null() }
         .Echo => {
             for arg in ins.kids {

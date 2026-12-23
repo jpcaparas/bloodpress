@@ -175,7 +175,7 @@ priv fn Reader.atom(mut r: Reader) -> u64 fails { PhpError } {
     match t.kind {
         .Variable => r.emit(.Variable,line,t.value,[])
         .Literal => r.emit(.Literal,line,t.value,[])
-        .Interpolated => r.emit(.Interpolate,line,t.value,[])
+        .Interpolated => r.quoted_string(t.value,line)?
         .Number => r.emit(.Number,line,t.value,[])
         .Word => {
             let name = std.text.lower(t.value)

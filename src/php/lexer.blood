@@ -90,13 +90,15 @@ priv fn string_literal(s: str, mut pos: u64, file: str, line: u64) -> Token fail
     let quote = s.byte(pos)
     pos += 1
     let start = pos
-    let complex: u64 = 0
     while pos < s.len() {
         let b = s.byte(pos)
         if b == 92 && pos + 1 < s.len() { pos += 2; continue }
-        if quote == 34 && b == 123 && pos + 1 < s.len() && s.byte(pos + 1) == 36 { complex += 1 }
-        if complex > 0 && b == 125 { complex -= 1 }
-        if b == quote && complex == 0 {
+        if quote == 34 && b == 123 && pos + 1 < s.len() && s.byte(pos + 1) == 36 {
+            let end=php_curly_end(s,pos) ?? fail PhpError {file:file.clone(),line,detail:"Unclosed expression inside a string"}
+            pos=end+1
+            continue
+        }
+        if b == quote {
             let value = s[start..pos].clone()
             pos += 1
             if quote == 39 {
