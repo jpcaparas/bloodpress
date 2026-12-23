@@ -18,7 +18,8 @@
   const view = $("#view-entry");
   const panel = $("#toggle-details");
   const narrow = window.matchMedia("(max-width: 1060px)");
-  let blocks = codec.parse(state.source);
+  let blocks = state.classic ? [] : codec.parse(state.source);
+  let classic;
   let dirty = false, pending = false, changes = 0, timer;
   let dateChanged = false;
 
@@ -45,9 +46,10 @@
   }
 
   function wordCount() {
-    const data = source.hidden ? blocks.map(b => b.value).join(" ") : source.value;
+    const data = !state.classic && source.hidden ? blocks.map(b => b.value).join(" ") : source.value;
     const tpl = document.createElement("template");
     tpl.innerHTML = data;
+    for (const part of tpl.content.querySelectorAll("p,div,h1,h2,h3,h4,h5,h6,br,li,pre,blockquote,figcaption")) part.after(" ");
     const count = (tpl.content.textContent.match(/\S+/g) || []).length;
     $("#word-count").textContent = count === 1 ? "1 word" : count + " words";
   }
@@ -257,6 +259,11 @@
   }
 
   function draw() {
+    if (state.classic) {
+      classic.load();
+      wordCount();
+      return;
+    }
     container.replaceChildren();
     for (const [index, block] of blocks.entries()) {
       const node = element("section", "block " + block.type);
@@ -311,11 +318,18 @@
     $("#insert").setAttribute("aria-expanded",String(open));
   }
 
+  if (state.classic) {
+    container.hidden = true;
+    $("#inserter").hidden = true;
+    source.value = state.source;
+    classic = window.BloodpressClassic({form, state, source, codec, button, element, grow});
+  }
   for (const [type, name] of Object.entries(codec.types)) {
     $("#block-types").append(button(name,name,()=>insert(type)));
   }
   $("#insert").addEventListener("click",()=>togglePicker($("#block-types").hidden));
   $("#toggle-mode").addEventListener("click",event=>{
+    if (state.classic) return classic.toggle();
     const code = source.hidden;
     source.hidden = !code;
     container.hidden = code;
@@ -335,7 +349,8 @@
   title.addEventListener("keydown",event=>{
     if (event.key === "Enter" && !event.isComposing) {
       event.preventDefault();
-      if (source.hidden) focusBlock(0); else source.focus();
+      if (state.classic) classic.focus();
+      else if (source.hidden) focusBlock(0); else source.focus();
     }
   });
   function showDetails(open) {
@@ -377,7 +392,7 @@
 
   function snapshot(status) {
     const payload = {
-      title:title.value, content:source.hidden ? codec.serialize(blocks) : source.value,
+      title:title.value, content:!state.classic && source.hidden ? codec.serialize(blocks) : source.value,
       slug:field("slug").value, excerpt:field("excerpt").value,
       comment_status:field("comments").checked ? "open" : "closed",
       password:field("password").value
@@ -499,7 +514,7 @@
           if (dirty && !confirm("Replace unsaved changes with this version?")) return;
           title.value = item.title.raw;
           field("excerpt").value = item.excerpt.raw;
-          blocks = codec.parse(item.content.raw);
+          if (!state.classic) blocks = codec.parse(item.content.raw);
           source.value = item.content.raw;
           draw();
           grow(title);

@@ -103,6 +103,10 @@ is still unverified.
   dividers and HTML. Source view preserves unfamiliar blocks for manual
   editing. Simple formatting, ordering, version loading, status, excerpt and
   taxonomy selection are available. Scheduled publication still needs cron.
+- The editor respects PHP editor selection filters. Classic mode shares the
+  draft, publishing, history and media tools. It supports visual editing of
+  simple markup and keeps complex entries in HTML view. The Writing screen
+  and other settings groups render extension fields and use signed forms.
 - Site settings, published posts and pages, simple search, dated permalinks,
   category, tag, author and date archives, ID redirects, basic nested
   blocks and excerpts render through Folio.
@@ -119,7 +123,8 @@ is still unverified.
 ## PHP and extensions
 
 The Blood interpreter executes PHP directly. It handles mixed templates,
-functions, closures, classes, hooks, options, theme setup and the main loop.
+functions, closures, classes, SPL autoloading, hooks, options, theme setup
+and the main loop. Plugins can register settings and enqueue block assets.
 Use `bin/bloodpress php-lint FILE` to parse, `bin/bloodpress php-run FILE`
 for a standalone script or `bin/bloodpress --demo eval-file FILE` to run
 a trusted script after site startup. `bin/bloodpress --demo plugin list`
@@ -133,6 +138,9 @@ Emojis 1.9.3 together. Filter checks covered the widget editor preference,
 editor plugins and resource hints. BlankSlate 2026 rendered a home page,
 single post, page, search and 404 on SQLite and MariaDB with both plugins
 enabled. The browser check included a comment submitted through the theme.
+Classic Editor 1.7.0 ran unmodified on SQLite. The browser check changed
+the default editor both ways, published an entry with an uploaded image,
+reopened it and opened a block document without losing its source.
 These checks cover specific paths. PHP syntax, standard functions, CMS
 callbacks, bundled script dependencies and template selection are partial.
 [Plugin REST routes](.agents/skills/add-rest-route/SKILL.md) support named

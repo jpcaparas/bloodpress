@@ -115,3 +115,21 @@
   .picture-picker form {flex-wrap:wrap}
   .picture-picker .media-grid {grid-template-columns:repeat(2,minmax(0,1fr))}
 }
+
+.classic-tools {display:flex; gap:4px; flex-wrap:wrap; border-block:1px solid var(--rule); padding-block:7px; margin-block:20px}
+.classic-tools button {font-size:.92rem; font-weight:550; padding:8px 12px; border-radius:5px}
+.classic-tools button:first-child {font-weight:780}
+.classic-tools button:nth-child(2) {font:italic 600 18px Georgia,serif}
+.classic-tools button:hover,.classic-tools button:focus-visible {color:var(--red); background:var(--blush)}
+.classic-text {min-height:320px; font:1.26rem/1.64 Georgia,serif; white-space:pre-wrap; overflow-wrap:anywhere; padding:6px 2px; outline-offset:8px}
+.classic-text:focus {outline:1px dashed var(--rule)}
+.classic-text img {height:auto; max-width:100%}
+.classic-text blockquote {margin:1em 0; padding-left:22px; border-left:3px solid var(--red); font-style:italic}
+.classic-text p {margin:0 0 .9em}
+.classic-text pre {white-space:pre-wrap}
+.classic-note {font-size:.9rem; color:var(--muted)}
+.classic-note:empty {display:none}
+@media(max-width:650px) {
+  .classic-tools button {padding:9px}
+  .classic-text {font-size:1.17rem}
+}

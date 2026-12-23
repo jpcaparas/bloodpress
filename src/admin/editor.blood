@@ -86,6 +86,7 @@ pub fn editor_page(site: Site, req: Request, mut vm: Machine) -> http.Response n
     }
     let state = obj([("classic",boolean(classic)),("id",uint(p.id)),("type",text(p.kind)),("status",text(p.status)),("source",text(p.content)),
         ("canUpload",boolean(req.can("upload_files"))),("link",text(p.link(site))),("base",text("${site.base}/wp-admin")),("canPublish",boolean(req.can("publish_$noun")))])
+    if classic { out.push("<script src=\"/bp-assets/classic-editor.js\" defer></script>") }
     out.push("<link rel=\"stylesheet\" href=\"/bp-assets/editor.css\"><script src=\"/bp-assets/block-codec.js\" defer></script><script src=\"/bp-assets/media-picker.js\" defer></script><script src=\"/bp-assets/editor.js\" defer></script>")
     out.push("<form id=\"editor\"><textarea id=\"initial\" hidden>${esc(state.json())}</textarea><div class=\"editbar\">")
     out.push("<a href=\"${esc(site.base)}/wp-admin/edit.php?post_type=${p.kind}\" class=\"back\">${icon("left")} ${if p.kind == "page" { "Pages" } else { "Posts" }}</a>")

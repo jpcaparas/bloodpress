@@ -54,7 +54,8 @@ from loading, set `BP_SKIP_PLUGINS=1` or `BP_SKIP_THEMES=1` while recovering.
   Issue and revoke them on the user profile. Keep the development server local.
 - `src/php/` owns the PHP lexer, parser, evaluator, callable dispatch, hooks,
   output buffers and serialization. `src/extensions/` connects that interpreter
-  to the CMS. Update `src/php/introspection.blood` when adding a native function.
+  to the CMS. Settings fields and signed submissions live in `settings_form.blood`.
+  Update `src/php/introspection.blood` when adding a native function.
   Keep interpreter state scoped to a single request or CLI invocation.
 - `src/content/` contains transactional post, revision and comment writes.
   Public forms, the desk and REST share the same persisted records.
@@ -69,7 +70,8 @@ from loading, set `BP_SKIP_PLUGINS=1` or `BP_SKIP_THEMES=1` while recovering.
   Small forms use the authenticated REST helper in `desk.js`.
   The editor keeps its block codec in `assets/block-codec.js` and its controls
   in `assets/editor.js`. The image dialog lives in `assets/media-picker.js`.
-  The logo, marks and tab icon live under `assets/brand/`.
+  PHP filters can select `assets/classic-editor.js` for a visual and HTML
+  editor. The logo, marks and tab icon live under `assets/brand/`.
 - `parity/` is an independent Blood package. Keep its HTTP client, cases and
   comparison logic out of the server package. `parity/PARITY.md` is run output.
 - `package.blood`, `workspace.blood` and `package.lock` describe dependencies.
