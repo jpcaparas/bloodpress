@@ -44,43 +44,183 @@ pub fn User.document(user: User, site: Site, embed: bool) -> Val {
     data
 }
 
-pub fn rest_users(req: Request, site: Site, id: Option<u64>) -> Rest needs { Db } fails { DbError } {
-    let t = Db.prefix()
-    let issues = common_issues(req,id.is_none())
-    if issues.any() { return issues.response() }
-    if req.get("context") == "edit" { return forbidden_context(if id.is_some() { "this user" } else { "users" }) }
-    if req.has("roles") || req.has("capabilities") {
-        let what = if req.has("roles") { "role" } else { "capability" }
-        return rest_error(401,"rest_user_cannot_view","Sorry, you are not allowed to filter users by $what.")
+pub fn Request.can_edit_user(req: Request, id: u64) -> bool {
+    id != 0 && (id == req.user_id || req.can("edit_users"))
+}
+
+pub fn Request.user_methods(req: Request, id: u64) -> Vec<str> {
+    let verbs: Vec<str> = ["GET"]
+    if req.can_edit_user(id) {
+        for method in ["POST","PUT","PATCH"] { verbs.push(method.clone()) }
     }
-    if req.has("who") { return rest_error(401,"rest_forbidden_who","Sorry, you are not allowed to query users by this parameter.") }
+    if req.can("delete_users") && id != req.user_id { verbs.push("DELETE") }
+    verbs
+}
+
+pub fn user_properties(id: u64) -> Val needs { Db } fails { DbError } {
+    let rows = query("SELECT meta_key,meta_value FROM ${Db.prefix()}usermeta WHERE user_id=$id AND meta_key IN ('first_name','last_name','nickname','locale','description') ORDER BY umeta_id",[])?
+    let result = object()
+    for row in rows {
+        if !result.has(row[0]) { result.put(row[0],text(row[1])) }
+    }
+    result
+}
+
+pub fn User.profile(user: User, site: Site, req: Request) -> Val needs { Db } fails { DbError } {
+    let data = user.document(site,req.is_embed())
+    let links = data.get("_links")
+    links.put("self",self_link("${site.api()}/wp/v2/users/${user.id}",req.user_methods(user.id)))
+    data.put("_links",links)
+    if req.editing() && (req.can_edit_user(user.id) || req.can("list_users")) {
+        let meta = user_properties(user.id)?
+        let member = user_membership(site,user.id)?
+        data.put("username",text(user.login))
+        for field in ["first_name","last_name","nickname","locale"] { data.put(field,text(meta.str_at(field))) }
+        data.put("email",text(user.email))
+        data.put("roles",strings(member.roles))
+        data.put("registered_date",api_date(user.registered))
+        data.put("capabilities",member.grants)
+        data.put("extra_capabilities",member.explicit)
+    }
+    data
+}
+
+pub fn rest_users(req: Request, site: Site, id: Option<u64>) -> Rest needs { Db, std.sys.Random } fails { DbError } {
+    if req.bad_body { return bad_json() }
+    if !req.is_read() { return mutate_user(req,site,id)? }
+    if invalid_users(req,id.is_none()) is .Some(error) { return error }
+    if id is .Some(key) {
+        let user = get_user(key)? ?? return rest_error(404,"rest_user_invalid_id","Invalid user ID.")
+        if req.editing() && !req.can_edit_user(key) && !req.can("list_users") {
+            return rest_error(req.auth_status(),"rest_forbidden_context","Sorry, you are not allowed to edit this user.")
+        }
+        if !req.can_edit_user(key) && !req.can("list_users") {
+            let published = scalar("SELECT ID FROM ${Db.prefix()}posts WHERE post_author=$key AND post_status='publish' AND post_type IN ('post','page','attachment') LIMIT 1",[])?
+            if published.is_empty() { return rest_error(req.auth_status(),"rest_user_cannot_view","Sorry, you are not allowed to list users.") }
+        }
+        return rest_ok(user.profile(site,req)?).allowed(std.text.join(req.user_methods(key),", "))
+    }
+    let page = find_users(req,site)?
+    let data = array()
+    for row in page.rows { data.push(User.from_row(row)?.profile(site,req)?) }
+    collection(data,page.total,req,site,"/wp/v2/users").allowed(if req.can("create_users") { "GET, POST" } else { "GET" })
+}
+
+priv fn user_enum(mut issues: Issues, req: Request, field: str, allowed: Vec<str>) {
+    let items = req.values(field)
+    for i in 0..items.len() {
+        if allowed.contains(items[i]) { continue }
+        let n = allowed.len()
+        let choices = "${std.text.join(allowed.slice(0,n-1),", ")}, and ${allowed[n-1]}"
+        issues.add(field,"rest_not_in_enum","$field[$i] is not one of $choices.",null())
+        return
+    }
+}
+
+priv fn published_types(req: Request) -> Vec<str> {
+    if !req.has("has_published_posts") { return [] }
+    let raw = std.text.lower(req.get("has_published_posts"))
+    if raw == "1" || raw == "true" { return ["post","page","attachment"] }
+    if raw == "0" || raw == "false" { return [] }
+    req.values("has_published_posts")
+}
+
+priv fn invalid_users(req: Request, list: bool) -> Option<Rest> {
+    let issues = common_issues(req,list)
+    if list {
+        issues.one_of(req,"orderby",["id","include","name","registered_date","slug","include_slugs","email","url"])
+        issues.one_of(req,"who",["authors"])
+        if !published_types(req).is_empty() {
+            let types: Vec<str> = []
+            for entry in core_types() { types.push(entry.slug.clone()) }
+            let raw = std.text.lower(req.get("has_published_posts"))
+            if raw != "true" && raw != "1" { user_enum(mut issues,req,"has_published_posts",types) }
+        }
+        user_enum(mut issues,req,"search_columns",["email","name","id","username","slug"])
+    }
+    if issues.any() { return .Some(issues.response()) }
+    if !list { return .None }
+    if !req.can("list_users") {
+        let status = req.auth_status()
+        if !req.values("roles").is_empty() || !req.values("capabilities").is_empty() {
+            let what = if !req.values("roles").is_empty() { "role" } else { "capability" }
+            return .Some(rest_error(status,"rest_user_cannot_view","Sorry, you are not allowed to filter users by $what."))
+        }
+        if req.has("who") && !req.can("edit_posts") {
+            return .Some(rest_error(status,"rest_forbidden_who","Sorry, you are not allowed to query users by this parameter."))
+        }
+        if req.get("orderby") == "email" || req.get("orderby") == "registered_date" {
+            return .Some(rest_error(status,"rest_forbidden_orderby","Sorry, you are not allowed to order users by this parameter."))
+        }
+        if req.editing() { return .Some(rest_error(status,"rest_forbidden_context","Sorry, you are not allowed to edit users.")) }
+    }
+    .None
+}
+
+priv fn match_user_roles(mut sel: Selection, req: Request, site: Site) needs { Db } fails { DbError } {
+    let roles = req.values("roles")
+    let capabilities = req.values("capabilities")
+    let authors = req.get("who") == "authors"
+    if roles.is_empty() && capabilities.is_empty() && !authors { return }
+    let t = Db.prefix()
+    let definitions = unserialize(site.option("${t}user_roles")) ?? array()
+    let rows = query("SELECT user_id,meta_value FROM ${t}usermeta WHERE meta_key=?",["${t}capabilities"])?
+    let matched: Vec<str> = []
+    for row in rows {
+        let grants = unserialize(row[1]) ?? continue
+        let m = membership(definitions,grants)
+        if authors && !m.grants.get("edit_posts").truth() { continue }
+        let ok = roles.is_empty()
+        for role in roles { if m.roles.contains(role) { ok = true; break } }
+        if !ok { continue }
+        ok = capabilities.is_empty()
+        for cap in capabilities { if m.grants.get(cap).truth() { ok = true; break } }
+        if ok { matched.push(row[0].clone()) }
+    }
+    sel.add("u.ID IN (${sql_ids(matched)})")
+}
+
+pub fn find_users(req: Request, site: Site) -> Rows needs { Db } fails { DbError } {
+    let t = Db.prefix()
     let order = match req.get("orderby") {
         "id" => "u.ID"
         "slug" => "u.user_nicename"
         "registered_date" => "u.user_registered"
+        "email" => "u.user_email"
+        "url" => "u.user_url"
         _ => "u.display_name"
     }
-    let sel = selection_for(req,id,"u.ID",order,"asc")
-    if !req.can("list_users") && !(req.user_id > 0 && id == .Some(req.user_id)) {
+    let sel = selection_for(req,.None,"u.ID",order,"asc")
+    let types = published_types(req)
+    if !req.can("list_users") {
         sel.add("u.ID IN (SELECT post_author FROM ${t}posts WHERE post_status='publish' AND post_type IN ('post','page','attachment'))")
     }
-    if id.is_none() {
-        sel.slugs(req,"u.user_nicename")
-        if req.has("search") {
-            let term = like_pattern(req.get("search"))
-            sel.add("u.display_name LIKE ? ESCAPE '!' OR u.user_nicename LIKE ? ESCAPE '!'")
-            sel.params.push(term.clone())
+    if !types.is_empty() {
+        let marks: Vec<str> = []
+        for kind in types { marks.push("?"); sel.params.push(kind.clone()) }
+        sel.add("u.ID IN (SELECT post_author FROM ${t}posts WHERE post_status='publish' AND post_type IN (${std.text.join(marks,",")}))")
+    }
+    sel.slugs(req,"u.user_nicename")
+    match_user_roles(mut sel,req,site)?
+    if !req.get("search").is_empty() {
+        let columns = req.values("search_columns")
+        let term = like_pattern(std.text.trim_matches(req.get("search"),"*"))
+        let pieces: Vec<str> = []
+        for (key,column) in [("name","u.display_name"),("slug","u.user_nicename"),("id","u.ID"),("email","u.user_email"),("username","u.user_login")] {
+            if !columns.is_empty() && !columns.contains(key) { continue }
+            if (key=="email" || key=="username") && !req.can("list_users") { continue }
+            if key == "id" {
+                if digits(req.get("search")) { pieces.push("u.ID=${number(req.get("search"))}") }
+            } else {
+                pieces.push("$column LIKE ? ESCAPE '!'")
+                sel.params.push(term.clone())
+            }
+        }
+        if pieces.is_empty() {
+            pieces.push("u.display_name LIKE ? ESCAPE '!'")
             sel.params.push(term)
         }
+        sel.add(std.text.join(pieces," OR "))
     }
-    let page = sel.read(user_source(t),USER_FIELDS)?
-    let data = array()
-    for row in page.rows {
-        data.push(User.from_row(row)?.document(site,req.is_embed()))
-    }
-    if id.is_some() {
-        if data.items.is_empty() { return rest_error(404,"rest_user_invalid_id","Invalid user ID.") }
-        return rest_ok(data.at(0))
-    }
-    collection(data,page.total,req,site,"/wp/v2/users")
+    sel.read(user_source(t),USER_FIELDS)?
 }

@@ -1,0 +1,85 @@
+namespace bloodpress
+
+pub fn unique_user_slug(id: u64, value: str) -> str needs { Db } fails { DbError } {
+    let base = slugify(value)
+    let slug = bounded_slug(base,"",50)
+    let n: u64 = 2
+    loop {
+        let occupied = scalar("SELECT ID FROM ${Db.prefix()}users WHERE user_nicename=? AND ID!=$id LIMIT 1",[slug.clone()])?
+        if occupied.is_empty() { return slug }
+        slug = bounded_slug(base,"-$n",50)
+        n += 1
+        if n > 100000 { fail .TooLarge }
+    }
+}
+
+/// Replace assigned roles without destroying direct grants or denials. Role
+/// assignments use a site-specific metadata key, including on imported sites.
+pub fn assign_roles(site: Site, id: u64, roles: Vec<str>) needs { Db } fails { DbError } {
+    let t = Db.prefix()
+    let definitions = unserialize(site.option("${t}user_roles")) ?? fail DbError.Encoding
+    let raw = user_meta(id,"${t}capabilities")?
+    let caps = if raw.is_empty() { array() } else { unserialize(raw) ?? fail DbError.Encoding }
+    if !(caps.kind is .Array) { fail .Encoding }
+    for role in definitions.keys { caps.drop_key(role) }
+    for role in roles {
+        if !definitions.has(role) { fail .Parameters }
+        caps.put(role,boolean(true))
+    }
+    let member = membership(definitions,caps)
+    let level:u64 = 0
+    for i in 0..=10 { if member.grants.get("level_$i").truth() { level = i } }
+    set_user_meta(id,"${t}capabilities",caps.serialized())?
+    set_user_meta(id,"${t}user_level","$level")?
+}
+
+pub fn store_user(site: Site, mut user: User, args: Val, hash: str, roles: Vec<str>) needs { Db } fails { DbError } {
+    let t = Db.prefix()
+    let new_user = user.id == 0
+    if new_user {
+        let row = Db.query("INSERT INTO ${t}users (user_login,user_pass,user_nicename,user_email,user_url,user_registered,user_activation_key,user_status,display_name) VALUES (?,?,?,?,?,?,'',0,?)",
+            [user.login.clone(),hash.clone(),user.slug.clone(),user.email.clone(),user.url.clone(),user.registered.clone(),user.name.clone()])?
+        user.id = row.inserted
+        if user.id == 0 { fail .Protocol }
+    } else {
+        let _ = Db.query("UPDATE ${t}users SET user_nicename=?,user_email=?,user_url=?,display_name=? WHERE ID=${user.id}",
+            [user.slug.clone(),user.email.clone(),user.url.clone(),user.name.clone()])?
+        if !hash.is_empty() {
+            let _ = Db.query("UPDATE ${t}users SET user_pass=?,user_activation_key='' WHERE ID=${user.id}",[hash.clone()])?
+            remove_user_meta(user.id,"session_tokens")?
+        } else if args.has("email") {
+            let _ = Db.query("UPDATE ${t}users SET user_activation_key='' WHERE ID=${user.id}",[])?
+        }
+    }
+    if new_user || args.has("roles") { assign_roles(site,user.id,roles)? }
+    if new_user { set_user_meta(user.id,"show_admin_bar_front","true")? }
+    for field in ["first_name","last_name","nickname","locale","description"] {
+        if !new_user && !args.has(field) { continue }
+        let value = strip_tags(args.str_at(field)).trim()
+        if field == "nickname" && value.is_empty() { value = user.login.clone() }
+        if field == "description" { value = limited_html(args.str_at(field)).trim() }
+        set_user_meta(user.id,field,value)?
+    }
+}
+
+/// The caller starts the transaction and checks both user IDs. A request to
+/// erase authored content uses the same cleanup as permanent post deletion.
+pub fn remove_account(id: u64, to: Option<u64>) needs { Db } fails { DbError } {
+    let t = Db.prefix()
+    if to is .Some(author) {
+        let _ = Db.query("UPDATE ${t}posts SET post_author=$author WHERE post_author=$id",[])?
+        let _ = Db.query("UPDATE ${t}links SET link_owner=$author WHERE link_owner=$id",[])?
+    } else {
+        let sel = Selection {where_sql:"p.post_author=$id",limit:100,order:"p.ID DESC"}
+        loop {
+            let posts = sel.posts()?
+            if posts.is_empty() { break }
+            for p in posts {
+                if get_post(p.id)? is .Some(current) { remove_post_records(current)? }
+            }
+        }
+        let _ = Db.query("DELETE FROM ${t}links WHERE link_owner=$id",[])?
+    }
+    let _ = Db.query("DELETE FROM ${t}usermeta WHERE user_id=$id",[])?
+    let _ = Db.query("DELETE FROM ${t}users WHERE ID=$id",[])?
+}

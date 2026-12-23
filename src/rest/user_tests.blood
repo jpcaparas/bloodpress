@@ -1,0 +1,58 @@
+namespace bloodpress
+
+test "account mutations protect private data and roles, invalidate sessions and reassign posts" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("bp-users")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let cfg = Config {sqlite:std.path.join(tmp.path(),"members.sqlite"),prefix:"crew_",writable:true,url:"http://localhost:8129",demo_password:"example test passphrase"}
+        prepare_demo(cfg)?
+        provide { SQLite(cfg) } {
+            let site = Site.load(cfg)?
+            let reg = core_routes()?
+            let secret = random_token(24)?
+            let r = Request {method:.Post,now:std.sys.Clock.wall().ns,
+                json:obj([("username",text("Archer")),("email",text("a@example.test")),("password",text(secret)),("name",text("A. Writer"))])}
+            let root = "/wp/v2/users"
+            assert api_request(reg,site,r,root)?.status == 401
+            r.identify(site,1)?
+            let created = api_request(reg,site,r,root)?
+            assert created.status == 201
+            assert created.data.get("roles").at(0).data == "subscriber"
+            assert !created.data.json().contains(secret)
+            assert api_request(reg,site,r,root)?.status == 400
+            let id = number(created.data.str_at("id"))
+            let path = "$root/$id"
+            let own = Request {method:.Patch,json:obj([("roles",strings(["administrator"]))])}
+            own.identify(site,id)?
+            assert !own.can("publish_posts")
+            assert api_request(reg,site,own,"$root/me")?.status == 403
+            own.json = obj([("first_name",text("A")),("nickname",text("Arch"))])
+            assert api_request(reg,site,own,"$root/me")?.data.str_at("nickname") == "Arch"
+            let grants = user_membership(site,id)?.explicit
+            grants.put("delete_published_posts",boolean(false))
+            set_user_meta(id,"crew_capabilities",grants.serialized())?
+            r.json = obj([("roles",strings(["author"]))])
+            assert api_request(reg,site,r,path)?.status == 200
+            own.identify(site,id)?
+            assert own.can("publish_posts") && !own.can("delete_published_posts")
+            own.method = .Post
+            own.json = obj([("status",text("publish")),("title",text("New entry"))])
+            let created_post = api_request(reg,site,own,"/wp/v2/posts")?
+            assert created_post.status == 201
+            let post_id = number(created_post.data.str_at("id"))
+            let public = api_request(reg,site,Request {},path)?
+            assert public.status == 200 && !public.data.has("roles") && !public.data.has("email")
+            change_session(id,"test-session",unix_now()+900,unix_now(),"test")?
+            let changed = random_token(24)?
+            r.json = obj([("password",text(changed))])
+            assert api_request(reg,site,r,path)?.status == 200
+            assert user_meta(id,"session_tokens")?.is_empty()
+            assert authenticate("a@example.test",changed)?.is_some()
+            r.method = .Delete
+            r.json = obj([("force",boolean(true)),("reassign",uint(1))])
+            assert api_request(reg,site,r,path)?.data.flag("deleted")
+            assert (get_post(post_id)? ?? fail DbError.Missing).author == 1
+            assert get_user(id)?.is_none()
+        }
+    }
+}

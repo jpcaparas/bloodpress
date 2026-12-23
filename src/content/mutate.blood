@@ -54,10 +54,15 @@ pub fn trash_post(move p: Post, site: Site, now: i64) -> Post needs { Db } fails
 }
 
 pub fn erase_post(p: Post) needs { Db } fails { DbError } {
-    let t = Db.prefix()
-    let id = p.id
     begin_write()?
     errdefer rollback_write()
+    remove_post_records(p)?
+    commit_write()?
+}
+
+pub fn remove_post_records(p: Post) needs { Db } fails { DbError } {
+    let t = Db.prefix()
+    let id = p.id
     let terms = post_taxonomies(id)?
     let _ = Db.query("DELETE FROM ${t}term_relationships WHERE object_id=$id",[])?
     for term in terms { recount_term(term)? }
@@ -67,7 +72,6 @@ pub fn erase_post(p: Post) needs { Db } fails { DbError } {
     let _ = Db.query("DELETE FROM ${t}posts WHERE ID=$id OR (post_parent=$id AND post_type='revision')",[])?
     let _ = Db.query("UPDATE ${t}posts SET post_parent=${p.parent} WHERE post_parent=$id",[])?
     if p.kind == "post" { set_sticky(id,false)? }
-    commit_write()?
 }
 
 test "post lifecycle keeps GUIDs, taxonomy counts and revisions in sync" {

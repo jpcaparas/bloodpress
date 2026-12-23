@@ -28,6 +28,10 @@ pub fn Issues.range(mut issues: Issues, key: str, n: str, min: i64, max: i64) {
 pub fn Issues.one_of(mut issues: Issues, req: Request, key: str, choices: Vec<str>) {
     if !req.has(key) || choices.contains(req.get(key)) || choices.is_empty() { return }
     let n = choices.len()
+    if n == 1 {
+        issues.add(key,"rest_not_in_enum","$key is not ${choices[0]}.",null())
+        return
+    }
     let list = if n <= 2 { std.text.join(choices, " and ") }
         else { "${std.text.join(choices.slice(0,n-1), ", ")}, and ${choices[n-1]}" }
     issues.add(key, "rest_not_in_enum", "$key is not one of $list.", null())

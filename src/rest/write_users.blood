@@ -1,0 +1,143 @@
+namespace bloodpress
+
+priv fn validate_user(req: Request, args: Val, creating: bool) -> Option<Rest> {
+    let issues = Issues {}
+    if req.method is .Delete {
+        if req.missing(["reassign"]) is .Some(error) { return .Some(error) }
+        issues.bool_input(args,"force")
+        let raw = args.get("reassign")
+        if raw.data!="false" && !(raw.kind is .Bool && !raw.truth()) && !(digits(raw.data) && raw.kind != .Bool) {
+            issues.add("reassign","rest_invalid_param","Invalid user parameter(s).",obj([("status",uint(400))]))
+        }
+    } else {
+        if creating && req.missing(["username","email","password"]) is .Some(error) { return .Some(error) }
+        if args.has("username") && !valid_login(args.str_at("username")) {
+            issues.add("username","rest_user_invalid_username","This username is invalid because it uses illegal characters. Please enter a valid username.",obj([("status",uint(400))]))
+        }
+        for field in ["name","first_name","last_name"] { issues.str_input(args,field) }
+        if args.has("email") && !clean_email(args.str_at("email")) { issues.add("email","rest_invalid_email","Invalid email address.",null()) }
+        for field in ["url","description"] { issues.str_input(args,field) }
+        issues.enum_input(args,"locale",["","en_US"])
+        for field in ["nickname","slug","password"] { issues.str_input(args,field) }
+        if args.has("password") && args.get("password").kind is .Text {
+            let raw = args.str_at("password")
+            if raw.trim().is_empty() || raw.contains("\\") || raw.len() > 4096 {
+                issues.add("password","rest_user_invalid_password","Passwords must contain text and cannot contain a backslash.",obj([("status",uint(400))]))
+            }
+        }
+    }
+    if issues.any() { return .Some(issues.response()) }
+    .None
+}
+
+priv fn delete_user(req: Request, site: Site, args: Val, u: User) -> Rest needs { Db } fails { DbError } {
+    if !args.flag("force") { return rest_error(501,"rest_trash_not_supported","Users do not support trashing. Set 'force=true' to delete.") }
+    let target = args.get("reassign")
+    let owner: Option<u64> = .None
+    if target.data != "false" && !(target.kind is .Bool && !target.truth()) {
+        let id = number(target.data)
+        if id == 0 || id == u.id || get_user(id)?.is_none() { return rest_error(400,"rest_user_invalid_reassign","Invalid user ID for reassignment.") }
+        owner = .Some(id)
+    }
+    let before = u.profile(site,req.as_editor())?
+    remove_account(u.id,owner)?
+    rest_ok(obj([("deleted",boolean(true)),("previous",before)])).allowed("")
+}
+
+priv fn user_changes(req: Request, site: Site, args: Val, move user: User) -> Rest needs { Db, std.sys.Random } fails { DbError } {
+    if req.method is .Delete { return delete_user(req,site,args,user)? }
+    let creating = user.id == 0
+    let roles: Vec<str> = if args.has("roles") { args.string_list("roles") } else { [site.option("default_role")] }
+    if creating || args.has("roles") {
+        let definitions = unserialize(site.option("${Db.prefix()}user_roles")) ?? array()
+        for role in roles {
+            if !definitions.has(role) { return rest_error(400,"rest_user_invalid_role","The role $role does not exist.") }
+        }
+        if req.user_id == user.id {
+            let assigned = array()
+            for role in roles { assigned.put(role,boolean(true)) }
+            if !membership(definitions,assigned).grants.get("edit_users").truth() {
+                return rest_error(403,"rest_user_invalid_role","You cannot remove your own access to user management.")
+            }
+        }
+    }
+    if creating {
+        user.login = args.str_at("username")
+        if account_for(user.login,false)?.is_some() { return rest_error(400,"existing_user_login","This username is already in use.") }
+        user.registered = sql_date(req.now)
+    } else if args.has("username") && args.str_at("username") != user.login {
+        return rest_error(400,"rest_user_invalid_argument","Username is not editable.")
+    }
+    if args.has("email") {
+        user.email = args.str_at("email")
+        if account_for(user.email,true)? is .Some(existing) && existing.id != user.id {
+            return rest_error(400,"rest_user_invalid_email","This email address is already in use.")
+        }
+    }
+    if args.has("url") {
+        user.url = clean_link(args.str_at("url"))
+        if user.url.len() > 100 { return rest_error(400,"rest_user_invalid_url","This address is too long.") }
+    }
+    if args.has("name") { user.name = strip_tags(args.str_at("name")).trim() }
+    if user.name.is_empty() {
+        let full = "${args.str_at("first_name")} ${args.str_at("last_name")}"
+        user.name = strip_tags(full).trim()
+        if user.name.is_empty() { user.name = user.login.clone() }
+    }
+    if user.name.len() > 250 { return rest_error(400,"rest_user_invalid_argument","The display name is too long.") }
+    if creating || args.has("slug") {
+        let requested = args.str_at("slug")
+        let base = if requested.is_empty() { user.login.clone() } else { requested.clone() }
+        user.slug = unique_user_slug(user.id,base)?
+        if user.slug.is_empty() { return rest_error(400,"rest_user_invalid_slug","Invalid slug.") }
+        if !requested.is_empty() && slugify(requested) != user.slug { return rest_error(400,"rest_user_invalid_slug","Invalid slug.") }
+    }
+    let hash = if args.has("password") { hash_password(args.str_at("password"))? } else { "" }
+    store_user(site,mut user,args,hash,roles)?
+    let saved = get_user(user.id)? ?? fail DbError.Missing
+    let result = rest_ok(saved.profile(site,req.as_editor())?)
+    if creating {
+        result.status = 201
+        result.headers.push(("Location","${site.api()}/wp/v2/users/${user.id}"))
+    }
+    result
+}
+
+pub fn mutate_user(req: Request, site: Site, id: Option<u64>) -> Rest needs { Db, std.sys.Random } fails { DbError } {
+    let args = req.payload()
+    let key = id ?? 0
+    let current: Option<User> = if id.is_some() { get_user(key)? } else { .None }
+    let me = req.path.ends_with("/users/me") || req.get("rest_route").ends_with("/users/me")
+    let allow = if id.is_none() { if req.can("create_users") { "GET, POST" } else { "GET" } }
+        else if current.is_some() || me { std.text.join(req.user_methods(key),", ") } else { "" }
+    if validate_user(req,args,id.is_none()) is .Some(bad) { return bad.allowed(allow) }
+    let missing = rest_error(404,"rest_user_invalid_id","Invalid user ID.").allowed(allow)
+    if id.is_some() && current.is_none() { return missing }
+    let status = req.auth_status()
+    if req.method is .Delete {
+        if !req.can("delete_users") || key == req.user_id {
+            return rest_error(status,"rest_user_cannot_delete","Sorry, you are not allowed to delete this user.").allowed(allow)
+        }
+    } else {
+        if id.is_none() && !req.can("create_users") {
+            return rest_error(status,"rest_cannot_create_user","Sorry, you are not allowed to create new users.").allowed(allow)
+        }
+        if args.has("roles") && !req.can("promote_users") {
+            return rest_error(status,"rest_cannot_edit_roles","Sorry, you are not allowed to edit roles of this user.").allowed(allow)
+        }
+        if id.is_some() && !req.can_edit_user(key) {
+            return rest_error(status,"rest_cannot_edit","Sorry, you are not allowed to edit this user.").allowed(allow)
+        }
+    }
+    if !Db.writable() { return rest_error(403,"rest_forbidden","This site is open for reading only.") }
+    begin_write()?
+    errdefer rollback_write()
+    if !Db.sqlite() { let _ = query("SELECT option_id FROM ${Db.prefix()}options WHERE option_name='default_role' FOR UPDATE",[])? }
+    let user = User {}
+    if id.is_some() { user = get_user(key)? ?? { rollback_write(); return missing } }
+    let result = user_changes(req,site,args,user)?
+    if result.status >= 400 { rollback_write(); return result.allowed(allow) }
+    commit_write()?
+    if req.method is .Delete { return result }
+    result.allowed(allow)
+}
