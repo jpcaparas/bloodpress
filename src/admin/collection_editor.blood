@@ -106,7 +106,7 @@ pub fn Machine.collection_editor(mut vm: Machine, initial: Post, creating: bool,
     out.push(vm.drain())
     out.push("<div id=\"poststuff\"><div id=\"post-body\"><div id=\"post-body-content\">")
     let features=vm.get_global("_wp_post_type_features").get(kind)
-    if features.has("title") || !features.has("editor") {
+    if features.has("title") {
         let label=vm.apply("enter_title_here",arr([text("Title"),subject.clone()]),true)?
         out.push("<div id=\"titlediv\"><label for=\"title\">${esc(strip_tags(label.php_string()))}</label><input type=\"text\" id=\"title\" name=\"post_title\" value=\"${esc(p.title)}\" autocomplete=\"off\"></div>")
     }

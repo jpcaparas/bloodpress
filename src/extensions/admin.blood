@@ -110,6 +110,7 @@ pub fn Machine.decorate_desk(mut vm: Machine, move response: http.Response) -> h
     vm.show_toolbar()?
     let bar=vm.drain()
     if !bar.is_empty() { document=insert_at_marker(document,"</header>${desk_workspace()}",bar,false) }
+    vm.action("in_admin_header")?
     vm.action("admin_notices")?
     vm.action("all_admin_notices")?
     let notices=vm.drain()
@@ -194,6 +195,7 @@ test "Desk hooks run in the selected screen and leave redirects clean" {
             add_action('admin_head-edit.php', function(){echo '<style>.aside{display:none}</style>';});
             add_action('load-edit.php',function(){ add_screen_option('per_page',['default'=>15]); });
             add_action('admin_notices',function(){echo '<aside>'.get_current_screen()->id.':'.get_current_screen()->get_option('per_page','default').'</aside>';});
+            add_action('in_admin_header',function(){echo '<b>Editor</b>';});
             add_action('admin_footer',function(){echo '<script>ready()</script>';});
         "#,"desk.php")?
         vm.start_admin()?
@@ -201,7 +203,7 @@ test "Desk hooks run in the selected screen and leave redirects clean" {
         assert moved.status==303 && !vm.actions.contains("action:admin_notices")
         let page=vm.decorate_desk(html(200,"<head></head><body><main class=\"workspace\" id=\"wpbody-content\" tabindex=\"-1\">Page</main></body>"))?
         if page.body is .Text(body) {
-            assert body=="<head><script>window.ajaxurl=\"/wp-admin/admin-ajax.php\";window.wpApiSettings={\"root\":\"/?rest_route=/\",\"nonce\":\"\",\"versionString\":\"wp/v2/\"}</script><script id=\"jquery-js\" src=\"/bp-assets/extension-dom.js\"></script>\n<style>.aside{display:none}</style></head><body><main class=\"workspace\" id=\"wpbody-content\" tabindex=\"-1\"><aside>edit-page:15</aside>Page</main><script>ready()</script></body>"
+            assert body=="<head><script>window.ajaxurl=\"/wp-admin/admin-ajax.php\";window.wpApiSettings={\"root\":\"/?rest_route=/\",\"nonce\":\"\",\"versionString\":\"wp/v2/\"}</script><script id=\"jquery-js\" src=\"/bp-assets/extension-dom.js\"></script>\n<style>.aside{display:none}</style></head><body><main class=\"workspace\" id=\"wpbody-content\" tabindex=\"-1\"><b>Editor</b><aside>edit-page:15</aside>Page</main><script>ready()</script></body>"
         } else { assert false }
     }
 }
