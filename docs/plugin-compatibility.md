@@ -44,7 +44,11 @@ page cache was off. These checks do not establish that Akismet classified
 spam or that thumbnail regeneration produced an image. The script uses
 neither a service credential nor a missing thumbnail fixture.
 
-Two adjustments were needed in a local copy of `jobs.js`.
+The final development build completed the combined browser run with all
+ten scripted steps reporting success, including activation. The signed
+journal, dashboard, published form page and feed all returned 200.
+We allowed longer browser timeouts on that build and made two adjustments
+in a local copy of `jobs.js`.
 
 - Contact Form 7 version 6.2.6 lists a checkbox, title, author and date.
   Its form editor exposes the shortcode. Read `#wpcf7-shortcode` on the
