@@ -20,7 +20,15 @@ pub fn Reader.modifiers(mut r: Reader) -> str {
     list
 }
 
-pub fn Reader.function_def(mut r: Reader) -> u64 fails { PhpError } {
+priv fn reflection_modifiers(mods: str) -> u8 {
+    let flags=if mods.contains("private ") { 4u8 } else if mods.contains("protected ") { 2u8 } else { 1u8 }
+    if mods.contains("static ") { flags = flags | 16u8 }
+    if mods.contains("final ") { flags = flags | 32u8 }
+    if mods.contains("abstract ") { flags = flags | 64u8 }
+    flags
+}
+
+pub fn Reader.function_def(mut r: Reader, mods: str = "") -> u64 fails { PhpError } {
     let line = r.line()
     let arrow = r.take("fn")
     if !arrow { r.expect("function")? }
@@ -60,6 +68,8 @@ pub fn Reader.function_def(mut r: Reader) -> u64 fails { PhpError } {
     } else if r.take(";") { 0u64 } else { r.block()? }
     let id=r.emit(if arrow { .Arrow } else { .Func },line,name,[args,captures,body])
     r.code[id-r.base].returns_reference=by_ref
+    r.code[id-r.base].end_line=r.tokens[r.pos-1].line.to_u32()
+    r.code[id-r.base].modifiers=reflection_modifiers(mods)
     id
 }
 
@@ -78,11 +88,13 @@ pub fn Reader.const_defs(mut r: Reader, property: bool) -> u64 fails { PhpError 
 
 pub fn Reader.class_def(mut r: Reader) -> u64 fails { PhpError } {
     let line = r.line()
-    let _ = r.modifiers()
+    let mods = r.modifiers()
     let kind = r.identifier()?
     if kind != "class" && kind != "interface" && kind != "trait" && kind != "enum" { fail r.error("Expected class declaration") }
     let name = r.identifier()?
-    r.class_body(line,kind,name)?
+    let id=r.class_body(line,kind,name)?
+    r.code[id-r.base].modifiers=reflection_modifiers(mods)
+    id
 }
 
 pub fn Reader.class_body(mut r: Reader, line: u64, kind: str, name: str) -> u64 fails { PhpError } {
@@ -110,7 +122,7 @@ pub fn Reader.class_body(mut r: Reader, line: u64, kind: str, name: str) -> u64 
         if r.take(";") { continue }
         r.attributes()?
         let mods = r.modifiers()
-        if r.at("function") { members.push(r.function_def()?) }
+        if r.at("function") { members.push(r.function_def(mods)?) }
         else if r.take("const") || r.take("case") { members.push(r.const_defs(false)?) }
         else if r.take("use") {
             loop {
@@ -128,7 +140,9 @@ pub fn Reader.class_body(mut r: Reader, line: u64, kind: str, name: str) -> u64 
             members.push(group)
         }
     }
-    r.emit(.ClassDef,line,name.clone(),members)
+    let id=r.emit(.ClassDef,line,name.clone(),members)
+    r.code[id-r.base].end_line=r.tokens[r.pos-1].line.to_u32()
+    id
 }
 
 pub fn Reader.use_names(mut r: Reader) -> u64 fails { PhpError } {

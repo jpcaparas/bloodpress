@@ -34,6 +34,7 @@ pub fn Machine.construct_native(mut vm: Machine, name: str, args: Val) -> Option
 
 pub fn Machine.native_method(mut vm: Machine, receiver: Val, class: str, method: str, args: Val) -> Val needs { PhpHost } fails { PhpError } {
     let key = std.text.lower(method)
+    if class.starts_with("Reflection") && reflector(std.text.lower(class)) { return vm.reflection_method(receiver,class,key,args)? }
     if class.eq_ignore_ascii_case("WP_Filesystem_Direct") { return vm.direct_files(key,args)? }
     if container_class(class) { return vm.container_method(receiver,key,args)? }
     if class.eq_ignore_ascii_case("WP_Scripts") { return vm.asset_method("scripts",key,args)? }

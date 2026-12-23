@@ -1,5 +1,10 @@
 # Plugin checks
 
+On a separate SQLite copy with the other nine plugins active, Query Monitor
+activated from the CLI. The home page, login, REST posts and signed dashboard
+all returned 200. This checks combined startup. Individual workflows below
+were tested separately.
+
 Each row uses a fresh SQLite journal and one unmodified plugin. The CLI
 runs the activation hook and a separate PHP machine starts the candidate
 configuration in web mode. A second invocation loads the saved site and checks

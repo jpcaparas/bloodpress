@@ -25,6 +25,7 @@ pub struct PhpFunction {
 
 pub struct PhpClass {
     name: str
+    node: u64 = 0
     kind: str = "class"
     parent: str = ""
     interfaces: Vec<str> = []
@@ -64,6 +65,7 @@ pub struct Machine {
     array_positions: Map<u64,i64> = Map.new<u64,i64>()
     statics: Map<str,u64> = Map.new<str,u64>()
     constants: Val = array()
+    reflections: Map<u64,ReflectionInfo> = Map.new<u64,ReflectionInfo>()
     functions: Map<str,PhpFunction> = Map.new<str,PhpFunction>()
     pending_classes: Map<str,(u64,str)> = Map.new<str,(u64,str)>()
     classes: Map<str,PhpClass> = Map.new<str,PhpClass>()

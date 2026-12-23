@@ -63,7 +63,7 @@ pub fn Machine.eval(mut vm: Machine, id: u64) -> Val needs { PhpHost } fails { P
         }
         .Empty => boolean(ins.kids.is_empty() || !vm.probe(ins.kids[0],"empty")?.truth())
         .Func | .Arrow => vm.declare_function(id,"")?
-        .ClassDef => { vm.declare_class(ins)?; null() }
+        .ClassDef => { vm.declare_class(ins,id)?; null() }
         .Global | .StaticLocal | .Constant | .Namespace | .Import | .Unset => vm.bind_statement(ins)?
         .Sequence | .Branch | .Switch | .Match | .Try => vm.control(ins)?
         .While | .DoWhile | .Foreach | .For => vm.iterate(ins)?

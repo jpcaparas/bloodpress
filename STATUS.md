@@ -219,6 +219,9 @@ the collection editor, then stored both fields on a post. The main editor
 uses a signed form for plugin panels. Query filters can narrow secondary
 post selects, including lookups by the key of a particular field.
 PHP handles error callbacks, shutdown actions and output filtering.
+Reflection can locate PHP functions, closures, classes and inherited methods,
+inspect user-defined parameters and invoke callbacks. Native function
+parameter metadata and return types are incomplete.
 The memory counters report Linux process RSS and the high-water mark.
 The PHP environment is per request and does not inherit server secrets.
 All ten extensions in the plugin checks activated and started on SQLite

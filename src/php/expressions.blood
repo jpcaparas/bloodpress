@@ -133,7 +133,7 @@ priv fn Reader.atom(mut r: Reader) -> u64 fails { PhpError } {
         r.pos += 2
         return r.array_literal(line,")")?
     }
-    if r.at("static") && (r.look(1,"function") || r.look(1,"fn")) { r.pos += 1 }
+    if r.at("static") && (r.look(1,"function") || r.look(1,"fn")) { r.pos += 1; return r.function_def("static ")? }
     if r.at("function") || r.at("fn") { return r.function_def()? }
     if r.take("match") { return r.match_value(line)? }
     if r.take("yield") {

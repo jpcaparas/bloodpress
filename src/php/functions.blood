@@ -22,10 +22,11 @@ pub fn Machine.declare_function(mut vm: Machine, id: u64, owner: str) -> Val fai
         let f = vm.frame()
         callback.owner = vm.frames[f].owner.clone()
         callback.called = vm.called_class()
-        if vm.frames[f].slots.lookup("this") is .Some(receiver) { callback.captured.insert("this",receiver) }
+        if (ins.modifiers & 16u8)==0 && vm.frames[f].slots.lookup("this") is .Some(receiver) { callback.captured.insert("this",receiver) }
         if ins.op is .Arrow {
             let names = vm.frames[f].slots.keys()
             for entry in names {
+                if entry=="this" { continue }
                 let copy = vm.get_var(entry)
                 callback.captured.insert(entry.clone(),vm.cell(copy))
             }

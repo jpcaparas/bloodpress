@@ -10,7 +10,7 @@ pub fn Machine.resolve_class(mut vm: Machine, id: u64) -> str needs { PhpHost } 
     let node = vm.program.code[id].clone()
     if node.op is .ClassDef {
         let name = vm.qualified(node.data)
-        if !vm.classes.contains(std.text.lower(name)) { vm.declare_class(node)? }
+        if !vm.classes.contains(std.text.lower(name)) { vm.declare_class(node,id)? }
         return name
     }
     if !(node.op is .Name) {
@@ -48,6 +48,10 @@ pub fn Machine.is_a(vm: Machine, object: Val, name: str) -> bool {
     for _ in 0..64 {
         if class_name.is_empty() { return false }
         if class_name.eq_ignore_ascii_case(target) { return true }
+        if class_name.starts_with("Reflection") && reflector(std.text.lower(class_name)) {
+            if target.eq_ignore_ascii_case("Reflector") { return true }
+            if target.eq_ignore_ascii_case("ReflectionFunctionAbstract") && (class_name=="ReflectionFunction" || class_name=="ReflectionMethod") { return true }
+        }
         if target.eq_ignore_ascii_case("DateTimeInterface") && (class_name.eq_ignore_ascii_case("DateTime") || class_name.eq_ignore_ascii_case("DateTimeImmutable")) { return true }
         if class_name.eq_ignore_ascii_case("WP_Filesystem_Direct") && target.eq_ignore_ascii_case("WP_Filesystem_Base") { return true }
         if container_class(class_name) {
@@ -78,11 +82,11 @@ pub fn Machine.method_name(vm: Machine, class: str, method: str) -> str {
     std.text.lower("$class::$method")
 }
 
-pub fn Machine.declare_class(mut vm: Machine, ins: Instruction) needs { PhpHost } fails { PhpError } {
+pub fn Machine.declare_class(mut vm: Machine, ins: Instruction, node: u64) needs { PhpHost } fails { PhpError } {
     let name = vm.qualified(ins.data)
     let lower = std.text.lower(name)
     if vm.classes.contains(lower) { fail vm.error("Class $name is already declared") }
-    let class = PhpClass { name:name.clone(),kind:vm.program.code[ins.kids[1]].data.clone() }
+    let class = PhpClass { node, name:name.clone(),kind:vm.program.code[ins.kids[1]].data.clone() }
     if ins.kids[0] != 0 {
         class.parent = vm.resolve_class(ins.kids[0])?
         let _ = vm.load_class(class.parent)?
@@ -177,6 +181,7 @@ pub fn Machine.make_instance(mut vm: Machine, raw: str, args: Arguments) -> Val 
     } else if !exception_parent(lower).is_empty() {
         vm.exception_fields(name,args.items,mut props)
     } else if lower != "stdclass" {
+        if reflector(lower) { return vm.reflect(lower,args.items)? }
         if lower=="datetime" || lower=="datetimeimmutable" { return vm.parse_datetime(name,args.items) }
         if lower=="wp_query" { return vm.build_query(args.items.at(0))? }
         if vm.construct_native(name,args.items) is .Some(instance) { return instance }

@@ -2,7 +2,7 @@ namespace bloodpress
 
 pub fn intrinsic_interface(name: str) -> bool {
     match std.text.lower(name) {
-        "datetimeinterface" | "throwable" | "iterator" | "iteratoraggregate" | "seekableiterator" | "traversable" | "arrayaccess" | "countable" | "jsonserializable" => true
+        "reflector" | "datetimeinterface" | "throwable" | "iterator" | "iteratoraggregate" | "seekableiterator" | "traversable" | "arrayaccess" | "countable" | "jsonserializable" => true
         _ => false
     }
 }
@@ -10,6 +10,7 @@ pub fn intrinsic_interface(name: str) -> bool {
 pub fn native_class(name: str) -> bool {
     match std.text.lower(name) {
         "wp" | "wp_rewrite" | "wp_theme" | "wp_scripts" | "wp_styles" | "_wp_dependency" => true
+        "reflectionfunction" | "reflectionmethod" | "reflectionparameter" | "reflectionclass" | "reflectionfunctionabstract" => true
         "datetime" | "datetimeimmutable" | "datetimezone" => true
         "arrayiterator" | "arrayobject" | "wpdb" | "closure" | "generator" | "stdclass" | "exception" | "runtimeexception" | "wp_error" | "wp_role" | "wp_roles" | "wp_post_type" | "wp_taxonomy" | "wp_screen" | "wp_block_type" | "wp_filesystem_base" | "wp_filesystem_direct" | "wp_query" | "wp_user" | "wp_post" | "wp_term" | "wp_comment" | "wp_image_editor" | "wp_rest_controller" | "wp_rest_response" | "wp_rest_server" | "wp_rest_request" | "wp_admin_bar" | "wp_widget" | "wp_widget_factory" | "wp_http" | "wp_http_response" => true
         _ => intrinsic_interface(name) || !exception_parent(name).is_empty()

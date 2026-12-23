@@ -16,6 +16,8 @@ pub struct Instruction {
     op: Op = .Noop
     suspends: bool = false
     returns_reference: bool = false
+    modifiers: u8 = 0
+    end_line: u32 = 0
     data: str = ""
     kids: Vec<u64> = []
     file: u64 = 0

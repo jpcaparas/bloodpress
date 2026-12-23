@@ -7,7 +7,7 @@ pub fn Machine.load_declared(mut vm: Machine, key: str) -> bool needs { PhpHost 
     let previous=std.mem.replace(mut vm.frames[frame].scope,scope)
     let active=std.mem.replace(mut vm.active,id)
     let declaration=vm.program.code[id].clone()
-    vm.declare_class(declaration)?
+    vm.declare_class(declaration,id)?
     vm.active=active
     vm.frames[frame].scope=previous
     true
@@ -54,6 +54,7 @@ pub fn Machine.unregister_loader(mut vm: Machine, callback: Val) -> bool {
 }
 
 pub fn Machine.implements_method(vm: Machine, class: str, method: str) -> bool {
+    if class.starts_with("Reflection") && reflection_supports(class,method) { return true }
     if vm.functions.contains(vm.method_name(class,method)) || rewrite_method_known(class,method) { return true }
     list_method_name(method) && vm.is_a(Val {kind:.Object,data:class.clone()},"WP_List_Table")
 }

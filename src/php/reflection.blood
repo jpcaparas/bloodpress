@@ -1,0 +1,298 @@
+namespace bloodpress
+
+/// Reflection refers to declarations in this invocation. Keep the node and
+/// callback private, separate from PHP-visible name and class properties.
+pub struct ReflectionInfo {
+    node: u64 = 0
+    name: str = ""
+    owner: str = ""
+    callback: str = ""
+    parameter: Option<u64> = .None
+}
+
+pub fn reflector(lower: str) -> bool {
+    lower=="reflectionfunction" || lower=="reflectionmethod" || lower=="reflectionclass" || lower=="reflectionparameter"
+}
+
+pub fn reflection_supports(class: str, method: str) -> bool {
+    if !reflector(std.text.lower(class)) { return false }
+    let key=std.text.lower(method)
+    if key=="getname" || key=="__construct" { return true }
+    if class.eq_ignore_ascii_case("ReflectionParameter") {
+        return match key {
+            "getposition" | "isoptional" | "isvariadic" | "ispassedbyreference" | "isdefaultvalueavailable" |
+            "getdefaultvalue" | "getdeclaringfunction" | "getdeclaringclass" => true
+            _ => false
+        }
+    }
+    match key {
+        "getfilename" | "getstartline" | "getendline" | "getshortname" | "getnamespacename" | "innamespace" |
+        "isinternal" | "isuserdefined" => true
+        "getparentclass" | "hasmethod" | "getmethod" | "getconstructor" | "isinterface" | "istrait" | "isenum" => class.eq_ignore_ascii_case("ReflectionClass")
+        "getdeclaringclass" | "ispublic" | "isprotected" | "isprivate" | "isconstructor" | "isdestructor" => class.eq_ignore_ascii_case("ReflectionMethod")
+        "isabstract" | "isfinal" | "getmodifiers" => !class.eq_ignore_ascii_case("ReflectionFunction")
+        "getparameters" | "getnumberofparameters" | "getnumberofrequiredparameters" | "isvariadic" | "isgenerator" |
+        "returnsreference" | "isclosure" | "isstatic" | "invoke" | "invokeargs" | "getclosurethis" | "getclosurescopeclass" => !class.eq_ignore_ascii_case("ReflectionClass")
+        _ => false
+    }
+}
+
+priv fn Machine.reflection_error(mut vm: Machine, message: str) -> Val {
+    let fields=object()
+    vm.exception_fields("ReflectionException",arr([text(message)]),mut fields)
+    let error=vm.instance("ReflectionException",fields)
+    vm.result=error
+    vm.flow=.Throw
+    null()
+}
+
+priv fn Machine.reflection_object(mut vm: Machine, class: str, move info: ReflectionInfo) -> Val {
+    let fields=obj([("name",text(info.name))])
+    if class=="ReflectionMethod" { fields.put("class",text(info.owner)) }
+    let receiver=vm.instance(class,fields)
+    vm.reflections.insert(number(receiver.data),info)
+    receiver
+}
+
+priv fn Machine.reflect_class(mut vm: Machine, value: Val) -> Val needs { PhpHost } fails { PhpError } {
+    let input=if value.kind is .Handle | .Object { vm.class_name(value) } else { value.php_string() }
+    let name=std.text.strip_prefix(input,"\\") ?? input.clone()
+    if !vm.load_class(name)? { return vm.reflection_error("Class \"$name\" does not exist") }
+    let info=ReflectionInfo {name:vm.actual_class(name)}
+    if vm.classes.get_view_str(std.text.lower(info.name)) is .Some(c) {
+        info.name=c.name.clone()
+        info.node=c.node
+    }
+    vm.reflection_object("ReflectionClass",info)
+}
+
+priv fn Machine.callable_info(mut vm: Machine, callable: Val) -> Option<ReflectionInfo> needs { PhpHost } fails { PhpError } {
+    let info=ReflectionInfo {}
+    if callable.kind is .Array {
+        let target=callable.at(0)
+        let class=if target.kind is .Handle { vm.class_name(target) } else { target.php_string() }
+        let raw=std.text.strip_prefix(class,"\\") ?? class.clone()
+        let name=callable.at(1).php_string()
+        let _=vm.load_class(raw)?
+        let key=vm.method_name(raw,name)
+        if vm.functions.get_view_str(key) is .Some(f) {
+            info.node=f.node
+            info.name=vm.program.code[f.node].data.clone()
+            info.owner=f.owner.clone()
+        } else {
+            if !vm.implements_method(raw,name) { return .None }
+            info.name=name.clone()
+            info.owner=raw.clone()
+        }
+        info.callback=key
+    } else {
+        let name=std.text.strip_prefix(callable.data,"\\") ?? callable.data.clone()
+        let key=std.text.lower(name)
+        if vm.functions.get_view_str(key) is .Some(f) {
+            info.node=f.node
+            if vm.program.code[f.node].data.is_empty() {
+                info.name=if f.scope.is_empty() { "{closure}" } else { "${f.scope}\\{closure}" }
+            } else { info.name=f.name.clone() }
+        } else {
+            if !intrinsic(key) { return .None }
+            info.name=key.clone()
+        }
+        info.callback=key
+    }
+    .Some(info)
+}
+
+priv fn parameter_name(data: str) -> str {
+    let start: u64=0
+    while start<data.len() && (data.byte(start)==43 || data.byte(start)==38 || data.byte(start)==46) { start+=1 }
+    data[start..].clone()
+}
+
+priv fn Machine.parameters(vm: Machine, info: ReflectionInfo) -> Vec<u64> {
+    if info.node==0 { return [] }
+    let id=vm.program.code[info.node].kids[0]
+    vm.program.code[id].kids.clone()
+}
+
+priv fn Machine.parameter(mut vm: Machine, info: ReflectionInfo, index: u64, param: u64) -> Val {
+    let name=parameter_name(vm.program.code[param].data)
+    vm.reflection_object("ReflectionParameter",ReflectionInfo {parameter:.Some(index),name,..info.clone()})
+}
+
+pub fn Machine.reflect(mut vm: Machine, lower: str, args: Val) -> Val needs { PhpHost } fails { PhpError } {
+    let value=args.at(0)
+    if lower=="reflectionclass" { return vm.reflect_class(value)? }
+    let method=lower=="reflectionmethod"
+    let target=if method && args.items.len()>1 { arr([value.clone(),args.at(1)]) }
+        else if method && value.data.contains("::") { strings(value.data.split("::")) }
+        else if lower=="reflectionparameter" && value.kind is .Handle { arr([value.clone(),text("__invoke")]) }
+        else { value.clone() }
+    if method && !(target.kind is .Array) { return vm.reflection_error("Expected a class and method") }
+    let info=vm.callable_info(target)? ?? return vm.reflection_error("The requested function or method does not exist")
+    if lower=="reflectionparameter" {
+        let params=vm.parameters(info)
+        let key=args.at(1)
+        for i in 0..params.len() {
+            if (key.kind is .Int && key.data=="$i") || (key.kind is .Text && key.data==parameter_name(vm.program.code[params[i]].data)) {
+                return vm.parameter(info,i,params[i])
+            }
+        }
+        return vm.reflection_error("The requested parameter does not exist")
+    }
+    vm.reflection_object(if method { "ReflectionMethod" } else { "ReflectionFunction" },info)
+}
+
+priv fn Machine.parameter_method(mut vm: Machine, info: ReflectionInfo, index: u64, key: str) -> Val needs { PhpHost } fails { PhpError } {
+    let params=vm.parameters(info)
+    let param=vm.program.code[params[index]].clone()
+    let ref=param.data.contains("&")
+    let variadic=param.data.contains("...")
+    match key {
+        "getposition" => uint(index)
+        "isvariadic" => boolean(variadic)
+        "isoptional" => boolean(variadic || param.kids[0]!=0)
+        "ispassedbyreference" => boolean(ref)
+        "isdefaultvalueavailable" => boolean(param.kids[0]!=0)
+        "getdefaultvalue" => {
+            if param.kids[0]==0 { return vm.reflection_error("Parameter has no default value") }
+            let callback=vm.functions.get_str(info.callback) ?? return vm.reflection_error("Missing declaring function")
+            vm.frames.push(PhpFrame {scope:callback.scope.clone(),owner:callback.owner.clone(),called:callback.called.clone()})
+            let value=vm.eval(param.kids[0])?
+            let _=vm.frames.pop() ?? fail vm.error("Invalid reflection frame")
+            value
+        }
+        "getdeclaringclass" => if info.owner.is_empty() { null() } else { vm.reflect_class(text(info.owner))? }
+        "getdeclaringfunction" => {
+            if info.owner.is_empty() { return vm.reflect("reflectionfunction",arr([text(info.callback)]))? }
+            vm.reflect("reflectionmethod",arr([text(info.callback)]))?
+        }
+        _ => fail vm.error("Unknown parameter reflection method $key")
+    }
+}
+
+pub fn Machine.reflection_method(mut vm: Machine, receiver: Val, class: str, key: str, args: Val) -> Val needs { PhpHost } fails { PhpError } {
+    let info=vm.reflections.get(number(receiver.data)) ?? fail vm.error("Invalid reflection object")
+    if key=="getname" { return text(info.name) }
+    if info.parameter is .Some(index) { return vm.parameter_method(info,index,key)? }
+    let node=info.node
+    let declared=node!=0
+    let flags=vm.program.code[node].modifiers
+    let method=class=="ReflectionMethod"
+    match key {
+        "getfilename" => return if declared { text(vm.program.files[vm.program.code[node].file]) } else { boolean(false) }
+        "getstartline" => return if declared { uint(vm.program.code[node].line) } else { boolean(false) }
+        "getendline" => return if declared { uint(vm.program.code[node].end_line.to_u64()) } else { boolean(false) }
+        "getshortname" | "getnamespacename" | "innamespace" => {
+            let at=std.text.rfind(info.name,"\\") ?? info.name.len()
+            if key=="innamespace" { return boolean(at<info.name.len()) }
+            if key=="getnamespacename" { return if at==info.name.len() { text("") } else { text(info.name[0..at].clone()) } }
+            return if at==info.name.len() { text(info.name) } else { text(info.name[at+1..].clone()) }
+        }
+        "isinternal" => return boolean(!declared)
+        "isuserdefined" => return boolean(declared)
+        "ispublic" => return boolean((flags&1u8)!=0 || !declared)
+        "isprotected" => return boolean((flags&2u8)!=0)
+        "isprivate" => return boolean((flags&4u8)!=0)
+        "isstatic" => return boolean((flags&16u8)!=0)
+        "isfinal" => return boolean((flags&32u8)!=0)
+        "isabstract" => return boolean((flags&64u8)!=0)
+        "getmodifiers" => return uint(if class=="ReflectionClass" { (flags&96u8).to_u64() } else { flags.to_u64() })
+        "isconstructor" => return boolean(info.name.eq_ignore_ascii_case("__construct"))
+        "isdestructor" => return boolean(info.name.eq_ignore_ascii_case("__destruct"))
+        "getdeclaringclass" => return vm.reflect_class(text(info.owner))?
+        _ => ()
+    }
+    if class=="ReflectionClass" {
+        let name=info.name
+        let k=std.text.lower(name)
+        if key=="hasmethod" { return boolean(vm.implements_method(name,args.at(0).data)) }
+        if key=="getmethod" || key=="getconstructor" {
+            let member=if key=="getconstructor" { text("__construct") } else { args.at(0) }
+            if key=="getconstructor" && !vm.implements_method(name,member.data) { return null() }
+            return vm.reflect("reflectionmethod",arr([text(name),member]))?
+        }
+        if key=="getparentclass" {
+            let parent=if vm.classes.get_view_str(k) is .Some(c) { c.parent.clone() } else { exception_parent(name) }
+            if parent.is_empty() || parent=="Throwable" { return boolean(false) }
+            return vm.reflect_class(text(parent))?
+        }
+        if key=="isinterface" || key=="istrait" || key=="isenum" {
+            let typ=if vm.classes.get_view_str(k) is .Some(c) { c.kind.clone() } else if intrinsic_interface(name) { "interface" } else { "class" }
+            return boolean(key=="is$typ")
+        }
+        fail vm.error("Unknown class reflection method $key")
+    }
+    if key=="invoke" || key=="invokeargs" {
+        let offset=if method { 1u64 } else { 0u64 }
+        let values=if key=="invokeargs" { args.at(offset) } else { args.tail(offset) }
+        if method {
+            let object=if args.at(0).kind is .Handle { args.at(0) } else { text(info.owner) }
+            return vm.invoke(arr([object,text(info.name)]),values)?
+        }
+        return vm.invoke(text(info.callback),values)?
+    }
+    let closure=info.callback.starts_with("@closure")
+    if key=="isclosure" { return boolean(closure) }
+    if key=="returnsreference" { return boolean(declared && vm.program.code[node].returns_reference) }
+    if key=="isgenerator" { return boolean(declared && vm.program.code[vm.program.code[node].kids[2]].suspends) }
+    if key=="getclosurethis" || key=="getclosurescopeclass" {
+        if !closure { return null() }
+        let callback=vm.functions.get_str(info.callback) ?? return null()
+        if key=="getclosurethis" {
+            let cell=callback.captured.lookup_str("this") ?? return null()
+            return vm.cell_value(cell)
+        }
+        if callback.owner.is_empty() { return null() }
+        return vm.reflect_class(text(callback.owner))?
+    }
+    let params=vm.parameters(info)
+    let required: u64=0
+    let variadic=false
+    let list=array()
+    for i in 0..params.len() {
+        let id=params[i]
+        variadic=vm.program.code[id].data.contains("...")
+        if !variadic && vm.program.code[id].kids[0]==0 { required=i+1 }
+        if key=="getparameters" { list.push(vm.parameter(info,i,id)) }
+    }
+    match key {
+        "getparameters" => list
+        "getnumberofrequiredparameters" => uint(required)
+        "getnumberofparameters" => uint(params.len())
+        "isvariadic" => boolean(variadic)
+        _ => fail vm.error("Unknown reflection method $class::$key")
+    }
+}
+
+test "reflection locates functions, closures, parameters and inherited methods" {
+    provide { std.sys.Host, NoSite } {
+        let vm=Machine.new()
+        let result=vm.run_source(r#"<?php
+namespace Travel;
+function stop($city, &$n, $days=5, ...$notes) {return $city;}
+class Route {
+    public static function Station($name) {
+        return $name;
+    }
+    function read(){return function(){return $this;};}
+}
+class Bus extends Route {}
+$f=new \ReflectionFunction('Travel\STOP');
+$m=new \ReflectionMethod(new Bus,'station');
+$p=$f->getParameters();
+$n=new \ReflectionFunction('strlen');
+$b=new Bus;
+$c=new \ReflectionFunction($b->read());
+$missing=false;
+try { new \ReflectionFunction('noSuchFunction'); } catch (\ReflectionException $e) { $missing=true; }
+return [
+    $f->name,$f->getShortName(),$f->getNamespaceName(),$f->getFileName(),$f->getStartLine(),
+    $f->getNumberOfParameters(),$f->getNumberOfRequiredParameters(),$f->isVariadic(),
+    $p[0]->name,$p[1]->isPassedByReference(),$p[2]->getDefaultValue(),$p[3]->isOptional(),
+    $m->name,$m->class,$m->getDeclaringClass()->getName(),$m->getStartLine(),$m->getEndLine(),
+    $m->isStatic(),$m->invoke(null,'Central'),$n->getFileName(),$n->isInternal(),
+    $c->getClosureThis()===$b,$c->getClosureScopeClass()->getName(),$missing
+];"#,"bus.php")?
+        assert result.json()==r#"["Travel\\stop","stop","Travel","bus.php",3,4,2,true,"city",true,5,true,"Station","Travel\\Route","Travel\\Route",5,7,true,"Central",false,true,true,"Travel\\Route",true]"#
+    }
+}
