@@ -21,6 +21,15 @@ pub fn Val.php_string(v: Val) -> str {
     }
 }
 
+/// JSON maps are recursively associative arrays in a PHP REST request.
+pub fn Val.associative(v: Val) -> Val {
+    if !(v.kind is .Array | .Object) { return v.clone() }
+    let out = array()
+    out.keys = v.keys.clone()
+    for item in v.items { out.items.push(item.associative()) }
+    out
+}
+
 pub fn Val.php_array(v: Val) -> Val {
     if v.kind is .Array { return v.clone() }
     if v.kind is .Object { return Val { kind:.Array, data:"", ..v.clone() } }

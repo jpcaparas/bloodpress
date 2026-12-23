@@ -8,14 +8,14 @@ pub fn Machine.request_object(mut vm: Machine, route: str, url: Val, endpoint: V
         if vm.req.is_read() { query.put(key,text(value)) } else { body.put(key,text(value)) }
     }
     let input = vm.req.payload()
-    for i in 0..input.keys.len() { params.put(input.keys[i],input.at(i)) }
+    for i in 0..input.keys.len() { params.put(input.keys[i],input.items[i].associative()) }
     let fields = endpoint.get("args")
     for i in 0..fields.keys.len() {
         let key = fields.keys[i]
         if !params.has(key) && fields.items[i].has("default") { params.put(key,fields.items[i].get("default")) }
     }
     let props = obj([("method",text(method_name(vm.req.method))),("route",text(route)),("params",params),
-        ("query",query),("body",body),("json",vm.req.json.php_array()),("url",url.clone()),
+        ("query",query),("body",body),("json",vm.req.json.associative().php_array()),("url",url.clone()),
         ("attributes",endpoint.clone()),("headers",array())])
     vm.instance("WP_REST_Request",props)
 }
@@ -124,4 +124,19 @@ test "extension REST controllers specialize inherited collection arguments" {
         "#,"controller.php")?
         assert result.json()=="[true,3,100]"
     }
+}
+
+test "nested REST object members are PHP arrays in both accessors" {
+    let vm=Machine.new()
+    vm.req.json=parse_json(r#"{"target":{"url":"a","rules":[{"match":"b"}]},"empty":{}}"#) ?? fail NotFound {}
+    let id=vm.request_object("/redirect",array(),array())
+    let request=vm.deref(id)
+    for key in ["params","json"] {
+        let value=request.get(key)
+        assert value.get("empty").kind is .Array
+        assert value.get("target").kind is .Array
+        let rule=value.get("target").get("rules").at(0)
+        assert rule.kind is .Array && rule.str_at("match")=="b"
+    }
+    assert vm.req.json.get("target").kind is .Object
 }
