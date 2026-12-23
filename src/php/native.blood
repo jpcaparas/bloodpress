@@ -205,6 +205,7 @@ pub fn Machine.builtin(mut vm: Machine, name: str, args: Arguments) -> Val needs
             if vm.url_api(name,args)? is .Some(out) { return out }
             if vm.headers_api(name,args) is .Some(out) { return out }
             if vm.completion_api(name,args.items)? is .Some(out) { return out }
+            if vm.diagnostic_api(name,args.items)? is .Some(out) { return out }
             if vm.pattern_api(name,args)? is .Some(out) { return out }
             if vm.array_api(name,args)? is .Some(out) { return out }
             if vm.byte_api(name,args.items)? is .Some(out) { return out }

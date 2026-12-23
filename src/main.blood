@@ -1,6 +1,6 @@
 namespace bloodpress
 
-priv fn dispatch(raw: http.Request, cfg: Config, reg: Registry, keys: SigningKeys) -> http.Response needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { DbError, PhpError } {
+priv fn dispatch(raw: http.Request, cfg: Config, reg: Registry, keys: SigningKeys) -> http.Response needs { std.sys.Stdio, Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { DbError, PhpError } {
     if cfg.setup {
         if setup_request(raw,cfg,keys)? is .Some(screen) { return private_page(screen) }
     }
@@ -37,11 +37,14 @@ priv fn dispatch(raw: http.Request, cfg: Config, reg: Registry, keys: SigningKey
         let vm = web_machine(site,req,cfg,.Some(keys.clone()))?
         if vm.flow is .Exit {
             let early=vm.web_response()
-            return vm.finish_page(move early)?
+            let res=vm.finish_page(move early)?
+            vm.report_log()
+            return res
         }
         let reply = if vm.content.is_empty() { api_request(reg,site,req,route)? }
             else { vm.rest_response(reg,route)? }
         let res = vm.finish_page(reply.response(req,site))?
+        vm.report_log()
         if !req.app_uuid.is_empty() { return private_page(res) }
         if req.user_id != 0 { return private_page(res.with_header("X-WP-Nonce",req.rest_nonce)) }
         return res
@@ -49,7 +52,9 @@ priv fn dispatch(raw: http.Request, cfg: Config, reg: Registry, keys: SigningKey
     restore_session(mut req,site,keys,cookies,!req.admin(),now)?
     let vm = web_machine(site,req,cfg,.Some(keys.clone()))?
     let page=browser_request(raw,site,req,keys,mut vm)?
-    vm.finish_page(move page)?
+    let res=vm.finish_page(move page)?
+    vm.report_log()
+    res
 }
 
 priv fn browser_request(raw: http.Request, site: Site, req: Request, keys: SigningKeys, mut vm: Machine) -> http.Response needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { DbError, PhpError } {
@@ -81,7 +86,7 @@ priv fn browser_request(raw: http.Request, site: Site, req: Request, keys: Signi
     page
 }
 
-priv fn handle_http(raw: http.Request, cfg: Config, reg: Registry, keys: SigningKeys) -> http.Response needs { std.sys.Net, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { DbError, PhpError } {
+priv fn handle_http(raw: http.Request, cfg: Config, reg: Registry, keys: SigningKeys) -> http.Response needs { std.sys.Stdio, std.sys.Net, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { DbError, PhpError } {
     let path = std.text.from_utf8_slice(raw.path()) ?? return http.Response.status(400)
     if static_asset(path) is .Some(response) { return response }
     if !cfg.sqlite.is_empty() { return provide { SQLite(cfg) } { dispatch(raw, cfg, reg, keys)? } }

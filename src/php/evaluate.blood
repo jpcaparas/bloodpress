@@ -224,6 +224,16 @@ priv fn Machine.binary(mut vm: Machine, ins: Instruction) -> Val needs { Db, std
 }
 
 priv fn Machine.unary(mut vm: Machine, ins: Instruction) -> Val needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+    if ins.data=="@" {
+        let saved=vm.reporting
+        vm.reporting=saved & 4437
+        let result=try vm.eval(ins.kids[0])
+        vm.reporting=saved
+        return match move result {
+            .Ok(value) => value
+            .Err(e) => fail e
+        }
+    }
     if ins.data == "++" || ins.data == "--" {
         let loc = vm.location(ins.kids[0])?
         let value = vm.read_at(loc)

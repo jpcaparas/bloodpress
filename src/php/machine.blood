@@ -70,6 +70,11 @@ pub struct Machine {
     included: Map<str,u64> = Map.new<str,u64>()
     output: str = ""
     buffers: Vec<PhpBuffer> = []
+    reporting: i64 = 22527
+    error_handlers: Vec<(Val,i64)> = []
+    last_error: Val = null()
+    in_handler: bool = false
+    log: str = ""
     shutdown: Vec<(Val,Val)> = []
     finished: bool = false
     headers: Vec<(str,str)> = []

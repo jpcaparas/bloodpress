@@ -21,6 +21,7 @@ pub fn run_php(args: Vec<str>) -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.
         if result is .Err(e) { std.sys.Stdio.eprintln(e.message()); return 1 }
         if vm.flow is .Throw { std.sys.Stdio.eprintln("Uncaught PHP exception"); return 1 }
         if (try vm.complete(false)) is .Err(e) { std.sys.Stdio.eprintln(e.message()); return 1 }
+        vm.report_log()
         std.sys.Stdio.write_out(vm.output) ?? return 1
         if vm.flow is .Exit && vm.result.kind is .Int { return (number(vm.result.data) & 255).to_u8() }
         0

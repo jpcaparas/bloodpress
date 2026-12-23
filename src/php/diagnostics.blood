@@ -1,0 +1,117 @@
+namespace bloodpress
+
+pub fn Machine.backtrace(vm: Machine, flags: i64, count: u64) -> Val {
+    let trace=array()
+    let i=vm.frames.len()
+    while i>1 && (count==0 || trace.items.len()<count) {
+        i-=1
+        let frame=vm.frames[i]
+        let site=vm.program.code[frame.callsite]
+        let item=array()
+        item.put("file",text(vm.program.files.get_cloned(site.file) ?? "runtime"))
+        item.put("line",uint(site.line))
+        let parts=frame.name.split("::")
+        let name=parts[parts.len()-1].clone()
+        item.put("function",text(if name.starts_with("@closure") { "{closure}" } else { name.clone() }))
+        if !frame.owner.is_empty() {
+            item.put("class",text(frame.owner))
+            let id=frame.slots.lookup("this") ?? 0
+            if id>0 && (flags&1)!=0 { item.put("object",vm.cells[id].clone()) }
+            item.put("type",text(if id>0 { "->" } else { "::" }))
+        }
+        if (flags&2)==0 { item.put("args",arr(frame.args.clone())) }
+        trace.push(item)
+    }
+    trace
+}
+
+pub fn Machine.log_message(mut vm: Machine, message: str) {
+    if vm.log.len()>=65536 || message.len()>65536 { return }
+    vm.log.push(message)
+    vm.log.push("\n")
+}
+
+pub fn Machine.report_log(vm: Machine) needs { std.sys.Stdio } {
+    if !vm.log.is_empty() { std.sys.Stdio.eprintln(vm.log.trim()) }
+}
+
+priv fn Machine.user_notice(mut vm: Machine, message: str, level: i64) -> Val needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+    if level!=256 && level!=512 && level!=1024 && level!=16384 { fail vm.error("Invalid user error level") }
+    let loc=vm.error(message)
+    let info=obj([("type",integer(level)),("message",text(message)),("file",text(loc.file)),("line",uint(loc.line))]).php_array()
+    if !vm.error_handlers.is_empty() && !vm.in_handler {
+        let (callback,mask)=vm.error_handlers[vm.error_handlers.len()-1].clone()
+        if callback.truth() && (mask&level)!=0 {
+            vm.in_handler=true
+            let result=vm.invoke(callback,arr(info.items.clone()))?
+            vm.in_handler=false
+            if !(result.kind is .Bool) || result.truth() { return boolean(true) }
+        }
+    }
+    vm.last_error=info
+    if level==256 { fail vm.error(message) }
+    if (vm.reporting&level)!=0 { vm.log_message(loc.message()) }
+    boolean(true)
+}
+
+pub fn Machine.diagnostic_api(mut vm: Machine, name: str, args: Val) -> Option<Val> needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+    let result=match name {
+        "debug_backtrace" => vm.backtrace(if args.items.is_empty() { 1 } else { args.at(0).int() },number(args.at(1).data))
+        "error_reporting" => {
+            let saved=vm.reporting
+            if !(args.at(0).kind is .Null) { vm.reporting=args.at(0).int() }
+            integer(saved)
+        }
+        "error_get_last" => vm.last_error.clone()
+        "error_clear_last" => { vm.last_error=null(); null() }
+        "trigger_error" | "user_error" => vm.user_notice(args.at(0).php_string(),if args.items.len()<2 { 1024 } else { args.at(1).int() })?
+        "set_error_handler" => {
+            let cb=args.at(0)
+            if !(cb.kind is .Null) && !vm.php_callable(cb)? { fail vm.error("Invalid PHP error handler") }
+            let old=if vm.error_handlers.is_empty() { null() } else { vm.error_handlers[vm.error_handlers.len()-1].0.clone() }
+            vm.error_handlers.push((cb,if args.items.len()<2 { 32767 } else { args.at(1).int() }))
+            old
+        }
+        "restore_error_handler" => {
+            if !vm.error_handlers.is_empty() { let _=vm.error_handlers.pop() ?? return .Some(boolean(false)) }
+            boolean(true)
+        }
+        "error_log" => {
+            let message=args.at(0).php_string()
+            match args.at(1).int() {
+                0 | 4 => { vm.log_message(message); boolean(true) }
+                3 => boolean(vm.write_local(args.at(2).php_string(),message,true))
+                _ => boolean(false)
+            }
+        }
+        _ => return .None
+    }
+    .Some(result)
+}
+
+test "PHP error masks, handlers, last notice and trace flags are scoped to the invocation" {
+    provide { std.sys.Host, NoSite } {
+        let vm=Machine.new()
+        let output=vm.run_source(r#"<?php
+            class Writer {
+                function notice($message) {
+                    $trace=debug_backtrace(DEBUG_BACKTRACE_IGNORE_ARGS);
+                    trigger_error($message,E_USER_WARNING);
+                    return [$trace[0]['class'],$trace[0]['function'],$trace[0]['type'],isset($trace[0]['args'])];
+                }
+            }
+            error_reporting(E_ALL);
+            $seen=[];
+            set_error_handler(function($level,$message)use(&$seen){ $seen[]=[$level,$message,error_reporting()];return true; },E_USER_WARNING);
+            $object = new Writer;
+            $t=$object->notice('first');
+            @$object->notice('again');
+            restore_error_handler();
+            @trigger_error('last');
+            $last=error_get_last();
+            error_clear_last();
+            return [$t,$seen,$last['message'],error_get_last(),error_reporting()];
+        "#,"diagnostics.php")?
+        assert output.json()==r#"[["Writer","notice","->",false],[[512,"first",32767],[512,"again",4437]],"last",null,32767]"#
+    }
+}

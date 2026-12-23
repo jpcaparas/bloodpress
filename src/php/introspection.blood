@@ -10,6 +10,9 @@ pub fn native_class(name: str) -> bool {
 /// Keep in sync with the native PHP and site dispatchers.
 pub fn intrinsic(name: str) -> bool {
     match name {
+        "debug_backtrace" | "error_reporting" | "error_get_last" | "error_clear_last" => true
+        "trigger_error" | "user_error" | "set_error_handler" | "restore_error_handler" => true
+        "error_log" => true
         "get_called_class" => true
         "register_shutdown_function" | "ob_get_level" | "ob_get_length" | "ob_get_flush" => true
         "ob_clean" | "ob_flush" => true
