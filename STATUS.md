@@ -158,9 +158,11 @@ update callbacks on core resources. The group editor remains untested.
 PHP handles error callbacks, shutdown actions and output filtering.
 The memory counters report Linux process RSS and the high-water mark.
 The PHP environment is per request and does not inherit server secrets.
-Nine of the ten extensions in the plugin checks activated and started on
-SQLite from the CLI. Browser checks also reached nine active plugins with
-working native desk screens. Several plugin-specific screens still fail.
+All ten extensions in the plugin checks activated and started on SQLite
+from the CLI. Browser checks reached ten active plugins. Yoast still has
+failures on individual screens. The PHP rewrite service supports custom
+rules, tags, endpoints and query filters. Native permalink handling and
+generated rules do not yet cover every WordPress rewrite.
 Akismet's key setup page opened and its widget rendered a saved count. The widget
 factory supports numbered sidebar settings and PHP rendering callbacks.
 The desk supports registered collection links, meta boxes, dashboard

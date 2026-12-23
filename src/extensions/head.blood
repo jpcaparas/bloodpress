@@ -26,6 +26,10 @@ priv fn Machine.print_asset(mut vm: Machine, group: str, handle: str, footer: bo
         let messages=vm.script_messages(handle,item.at(0).data)
         if !messages.is_empty() { vm.write(messages)? }
     }
+    if group=="scripts" && handle=="bp-extension-api" && !vm.req.admin() {
+        let root=text("${vm.site.api()}/").json().replace("<","\\u003c")
+        vm.write("<script>window.wpApiSettings={root:$root}</script>")?
+    }
     vm.print_inline(group,handle,"before")?
     let url = item.at(0).data
     if url.is_empty() { vm.print_inline(group,handle,"after")?; return }

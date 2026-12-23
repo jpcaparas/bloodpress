@@ -39,6 +39,7 @@ pub fn Machine.include_path(mut vm: Machine, path: str, operation: str) -> Val n
             vm.classes.insert("wp_list_table",PhpClass {name:"WP_List_Table"})
         }
         vm.register_item("core_files",full,boolean(true))
+        if full.ends_with("wp-admin/options-head.php") { let _=vm.settings_feedback("settings_errors",array())? }
         return uint(1)
     }
     if !full.starts_with("/") && !full.starts_with("$root/") {
@@ -70,6 +71,7 @@ pub fn Machine.core_path(vm: Machine, path: str) -> CorePath {
         "wp-admin" | "wp-admin/includes" | "wp-includes" => return .Directory
         _ => ()
     }
+    if relative=="wp-admin/options-head.php" { return .File }
     let library=std.text.strip_suffix(relative,".php") ?? return .Missing
     if (try std.text.strip_prefix(library,"wp-admin/includes/")) is .Ok(name) {
         return match name {
@@ -84,7 +86,7 @@ pub fn Machine.core_path(vm: Machine, path: str) -> CorePath {
         "pluggable" | "plugin" | "user" | "post" | "post-template" | "load" | "default-constants" |
         "option" | "meta" | "formatting" | "functions" | "l10n" | "taxonomy" | "category" | "author-template" |
         "blocks" | "shortcodes" | "cache" | "cron" | "comment" | "script-loader" | "theme" | "template" |
-        "link-template" | "query" | "media" | "widgets" | "rest-api" | "version" | "capabilities" |
+        "link-template" | "rewrite" | "class-wp-rewrite" | "class-wp" | "http" | "class-wp-http" | "query" | "media" | "widgets" | "rest-api" | "version" | "capabilities" |
         "class-wp-query" | "class-wp-user" | "class-wp-role" | "class-wp-roles" | "class-wp-term" |
         "class-wp-taxonomy" | "class-wp-post-type" | "class-wp-post" | "class-wp-error" | "class-wp-widget" |
         "class-wp-widget-factory" | "class-wp-admin-bar" | "class-wpdb" | "class-wp-comment" |

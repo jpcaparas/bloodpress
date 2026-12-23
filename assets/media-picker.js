@@ -110,5 +110,69 @@
     dialog.showModal();
     search.focus();
     reset();
+    return dialog;
   };
+
+  // Extensions consume a media frame with selection and close events.
+  // Both entry points use the same upload checks and REST nonce.
+  const wp=window.wp ||= {};
+  function attachment(record) {
+    const info=record.media_details || {};
+    const sizes={};
+    for (const [key,size] of Object.entries(info.sizes || {})) {
+      sizes[key]={...size,url:size.source_url};
+    }
+    const data={
+      ...record,url:record.source_url,alt:record.alt_text || "",
+      title:record.title?.raw ?? record.title?.rendered ?? "",
+      caption:record.caption?.raw ?? record.caption?.rendered ?? "",
+      description:record.description?.raw ?? record.description?.rendered ?? "",
+      type:record.media_type,mime:record.mime_type,width:info.width,height:info.height,sizes
+    };
+    return {id:data.id,attributes:data,get:key=>data[key],toJSON:()=>({...data})};
+  }
+  function media(options={}) {
+    const listeners=new Map();
+    let dialog;
+    const selection={
+      models:[],first(){return this.models[0];},at(i){return this.models.at(i);},
+      get length(){return this.models.length;},
+      reset(items=[]){this.models=Array.from(items);},
+      add(model){this.models.push(model);},
+      toJSON(){return this.models.map(item=>item.toJSON());}
+    };
+    const state={get:key=>key==="selection"?selection:options[key]};
+    const frame={
+      options,state:()=>state,
+      on(event,callback,context){
+        if (!listeners.has(event)) listeners.set(event,[]);
+        listeners.get(event).push({callback,context});
+        return this;
+      },
+      off(event,callback){
+        if (event===undefined) listeners.clear();
+        else if (!callback) listeners.delete(event);
+        else listeners.set(event,(listeners.get(event)||[]).filter(entry=>entry.callback!==callback));
+        return this;
+      },
+      trigger(event,...args) {
+        for (const {callback,context} of listeners.get(event)||[]) callback.apply(context ?? this,args);
+        return this;
+      },
+      open(){
+        if (dialog?.open) return this;
+        dialog=window.choosePicture(options.post?.id || options.post,record=>{
+          selection.reset([attachment(record)]);
+          this.trigger("select",selection);
+        });
+        dialog.addEventListener("close",()=>this.trigger("close"),{once:true});
+        return this.trigger("open");
+      },
+      close(){dialog?.close();return this;},
+      remove(){return this.close().off();}
+    };
+    return frame;
+  }
+  media.frames={};
+  wp.media ||= media;
 })();

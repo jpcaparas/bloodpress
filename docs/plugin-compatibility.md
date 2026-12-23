@@ -17,8 +17,8 @@ own check against the running site.
 | Query Monitor | 4.2.0 | Pass | Pass | Guest views and REST reads succeeded. Opened the database panel on the signed dashboard and home page with SQLite and MariaDB. Verified elapsed time, query counts and reads from each site’s posts table. Guest responses omitted the panel data. SQL samples show placeholders for bound values. Caller attribution and other panels are incomplete. |
 | Redirection | 5.10.1 | Pass | Pass | Unauthenticated setup denied. Signed REST setup installed four tables and two groups. A saved rule returned 301 at the public URL with its configured destination. The hit count rose to one. The admin app still needs React. |
 | Regenerate Thumbnails | 3.1.6 | Pass | Pass | REST and All Attachments restored a deleted thumbnail byte for byte. Medium size unchanged. Anonymous regeneration denied. Featured image lookup returned the uploaded image and total. The bulk controls appeared in the desk. |
-| Yoast SEO | 29.1 | Fails | — | Startup needs the URL rewrite service |
-| WP Super Cache | 3.1.7 | Pass | Pass | Created the cache directory, configuration and drop-in and wrote a site directive. Browser activation and native desk pages passed. On a separate demo, all seven settings tabs opened. Enabling caching persisted. Guest requests reused the generated HTML. A signed request bypassed that cache and left the guest copy unchanged. |
+| Yoast SEO | 29.1 | Pass | Pass | Browser activation persisted. Startup registers rewrite rules. Admin recovery and missing browser dependencies on individual pages still count as failures. |
+| WP Super Cache | 3.1.7 | Pass | Pass | Created the cache directory, configuration and drop-in and wrote a site directive. Browser activation and native desk pages passed. On a separate demo, all seven settings tabs opened. Enabling caching persisted. Guest requests reused the generated HTML. A signed request bypassed that cache and left the guest copy unchanged. Delete Cache replaced the stored timestamp on the next guest request. |
 
 All 2,683 PHP files across these versions passed the syntax check. A static
 inventory counted direct calls to built-in functions available in a local
@@ -38,8 +38,8 @@ CLI startup.
 
 After the include, menu and widget changes, Akismet and Contact Form 7
 also reached an active row through the browser. All four Contact Form 7 menu links rendered
-content, including an accurate form count. A browser URL helper is
-missing. Akismet's setup panel opened. Field Groups, Post Types and Taxonomies
+content, including an accurate form count. The form editor loaded its browser dependencies without a script error.
+Akismet's setup panel opened. Field Groups, Post Types and Taxonomies
 now open distinct registered collections. The options preview loads. Tools displays the export and import forms.
 The interactive settings application needs more work.
 

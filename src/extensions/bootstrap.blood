@@ -45,6 +45,8 @@ pub fn Machine.for_site(site: Site, req: Request, cfg: Config) -> Machine {
     vm.constants.put("PLUGINS_COOKIE_PATH",text("${site.mount}/wp-content/plugins"))
     vm.constants.put("COOKIE_DOMAIN",text(""))
     vm.constants.put("WP_DEBUG",boolean(false))
+    vm.constants.put("WP_MEMORY_LIMIT",text("-1"))
+    vm.constants.put("WP_MAX_MEMORY_LIMIT",text("-1"))
     vm.constants.put("WP_ENVIRONMENT_TYPE",text("local"))
     vm.constants.put("WP_USE_THEMES",boolean(!req.admin() && req.route().is_none()))
     if req.admin() { vm.constants.put("WP_ADMIN",boolean(true)) }
@@ -79,6 +81,15 @@ pub fn Machine.for_site(site: Site, req: Request, cfg: Config) -> Machine {
     if req.admin() { vm.register_item("enqueue_scripts","jquery",boolean(true)) }
     vm.register_item("scripts","wp-i18n",arr([text("/bp-assets/i18n.js"),array(),null()]))
     vm.register_item("scripts","jquery",arr([text("/bp-assets/extension-dom.js"),array(),null()]))
+    vm.register_item("scripts","bp-extension-api",arr([text("/bp-assets/extension-api.js"),array(),null()]))
+    for name in ["wp-url","wp-api-fetch","wp-hooks","wp-dom-ready","wp-a11y"] {
+        vm.register_item("scripts",name,arr([text(""),strings(["bp-extension-api"]),null()]))
+    }
+    vm.register_item("scripts","bp-blocks",arr([text("/bp-assets/block-codec.js"),array(),null()]))
+    vm.register_item("scripts","media-editor",arr([text("/bp-assets/media-picker.js"),strings(["bp-blocks","wp-api-fetch"]),null()]))
+    for name in ["media-views","media-models","media-upload"] {
+        vm.register_item("scripts",name,arr([text(""),strings(["media-editor"]),null()]))
+    }
     vm.add_hook("the_content",text("shortcode_unautop"),10,1)
     vm.add_hook("the_content",text("do_shortcode"),11,1)
     vm.add_hook("enqueue_block_assets",text("wp_enqueue_registered_block_scripts_and_styles"),10,0)
