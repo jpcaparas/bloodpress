@@ -1,0 +1,242 @@
+namespace bloodpress
+
+/// A provider can have multiple kinds (for example, posts and pages).
+/// The index itself has no kind or page number.
+pub struct Sitemap {
+    provider: str = "index"
+    subtype: str = ""
+    page: u64 = 1
+}
+
+pub fn Sitemap.link(map: Sitemap, site: Site) -> str {
+    let index=map.provider=="index" || map.provider.is_empty()
+    if site.pattern.is_empty() {
+        let path="${site.home}/?sitemap=${if index { "index" } else { encode(map.provider) }}"
+        if !map.subtype.is_empty() { path.push("&sitemap-subtype=${encode(map.subtype)}") }
+        if !index { path.push("&paged=${map.page}") }
+        return path
+    }
+    if index { return "${site.home}/wp-sitemap.xml" }
+    let kind=if map.subtype.is_empty() { "" } else { "-${map.subtype}" }
+    "${site.home}/wp-sitemap-${map.provider}$kind-${map.page}.xml"
+}
+
+priv fn sitemap_request(req: Request, pretty: bool) -> Option<Sitemap> {
+    if req.has("sitemap") {
+        return .Some(Sitemap {provider:req.get("sitemap"),subtype:req.get("sitemap-subtype"),page:std.num.max(1u64,number(req.get("paged")))})
+    }
+    if !pretty { return .None }
+    if req.path=="/wp-sitemap.xml" || req.path=="/sitemap.xml" { return .Some(Sitemap {}) }
+    let slug=std.text.strip_prefix(req.path,"/wp-sitemap-") ?? return .None
+    let parts=(std.text.strip_suffix(slug,".xml") ?? return .None).split("-")
+    let n=parts.len()
+    if n<2 || !digits(parts[n-1]) { return .None }
+    let kind=if n>2 { std.text.join(parts.slice(1,n-1),"-") } else { "" }
+    .Some(Sitemap {provider:parts[0].clone(),subtype:kind,page:std.num.max(1u64,number(parts[n-1]))})
+}
+
+priv fn Machine.maps_active(mut vm: Machine, site: Site) -> bool needs { PhpHost } fails { PhpError } {
+    let enabled=site.option("blog_public")!="0"
+    if vm.frames.is_empty() { return enabled }
+    vm.apply("wp_sitemaps_enabled",arr([boolean(enabled)]),true)?.truth()
+}
+
+priv fn Machine.robots(mut vm: Machine, site: Site) -> http.Response needs { PhpHost } fails { PhpError } {
+    let install=std.url.parse(site.base) ?? fail vm.error("Invalid install address")
+    let admin="${no_slash(install.path)}/wp-admin/"
+    let text_body="User-agent: *\nDisallow: $admin\nAllow: ${admin}admin-ajax.php\n"
+    if vm.maps_active(site)? { text_body.push("\nSitemap: ${Sitemap.link(Sitemap {},site)}\n") }
+    if !vm.frames.is_empty() {
+        vm.action("do_robotstxt")?
+        let filtered=vm.apply("robots_txt",arr([text(text_body),text(site.option("blog_public"))]),true)?
+        text_body="${vm.drain()}${filtered.php_string()}"
+    }
+    http.Response.text(200,text_body).with_content_type("text/plain; charset=utf-8")
+        .with_header("Link","<${site.api()}/>; rel=\"https://api.w.org/\"")
+}
+
+priv fn Machine.map_limit(mut vm: Machine, provider: str) -> u64 needs { PhpHost } fails { PhpError } {
+    if vm.frames.is_empty() { return 2000 }
+    let limit=vm.apply("wp_sitemaps_max_urls",arr([uint(2000),text(provider)]),true)?
+    std.num.clamp(number(limit.data),1,50000)
+}
+
+priv fn append_maps(mut body: str, site: Site, provider: str, subtype: str, count: u64, size: u64) {
+    let pages=std.num.min(50000u64,(count+size-1)/size)
+    for i in 0..pages {
+        let map=Sitemap {provider:provider.clone(),subtype:subtype.clone(),page:i+1}
+        body.push("<sitemap><loc>${esc(map.link(site))}</loc></sitemap>")
+    }
+}
+
+priv fn Machine.map_types(mut vm: Machine, taxonomy: bool) -> Vec<str> {
+    let keys: Vec<str>=if taxonomy { ["category","post_tag"] } else { ["post","page"] }
+    if vm.frames.is_empty() { return keys }
+    vm.ensure_catalog()
+    let types=vm.get_global(if taxonomy { "wp_taxonomies" } else { "wp_post_types" })
+    for i in 0..types.keys.len() {
+        let key=types.keys[i]
+        let data=vm.deref(types.items[i])
+        if data.get("_builtin").truth() || !data.get("public").truth() || keys.contains(key) { continue }
+        if !taxonomy && !data.get("publicly_queryable").truth() { continue }
+        if key==sanitize_key(key) && !key.is_empty() { keys.push(key.clone()) }
+    }
+    keys
+}
+
+priv fn sitemap_authors(types: Vec<str>) -> Selection needs { Db } {
+    let sel=Selection {order:"u.ID ASC"}
+    sel.query_values("p.post_type",types)
+    sel.where_sql="u.ID IN (SELECT DISTINCT p.post_author FROM ${Db.prefix()}posts p WHERE p.post_status='publish' AND ${sel.where_sql})"
+    sel
+}
+
+priv fn Machine.map_index(mut vm: Machine, site: Site) -> str needs { PhpHost } fails { DbError, PhpError } {
+    let t=Db.prefix()
+    let body=""
+    let types=vm.map_types(false)
+    let limits=vm.map_limit("posts")?
+    for kind in types {
+        let count=number(scalar("SELECT COUNT(*) FROM ${t}posts WHERE post_status='publish' AND post_type=?",[kind.clone()])?)
+        if kind=="page" && site.option("show_on_front")!="page" { count+=1 }
+        if count>0 { append_maps(mut body,site,"posts",kind,count,limits) }
+    }
+    let terms=vm.map_limit("taxonomies")?
+    for kind in vm.map_types(true) {
+        let count=number(scalar("SELECT COUNT(*) FROM ${t}term_taxonomy WHERE count>0 AND taxonomy=?",[kind.clone()])?)
+        if count>0 { append_maps(mut body,site,"taxonomies",kind,count,terms) }
+    }
+    let authors=sitemap_authors(types)
+    let count=number(scalar("SELECT COUNT(*) FROM ${t}users u WHERE ${authors.where_sql}",authors.params)?)
+    if count>0 { append_maps(mut body,site,"users","",count,vm.map_limit("users")?) }
+    body
+}
+
+priv fn map_entry(mut body: str, fields: Val) {
+    if fields.str_at("loc").is_empty() { return }
+    body.push("<url>")
+    for key in ["loc","lastmod","changefreq","priority"] {
+        let value=fields.get(key).php_string()
+        if !value.is_empty() { body.push("<$key>${esc(value)}</$key>") }
+    }
+    body.push("</url>")
+}
+
+priv fn post_entry(link: str, modified: str) -> Val {
+    let props=obj([("loc",text(link))]).php_array()
+    let date=date_text(modified,"c",0)
+    if !date.is_empty() { props.put("lastmod",text(date)) }
+    props
+}
+
+priv fn Machine.map_urls(mut vm: Machine, site: Site, map: Sitemap) -> str needs { PhpHost } fails { DbError, PhpError } {
+    if map.page==0 || map.page>50000 { return "" }
+    let size=vm.map_limit(map.provider)?
+    let offset=(map.page-1)*size
+    let kind=map.subtype
+    let t=Db.prefix()
+    let body=""
+    if map.provider=="posts" && vm.map_types(false).contains(kind) {
+        let sel=Selection {order:"p.ID ASC",limit:size,offset}
+        sel.add("p.post_status='publish'")
+        sel.filter("p.post_type=?",kind)
+        if kind=="page" && site.option("show_on_front")!="page" {
+            if offset==0 {
+                let latest=scalar("SELECT MAX(post_modified_gmt) FROM ${t}posts WHERE post_type='post' AND post_status='publish'",[])?
+                let entry=post_entry("${site.home}/",latest)
+                if !vm.frames.is_empty() { entry=vm.apply("wp_sitemaps_posts_show_on_front_entry",arr([entry]),true)? }
+                map_entry(mut body,entry)
+                sel.limit-=1
+            } else { sel.offset-=1 }
+        }
+        if sel.limit==0 { return body }
+        for p in sel.posts()? {
+            let entry=post_entry(p.link(site),p.modified_gmt)
+            if !vm.frames.is_empty() {
+                let subject=vm.instance("WP_Post",p.php_fields())
+                entry=vm.apply("wp_sitemaps_posts_entry",arr([entry,subject,text(kind)]),true)?
+            }
+            map_entry(mut body,entry)
+        }
+    } else if map.provider=="taxonomies" && vm.map_types(true).contains(kind) {
+        let sel=Selection {order:"t.term_id ASC",limit:size,offset}
+        sel.add("tt.count>0")
+        sel.filter("tt.taxonomy=?",kind)
+        for row in term_rows(sel)? {
+            let term=Term.from_row(row)?
+            let entry=obj([("loc",text(term.link(site)?))]).php_array()
+            if !vm.frames.is_empty() {
+                let subject=vm.instance("WP_Term",term_record(row))
+                entry=vm.apply("wp_sitemaps_taxonomies_entry",arr([entry,subject,text(kind)]),true)?
+            }
+            map_entry(mut body,entry)
+        }
+    } else if map.provider=="users" && kind.is_empty() {
+        let sel=sitemap_authors(vm.map_types(false))
+        let rows=query("SELECT u.ID,u.user_nicename FROM ${t}users u WHERE ${sel.where_sql} ORDER BY u.ID ASC LIMIT $size OFFSET $offset",sel.params)?
+        for row in rows {
+            let user=User {id:number(row[0]),slug:row[1].clone()}
+            let entry=obj([("loc",text(user.link(site)))]).php_array()
+            if !vm.frames.is_empty() {
+                let subject=vm.instance("WP_User",user.php_fields())
+                entry=vm.apply("wp_sitemaps_users_entry",arr([entry,subject]),true)?
+            }
+            map_entry(mut body,entry)
+        }
+    }
+    body
+}
+
+pub fn Machine.discovery_file(mut vm: Machine, site: Site, req: Request) -> Option<http.Response> needs { PhpHost } fails { DbError, PhpError } {
+    let pretty=!site.pattern.is_empty()
+    if req.path=="/robots.txt" && pretty || req.get("robots")=="1" { return .Some(vm.robots(site)?) }
+    let map=sitemap_request(req,pretty) ?? return .None
+    if !vm.maps_active(site)? { return .Some(html(404,"Sitemaps are disabled.")) }
+    let index=map.provider=="index"
+    let body=if index { vm.map_index(site)? } else { vm.map_urls(site,map)? }
+    if body.is_empty() { return .Some(html(404,"No sitemap here.")) }
+    let link=map.link(site)
+    if pretty && (req.has("sitemap") || link!="${site.home}${req.path}") { return .Some(redirect(301,link)) }
+    let name=if index { "sitemapindex" } else { "urlset" }
+    let xml="<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<$name xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\">$body</$name>\n"
+    .Some(http.Response.text(200,xml).with_content_type("application/xml; charset=UTF-8"))
+}
+
+test "crawler documents follow the site mount, visibility and live taxonomy counts" {
+    provide { std.sys.Host } {
+        let tmp=std.r#test.TempDir.with_prefix("bp-robots")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let cfg=Config {sqlite:"${tmp.path()}/db.sqlite",prefix:"local_",writable:true,demo_password:"example for tests",url:"https://local.test/journal"}
+        prepare_demo(cfg)?
+        provide { PluginTransport.Offline, SQLite(cfg) } {
+            let site=Site.load(cfg)?
+            let vm=Machine {}
+            let robots=vm.discovery_file(site,Request {path:"/robots.txt"})? ?? fail DbError.Missing
+            if robots.body is .Text(content) {
+                assert content.contains("Disallow: /journal/wp-admin/") && content.contains("Sitemap: https://local.test/journal/wp-sitemap.xml")
+            } else { assert false }
+            let index=vm.map_index(site)?
+            assert index.contains("wp-sitemap-taxonomies-category-1.xml") && !index.contains("wp-sitemap-taxonomies-post_tag-1.xml")
+            assert index.contains("wp-sitemap-users-1.xml") && index.contains("wp-sitemap-posts-page-1.xml")
+            let posts=vm.map_urls(site,Sitemap {provider:"posts",subtype:"post"})?
+            assert posts.contains("/journal/before-the-ferry/") && !posts.contains("rainy-thursday") && posts.contains("<lastmod>")
+            let none=vm.discovery_file(site,Request {path:"/wp-sitemap-posts-post-2.xml"})? ?? fail DbError.Missing
+            assert none.status==404
+            let full=Machine.for_site(site,Request {},cfg)
+            let _=full.run_source(r#"<?php
+                add_filter('wp_sitemaps_max_urls',function(){return 2;});
+                add_filter('wp_sitemaps_posts_entry',function($entry,$p){
+                    $entry['priority']='0.8';return $entry;
+                },10,2);
+            "#,"maps.php")?
+            assert full.map_index(site)?.contains("wp-sitemap-posts-post-2.xml")
+            let next=full.map_urls(site,Sitemap {provider:"posts",subtype:"post",page:2})?
+            assert next.contains("/borrowed-light/") && !next.contains("/pocket-map/") && next.contains("<priority>0.8</priority>")
+            site.options.insert("blog_public","0")
+            let hidden=vm.discovery_file(site,Request {path:"/wp-sitemap.xml"})? ?? fail DbError.Missing
+            assert hidden.status==404
+            let private_robots=vm.robots(site)?
+            if private_robots.body is .Text(content) { assert !content.contains("Sitemap:") } else { assert false }
+        }
+    }
+}

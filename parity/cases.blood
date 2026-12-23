@@ -56,7 +56,12 @@ pub fn cases_for(base: str) -> Vec<Case> needs { http.Client } {
         cases.push(Case {path:"/xmlrpc.php",method:.Post,check:.Exact,body,xml:label.clone()})
     }
     cases.push(Case {path:"/xmlrpc.php",method:.Post,check:.Exact,body:"<methodCall>",xml:"truncated XML"})
-    for path in ["/robots.txt", "/feed/", "/comments/feed/", "/wp-sitemap.xml", "/wp-sitemap-posts-post-1.xml"] {
+    for path in ["/wp-sitemap-posts-post-999999.xml","/wp-sitemap-taxonomies-unknown-1.xml","/wp-sitemap-unknown-1.xml"] {
+        cases.push(Case {path:path.clone(),check:.Transport})
+    }
+    for path in ["/robots.txt", "/?robots=1", "/feed/", "/comments/feed/", "/wp-sitemap.xml", "/wp-sitemap-posts-post-1.xml",
+        "/wp-sitemap-posts-page-1.xml", "/wp-sitemap-taxonomies-category-1.xml", "/wp-sitemap-users-1.xml",
+        "/sitemap.xml", "/?sitemap=index", "/?sitemap=posts&sitemap-subtype=post&paged=1"] {
         cases.push(Case { path: path.clone(), check: .Exact })
     }
     for path in ["/wp-json/", "/?rest_route=/wp/v2/posts", "/wp-json/wp/v2", "/wp-json/missing/v1/route", "/wp-json/oembed/1.0/embed", "/wp-json/wp-abilities/v1", "/wp-json/wp-site-health/v1", "/wp-json/wp-block-editor/v1",

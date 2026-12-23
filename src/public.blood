@@ -26,6 +26,9 @@ pub fn front(req: Request, site: Site, mut vm: Machine) -> http.Response needs {
     let extensions = !vm.content.is_empty()
     let matched=extensions && vm.parse_front_request()?
     if extensions && vm.flow is .Exit { return vm.web_response() }
+    if !matched && (req.path=="/robots.txt" || req.has("robots") || req.has("sitemap") || req.path.ends_with(".xml")) {
+        if vm.discovery_file(site,req)? is .Some(document) { return document }
+    }
     let a=if matched {
         let query=vm.req.clone()
         query.path="/"
