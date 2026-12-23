@@ -56,6 +56,9 @@ pub fn Machine.for_site(site: Site, req: Request, cfg: Config) -> Machine {
     let cache=vm.instance("WP_Object_Cache",obj([("cache_hits",uint(0)),("cache_misses",uint(0))]))
     vm.store_global("wp_object_cache",cache)
     vm.store_global("table_prefix",text(cfg.prefix))
+    let main=vm.instance("WP_Query",query_properties())
+    vm.store_global("wp_query",main.clone())
+    vm.store_global("wp_the_query",main)
     vm.init_image_sizes()
     if req.admin() { vm.register_item("enqueue_scripts","jquery",boolean(true)) }
     vm.register_item("scripts","wp-i18n",arr([text("/bp-assets/i18n.js"),array(),null()]))

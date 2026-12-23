@@ -1,0 +1,153 @@
+namespace bloodpress
+
+priv fn Selection.query_values(mut sel: Selection, field: str, items: Vec<str>) {
+    if items.is_empty() { return }
+    let marks: Vec<str>=[]
+    for value in items {
+        marks.push("?")
+        sel.params.push(value.clone())
+    }
+    sel.add("$field IN (${std.text.join(marks,",")})")
+}
+
+priv fn select_order(vars: Val) -> str {
+    let ordering=vars.get("orderby")
+    let fields=array()
+    if ordering.kind is .Array { fields=ordering.clone() }
+    else {
+        for key in ordering.data.split(" ") {
+            if !key.is_empty() { fields.put(key,vars.get("order")) }
+        }
+    }
+    if !fields.truth() { fields.put("date",vars.get("order")) }
+    let order: Vec<str>=[]
+    for name in fields.keys {
+        let dir=if fields.str_at(name).eq_ignore_ascii_case("ASC") { "ASC" } else { "DESC" }
+        let column=match std.text.lower(name) {
+            "menu_order" => "p.menu_order"
+            "author" | "post_author" => "p.post_author"
+            "modified" | "post_modified" => "p.post_modified"
+            "date" | "post_date" => "p.post_date"
+            "type" | "post_type" => "p.post_type"
+            "parent" | "post_parent" => "p.post_parent"
+            "name" | "post_name" => "p.post_name"
+            "title" | "post_title" => "p.post_title"
+            "comment_count" => "p.comment_count"
+            "id" | "none" => "p.ID"
+            "post__in" | "post_parent__in" => {
+                let ids=vars.string_list(name)
+                if !ids.is_empty() { order.push(sort_ids(ids,if name=="post__in" { "p.ID" } else { "p.post_parent" })) }
+                continue
+            }
+            _ => continue
+        }
+        order.push("$column $dir")
+    }
+    if order.is_empty() { "p.post_date DESC,p.ID DESC" } else { std.text.join(order,",") }
+}
+
+/// Only the operator and fixed SQL columns come from this function. All
+/// custom field names and values are bound in the order of the clauses.
+priv fn Selection.meta_clause(mut sel: Selection, condition: Val, depth: u64) -> str needs { Db } {
+    if depth>12 || !(condition.kind is .Array) { return "0=1" }
+    if !condition.has("key") && !condition.has("value") {
+        let parts: Vec<str>=[]
+        for i in 0..condition.items.len() {
+            if condition.keys[i]!="relation" && condition.items[i].kind is .Array {
+                parts.push(sel.meta_clause(condition.items[i],depth+1))
+            }
+        }
+        if parts.is_empty() { return "1=1" }
+        let join=if condition.str_at("relation").eq_ignore_ascii_case("OR") { " OR " } else { " AND " }
+        return "(${std.text.join(parts,join)})"
+    }
+    let value=condition.get("value")
+    let compare=std.text.upper(condition.str_at("compare"))
+    let negative=compare=="NOT EXISTS"
+    let expr=if negative { "NOT EXISTS" } else { "EXISTS" }
+    expr.push(" (SELECT 1 FROM ${Db.prefix()}postmeta pm WHERE pm.post_id=p.ID")
+    if condition.has("key") { expr.push(" AND pm.meta_key=?"); sel.params.push(condition.str_at("key")) }
+    if !negative && condition.has("value") {
+        let numeric=condition.str_at("type").eq_ignore_ascii_case("NUMERIC")
+        let field=if numeric { "CAST(pm.meta_value AS SIGNED)" } else { "pm.meta_value" }
+        if compare=="LIKE" || compare=="NOT LIKE" {
+            expr.push(" AND $field $compare ? ESCAPE '!'")
+            let pattern=value.php_string().replace("!","!!").replace("%","!%").replace("_","!_")
+            sel.params.push("%$pattern%")
+        } else if compare=="IN" || compare=="NOT IN" || value.kind is .Array {
+            let terms=condition.string_list("value")
+            if terms.is_empty() { expr.push(" AND 0=1") }
+            else {
+                let op=if compare=="NOT IN" { "NOT IN" } else { "IN" }
+                let marks: Vec<str>=[]
+                for v in terms { marks.push("?"); sel.params.push(v.clone()) }
+                expr.push(" AND $field $op (${std.text.join(marks,",")})")
+            }
+        } else {
+            let op=match compare { "!=" | ">" | ">=" | "<" | "<=" => compare.clone(), _ => "=" }
+            expr.push(" AND $field $op ?")
+            sel.params.push(value.php_string())
+        }
+    }
+    expr.push(")")
+    expr
+}
+
+pub fn php_post_selection(vars: Val, site: Site) -> Selection needs { Db } {
+    let size=vars.get("posts_per_page").int()
+    if size==0 { size=std.num.max(1u64,number(site.option("posts_per_page"))).to_i64() }
+    let all=size== -1 || vars.get("nopaging").truth()
+    let per_page=if all { 9223372036854775807u64 } else { std.num.min(1000000i64,std.num.max(size,1i64)).to_u64() }
+    let page=std.num.clamp(number(vars.str_at("paged")),1u64,100000000u64)
+    let offset=if vars.has("offset") { std.num.min(number(vars.str_at("offset")),9223372036854775807u64) }
+        else if all { 0u64 } else { (page-1)*per_page }
+    let sel=Selection {limit:per_page,offset,order:select_order(vars)}
+    let types=vars.string_list("post_type")
+    if types.is_empty() {
+        types.push(if vars.get("page_id").truth() || vars.get("pagename").truth() { "page" } else { "post" })
+    }
+    if !types.contains("any") { sel.query_values("p.post_type",types) }
+    else { sel.add("p.post_type NOT IN ('revision','nav_menu_item','custom_css','customize_changeset','wp_navigation','wp_template','wp_template_part')") }
+    let statuses=vars.string_list("post_status")
+    if statuses.is_empty() { statuses.push(if types.len()==1 && types[0]=="attachment" { "inherit" } else { "publish" }) }
+    if !statuses.contains("any") { sel.query_values("p.post_status",statuses) }
+    else { sel.add("p.post_status NOT IN ('auto-draft','trash','inherit')") }
+    for (param,column) in [("post__in","p.ID"),("post__not_in","p.ID"),("author","p.post_author"),("author__in","p.post_author"),
+        ("author__not_in","p.post_author"),("post_parent__in","p.post_parent"),("post_parent__not_in","p.post_parent")] {
+        let ids=vars.string_list(param)
+        if ids.is_empty() { continue }
+        let op=if param.ends_with("__not_in") { "NOT IN" } else { "IN" }
+        sel.add("$column $op (${sql_ids(ids)})")
+    }
+    for key in ["p","page_id","attachment_id"] {
+        let id=number(vars.str_at(key))
+        if id>0 { sel.add("p.ID=$id") }
+    }
+    for (key,field) in [("post_parent","p.post_parent"),("menu_order","p.menu_order"),("title","p.post_title"),
+        ("name","p.post_name"),("pagename","p.post_name"),("post_password","p.post_password")] {
+        if vars.has(key) && !vars.str_at(key).is_empty() { sel.filter("$field=?",vars.str_at(key)) }
+    }
+    if vars.has("has_password") { sel.add(if vars.get("has_password").truth() { "p.post_password<>''" } else { "p.post_password=''" }) }
+    sel.query_values("p.post_name",vars.string_list("post_name__in"))
+    sel.query_values("p.post_mime_type",vars.string_list("post_mime_type"))
+    if vars.get("s").truth() { sel.search(vars.str_at("s")) }
+    for (key,tax) in [("cat","category"),("category__in","category"),("category__not_in","category"),("tag_id","post_tag"),("tag__in","post_tag"),("tag__not_in","post_tag")] {
+        let ids=vars.string_list(key)
+        if !ids.is_empty() { sel.in_terms(tax,ids,key.ends_with("__not_in")) }
+    }
+    for (key,start,length) in [("year",1u64,4u64),("monthnum",6u64,2u64),("day",9u64,2u64)] {
+        let n=number(vars.str_at(key))
+        if n!=0 { sel.filter("SUBSTR(p.post_date,$start,$length)=?",if length==2 { two_digits(n) } else { "$n" }) }
+    }
+    if vars.get("meta_key").truth() || vars.has("meta_value") {
+        let simple=array()
+        for key in ["key","compare","value","type"] { if vars.has("meta_$key") { simple.put(key,vars.get("meta_$key")) } }
+        let expr=sel.meta_clause(simple,0)
+        sel.add(expr)
+    }
+    if vars.get("meta_query").truth() {
+        let expr=sel.meta_clause(vars.get("meta_query"),0)
+        sel.add(expr)
+    }
+    sel
+}

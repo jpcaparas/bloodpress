@@ -169,6 +169,7 @@ pub fn Machine.make_instance(mut vm: Machine, raw: str, args: Arguments) -> Val 
     } else if !exception_parent(lower).is_empty() {
         vm.exception_fields(name,args.items,mut props)
     } else if lower != "stdclass" {
+        if lower=="wp_query" { return vm.build_query(args.items.at(0))? }
         if vm.construct_native(name,args.items) is .Some(instance) { return instance }
         fail vm.error("Unknown class $name")
     }

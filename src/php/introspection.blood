@@ -2,7 +2,7 @@ namespace bloodpress
 
 pub fn native_class(name: str) -> bool {
     match std.text.lower(name) {
-        "throwable" | "wpdb" | "closure" | "generator" | "stdclass" | "exception" | "runtimeexception" | "wp_error" | "wp_role" | "wp_roles" | "wp_post_type" | "wp_taxonomy" | "wp_screen" | "wp_block_type" | "wp_user" | "wp_post" | "wp_term" | "wp_comment" | "wp_image_editor" | "wp_rest_controller" | "wp_rest_response" | "wp_rest_server" | "wp_rest_request" | "wp_http_response" => true
+        "throwable" | "wpdb" | "closure" | "generator" | "stdclass" | "exception" | "runtimeexception" | "wp_error" | "wp_role" | "wp_roles" | "wp_post_type" | "wp_taxonomy" | "wp_screen" | "wp_block_type" | "wp_query" | "wp_user" | "wp_post" | "wp_term" | "wp_comment" | "wp_image_editor" | "wp_rest_controller" | "wp_rest_response" | "wp_rest_server" | "wp_rest_request" | "wp_http_response" => true
         _ => !exception_parent(name).is_empty()
     }
 }
@@ -10,6 +10,8 @@ pub fn native_class(name: str) -> bool {
 /// Keep in sync with the native PHP and site dispatchers.
 pub fn intrinsic(name: str) -> bool {
     match name {
+        "get_posts" | "get_children" | "get_pages" | "wp_reset_postdata" => true
+        "wp_reset_query" | "setup_postdata" | "set_query_var" => true
         "set_exception_handler" | "restore_exception_handler" => true
         "wp_cache_get" | "wp_cache_set" | "wp_cache_add" | "wp_cache_replace" => true
         "wp_cache_delete" | "wp_cache_get_multiple" | "wp_cache_add_multiple" | "wp_cache_set_multiple" => true

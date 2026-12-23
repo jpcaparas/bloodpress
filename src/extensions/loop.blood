@@ -36,7 +36,11 @@ pub fn Machine.prepare_loop(mut vm: Machine) {
         ("is_singular",boolean(vm.archive.single && !vm.archive.missing)),("is_search",boolean(vm.searching())),
         ("is_home",boolean(!vm.archive.single && !vm.archive.missing && vm.archive.heading.is_empty())),
         ("query_vars",vm.req.payload().php_array())])
-    let main_query = vm.instance("WP_Query",info)
+    let main_query=vm.get_global("wp_the_query")
+    if main_query.kind is .Handle {
+        let slot=number(main_query.data)
+        for key in info.keys { vm.cells[slot].put(key,info.get(key)) }
+    } else { main_query=vm.instance("WP_Query",info) }
     vm.store_global("wp_query",main_query.clone())
     vm.store_global("wp_the_query",main_query)
     vm.store_global("user_ID",uint(vm.req.user_id))
@@ -134,7 +138,14 @@ pub fn Machine.loop_api(mut vm: Machine, name: str, args: Val) -> Option<Val> ne
             let main = vm.slot(0,"wp_the_query")
             boolean(php_equal(vm.cells[q],vm.cells[main],true))
         }
-        "get_query_var" => if vm.req.has(a.data) { text(vm.req.get(a.data)) } else if a.data == "paged" && vm.archive.page > 1 { uint(vm.archive.page) } else if args.items.len()>1 { b } else { text("") }
+        "get_query_var" => {
+            let q=vm.get_global("wp_query")
+            let vars=if q.kind is .Handle { vm.cells[number(q.data)].get("query_vars") } else { array() }
+            if vars.has(a.data) { vars.get(a.data) }
+            else if vm.req.has(a.data) { text(vm.req.get(a.data)) }
+            else if a.data=="paged" && vm.archive.page>1 { uint(vm.archive.page) }
+            else if args.items.len()>1 { b } else { text("") }
+        }
         "the_id" => vm.echo_text("${vm.post.id}")?
         "get_the_id" => if vm.post.id == 0 { boolean(false) } else { uint(vm.post.id) }
         "get_queried_object_id" => uint(vm.archive.object_id)

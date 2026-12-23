@@ -1,0 +1,242 @@
+namespace bloodpress
+
+pub fn query_properties() -> Val {
+    obj([("query",array()),("query_vars",array()),("posts",array()),("post",null()),
+        ("post_count",uint(0)),("current_post",integer(-1)),("found_posts",uint(0)),("max_num_pages",uint(0)),
+        ("before_loop",boolean(true)),("in_the_loop",boolean(false)),("is_404",boolean(false))])
+}
+
+priv fn Machine.query_flags(mut vm: Machine, slot: u64, vars: Val) {
+    let page=vars.get("page_id").truth() || vars.get("pagename").truth()
+    let single=vars.get("p").truth() || vars.get("name").truth()
+    let attachment=vars.get("attachment_id").truth()
+    let search=vars.get("s").truth()
+    let author=vars.get("author").truth() || vars.get("author_name").truth()
+    let category=vars.get("cat").truth() || vars.get("category_name").truth()
+    let tag=vars.get("tag").truth() || vars.get("tag_id").truth()
+    let date=vars.get("year").truth() || vars.get("monthnum").truth() || vars.get("day").truth()
+    let singular=page || single || attachment
+    let archive=author || category || tag || date
+    for (key,flag) in [("is_page",page),("is_single",single),("is_attachment",attachment),("is_singular",singular),
+        ("is_search",search),("is_author",author),("is_category",category),("is_tag",tag),("is_date",date),("is_archive",archive),
+        ("is_paged",number(vars.str_at("paged"))>1),("is_home",!singular && !archive && !search),
+        ("is_feed",vars.get("feed").truth()),("is_preview",vars.get("preview").truth()),("is_admin",vm.req.admin())] {
+        vm.cells[slot].put(key,boolean(flag))
+    }
+}
+
+priv fn Machine.select_posts(mut vm: Machine, q: Val, input: Val) -> Val needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+    let id=number(q.data)
+    let vars=parse_args(input,array())
+    vm.cells[id].put("query",vars.clone())
+    vm.cells[id].put("query_vars",vars.clone())
+    vm.query_flags(id,vars)
+    let _=vm.apply("parse_query",arr([q.clone()]),false)?
+    let _=vm.apply("pre_get_posts",arr([q.clone()]),false)?
+    vars=vm.cells[id].get("query_vars")
+    let sel=php_post_selection(vars,vm.site)
+    let filters=!vars.get("suppress_filters").truth()
+    let list=vm.apply("posts_pre_query",arr([null(),q.clone()]),true)?
+    let found=number(vm.cells[id].str_at("found_posts"))
+    let pages=number(vm.cells[id].str_at("max_num_pages"))
+    let fields=vars.str_at("fields")
+    if list.kind is .Null {
+        list=array()
+        if fields=="ids" || fields=="id=>parent" {
+            let columns=if fields=="ids" { "p.ID" } else { "p.ID,p.post_parent" }
+            let sql="SELECT $columns FROM ${Db.prefix()}posts p WHERE ${sel.where_sql} ORDER BY ${sel.order} LIMIT ${sel.limit} OFFSET ${sel.offset}"
+            let rows=query(sql,sel.params) ?? fail vm.error("Could not read post identifiers")
+            for row in rows {
+                if fields=="ids" { list.push(uint(number(row[0]))) }
+                else { list.put(row[0],uint(number(row[1]))) }
+            }
+        } else {
+            let posts=sel.posts() ?? fail vm.error("Could not retrieve posts")
+            for p in posts { list.push(vm.instance("WP_Post",p.php_fields())) }
+        }
+        if !vars.get("no_found_rows").truth() && list.truth() {
+            let all=sel.limit==9223372036854775807u64
+            found=if all { list.items.len() } else { sel.count() ?? fail vm.error("Could not count posts") }
+            if filters { found=number(vm.apply("found_posts",arr([uint(found),q.clone()]),true)?.data) }
+            if !all { pages=(found+sel.limit-1)/sel.limit }
+        }
+    }
+    vm.cells[id].put("found_posts",uint(found))
+    vm.cells[id].put("max_num_pages",uint(pages))
+    if filters && fields!="ids" && fields!="id=>parent" {
+        list=vm.apply("posts_results",arr([list,q.clone()]),true)?
+        list=vm.apply("the_posts",arr([list,q.clone()]),true)?
+    }
+    vm.cells[id].put("posts",list.clone())
+    vm.cells[id].put("post_count",uint(list.items.len()))
+    vm.cells[id].put("post",list.at(0))
+    vm.cells[id].put("current_post",integer(-1))
+    vm.cells[id].put("in_the_loop",boolean(false))
+    vm.cells[id].put("before_loop",boolean(true))
+    list
+}
+
+pub fn Machine.build_query(mut vm: Machine, input: Val) -> Val needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+    let q=vm.instance("WP_Query",query_properties())
+    if input.truth() { let _=vm.select_posts(q,input)? }
+    q
+}
+
+priv fn Machine.setup_data(mut vm: Machine, q: Val, value: Val) -> bool needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+    if !value.truth() { return false }
+    let post=vm.post_arg(value)?
+    if post.id==0 { return false }
+    let current=if value.kind is .Handle { value.clone() } else { vm.instance("WP_Post",post.php_fields()) }
+    vm.post=post
+    vm.store_global("post",current.clone())
+    vm.store_global("id",uint(vm.post.id))
+    let _=vm.apply("the_post",arr([current,q.clone()]),false)?
+    true
+}
+
+pub fn Machine.query_method(mut vm: Machine, q: Val, key: str, args: Val) -> Val needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+    if !(q.kind is .Handle) { fail vm.error("Query method needs an instance") }
+    let id=number(q.data)
+    let a=args.at(0)
+    let vars=vm.cells[id].get("query_vars")
+    let main=php_equal(q,vm.get_global("wp_the_query"),true)
+    match key {
+        "query" | "get_posts" | "__construct" => vm.select_posts(q,if key=="get_posts" { vars } else { a })?
+        "get" => if vars.has(a.data) { vars.get(a.data) } else if args.items.len()>1 { args.at(1) } else { text("") }
+        "set" => { vars.put(a.data,args.at(1)); vm.cells[id].put("query_vars",vars); null() }
+        "is_main_query" => boolean(main)
+        "set_404" => {
+            for name in vm.cells[id].keys.clone() {
+                if name.starts_with("is_") && name!="is_feed" { vm.cells[id].put(name,boolean(name=="is_404")) }
+            }
+            let _=vm.apply("set_404",arr([q.clone()]),false)?
+            null()
+        }
+        "have_posts" | "rewind_posts" | "the_post" | "next_post" => {
+            if main && key!="next_post" { return vm.loop_api(key,args)? ?? boolean(false) }
+            let index=vm.cells[id].get("current_post").int()+1
+            let count=vm.cells[id].get("post_count").int()
+            if key=="have_posts" && index<count { return boolean(true) }
+            if key=="rewind_posts" || key=="have_posts" {
+                if key=="have_posts" {
+                    let _=vm.apply(if count>0 { "loop_end" } else { "loop_no_results" },arr([q.clone()]),false)?
+                }
+                vm.cells[id].put("current_post",integer(-1))
+                vm.cells[id].put("in_the_loop",boolean(false))
+                let first=vm.cells[id].get("posts").at(0)
+                vm.cells[id].put("post",first)
+                return if key=="have_posts" { boolean(false) } else { null() }
+            }
+            if index<0 || index>=count { return null() }
+            if index==0 { let _=vm.apply("loop_start",arr([q.clone()]),false)? }
+            let current=vm.cells[id].get("posts").at(index.to_u64())
+            vm.cells[id].put("post",current.clone())
+            vm.cells[id].put("current_post",integer(index))
+            if key=="next_post" { return current }
+            vm.cells[id].put("in_the_loop",boolean(true))
+            vm.cells[id].put("before_loop",boolean(false))
+            let _=vm.setup_data(q,current)?
+            null()
+        }
+        "reset_postdata" => {
+            let value=vm.cells[id].get("post")
+            let _=vm.setup_data(q,value)?
+            null()
+        }
+        "setup_postdata" => boolean(vm.setup_data(q,a)?)
+        "get_queried_object" | "get_queried_object_id" => {
+            if main { return vm.loop_api(key,args)? ?? null() }
+            let value=if vm.cells[id].get("is_singular").truth() { vm.cells[id].get("post") } else { null() }
+            if key=="get_queried_object_id" { uint(number(vm.deref(value).str_at("ID"))) } else { value }
+        }
+        _ => {
+            if key.starts_with("is_") {
+                if main && !vm.cells[id].has(key) { return vm.loop_api(key,args)? ?? boolean(false) }
+                return boolean(vm.cells[id].get(key).truth())
+            }
+            fail vm.error("Unknown query method $key")
+        }
+    }
+}
+
+pub fn Machine.post_query_api(mut vm: Machine, name: str, args: Val) -> Option<Val> needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+    if name=="wp_reset_postdata" || name=="wp_reset_query" || name=="setup_postdata" || name=="set_query_var" {
+        let q=vm.get_global(if name=="wp_reset_query" { "wp_the_query" } else { "wp_query" })
+        if name=="wp_reset_query" { vm.store_global("wp_query",q.clone()) }
+        if !(q.kind is .Handle) { return .Some(boolean(false)) }
+        let method=if name=="set_query_var" { "set" } else if name=="setup_postdata" { name.clone() } else { "reset_postdata" }
+        return .Some(vm.query_method(q,method,args)?)
+    }
+    if name!="get_posts" && name!="get_children" && name!="get_pages" { return .None }
+    let vars=parse_args(args.at(0),array())
+    let pages=name=="get_pages"
+    let children=name=="get_children"
+    if !vars.has("post_type") { vars.put("post_type",text(if children { "any" } else if pages { "page" } else { "post" })) }
+    if !vars.has("post_status") {
+        vars.put("post_status",text(if children { "any" } else if vars.str_at("post_type")=="attachment" { "inherit" } else { "publish" }))
+    }
+    if !vars.has("posts_per_page") {
+        let amount=vars.get(if pages { "number" } else { "numberposts" })
+        vars.put("posts_per_page",if amount.truth() { amount } else if children || pages { integer(-1) } else { uint(5) })
+    }
+    if !vars.has("suppress_filters") { vars.put("suppress_filters",boolean(!pages)) }
+    if pages {
+        if !vars.has("sort_column") { vars.put("sort_column",text("post_title")) }
+        if !vars.has("sort_order") { vars.put("sort_order",text("ASC")) }
+    }
+    for (from,to) in [("include","post__in"),("exclude","post__not_in"),("category","cat"),("parent","post_parent"),("sort_column","orderby"),("sort_order","order")] {
+        if vars.has(from) { vars.put(to,vars.get(from)) }
+    }
+    if vars.get("include").truth() { vars.put("posts_per_page",uint(vars.string_list("include").len())) }
+    vars.put("no_found_rows",boolean(true))
+    vars.put("ignore_sticky_posts",boolean(true))
+    let q=vm.build_query(vars)?
+    let posts=vm.deref(q).get("posts")
+    if pages { return .Some(vm.apply("get_pages",arr([posts,vars]),true)?) }
+    if !children || vars.get("fields").truth() { return .Some(posts) }
+    let keyed=array()
+    for item in posts.items {
+        let fields=vm.deref(item)
+        let value=match args.at(1).data {
+            "ARRAY_A" => fields.php_array()
+            "ARRAY_N" => arr(fields.items.clone())
+            _ => item.clone()
+        }
+        keyed.put(fields.str_at("ID"),value)
+    }
+    .Some(keyed)
+}
+
+test "secondary queries select custom types and metadata, page results and restore the main loop" {
+    provide { std.sys.Host } {
+        let tmp=std.r#test.TempDir.with_prefix("bp-queries")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let cfg=Config {sqlite:"${tmp.path()}/site.sqlite",prefix:"journal_",writable:true,demo_password:"example for tests",url:"http://journal.test"}
+        prepare_demo(cfg)?
+        provide { SQLite(cfg) } {
+            let vm=Machine.for_site(Site.load(cfg)?,Request {user_id:1,now:std.sys.Clock.wall().ns},cfg)
+            let home=get_post(1)? ?? fail NotFound {}
+            vm.archive.posts.push(home)
+            vm.prepare_loop()
+            let result=vm.run_source(r#"<?php
+                register_post_type('note',['public'=>true]);
+                $ids=[];
+                foreach(['One','Two','Three'] as $i=>$title) {
+                    $ids[]=wp_insert_post(['post_type'=>'note','post_title'=>$title,
+                        'post_status'=>$i==0?'draft':'publish','meta_input'=>['ink'=>$i==2?'blue':'red']]);
+                }
+                add_action('pre_get_posts',function($q) {
+                    if(!$q->is_main_query() && $q->get('shade')) $q->set('meta_query',[['key'=>'ink','value'=>$q->get('shade')]]);
+                });
+                $q=new WP_Query(['post_type'=>'note','post_status'=>['publish','draft'],'shade'=>'red',
+                    'posts_per_page'=>1,'paged'=>2,'orderby'=>'ID','order'=>'ASC']);
+                $titles=[];
+                while($q->have_posts()) { $q->the_post(); $titles[]=get_the_title(); }
+                wp_reset_postdata();
+                $chosen=get_posts(['post_type'=>'note','include'=>array_reverse($ids),'orderby'=>'post__in','fields'=>'ids']);
+                return [$q->found_posts,$q->max_num_pages,$titles,get_the_ID(),$chosen===[$ids[2],$ids[1]]];
+            "#,"query.php")?
+            assert result.json()==r#"[2,2,["Two"],1,true]"#
+        }
+    }
+}
