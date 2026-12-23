@@ -14,7 +14,7 @@ pub fn cases_for(base: str) -> Vec<Case> needs { http.Client } {
     let cases: Vec<Case> = [Case { path: "/", check: .Document }]
     public_cases(mut cases, base, "posts")
     public_cases(mut cases, base, "pages")
-    for path in ["/?p=1", "/?page_id=2", "/?page_id=3", "/?p=99999999", "/?s=hello", "/?s=%27%25%5F", "/?s=%F0%9F%8C%BF", "/?s=%3Cscript%3E", "/wrong/hello-world/", "/missing-92768/", "/category/uncategorized/", "/author/admin/", "/page/999/", "/wp-admin/", "/wp-login.php", "/xmlrpc.php"] {
+    for path in ["/?p=1", "/?page_id=2", "/?page_id=3", "/?p=99999999", "/?s=hello", "/?s=%27%25%5F", "/?s=%F0%9F%8C%BF", "/?s=%3Cscript%3E", "/wrong/hello-world/", "/missing-92768/", "/category/uncategorized/", "/author/admin/", "/page/999/", "/wp-admin", "/wp-admin/", "/wp-admin/edit.php", "/wp-admin/edit.php?post_type=page", "/wp-admin/post-new.php", "/wp-login.php", "/xmlrpc.php"] {
         cases.push(Case { path: path.clone(), check: .Transport })
     }
     for path in ["/robots.txt", "/feed/", "/comments/feed/", "/wp-sitemap.xml", "/wp-sitemap-posts-post-1.xml"] {
@@ -60,9 +60,18 @@ pub fn cases_for(base: str) -> Vec<Case> needs { http.Client } {
     for route in ["posts", "posts/1", "pages", "comments", "users", "settings"] {
         cases.push(Case { path: "/wp-json/wp/v2/$route", method: .Options })
     }
+    for route in ["posts", "pages", "posts/1", "pages/2", "pages/3", "posts/99999999"] {
+        cases.push(Case { path: "/wp-json/wp/v2/$route", method: .Post, body: "{}" })
+    }
+    for route in ["posts/99999999","pages/99999999"] {
+        cases.push(Case { path: "/wp-json/wp/v2/$route", method: .Delete })
+    }
+    for body in [r#"{"id":2}"#, r#"{"title":"Draft","status":"illegal"}"#, r#"{"date":"invalid"}"#, r#"{"categories":["x"]}"#, r#"{"featured_media":"z"}"#, r#"{"slug":4}"#, r#"{"sticky":"yes"}"#, r#"{"comment_status":"bad","ping_status":"bad"}"#] {
+        cases.push(Case { path: "/wp-json/wp/v2/posts", method: .Post, body: body.clone() })
+    }
+    cases.push(Case { path: "/wp-json/wp/v2/posts?_wpnonce=unavailable" })
     cases.push(Case { path: "/wp-json/wp/v2/posts", method: .Head })
     cases.push(Case { path: "/wp-json/wp/v2/posts", origin: "https://reader.example" })
-    cases.push(Case { path: "/wp-json/wp/v2/posts", method: .Post, body: "{}" })
     cases.push(Case { path: "/wp-json/wp/v2/posts", method: .Post, body: "{" })
     cases
 }

@@ -1,6 +1,6 @@
 # Bloodpress parity
 
-**162 passed, 20 failed** across 182 paired requests.
+**182 passed, 20 failed** across 202 paired requests.
 
 Both servers receive the same method, path, query, supplied headers and body. Redirects stay visible. Each row compares status, Content-Type and Location. Transport ends there. Title compares the HTML title, with a content marker when indicated. Exact compares the UTF-8 body. REST checks Allow, pagination, robots, nosniff, Link, Vary and CORS headers. JSON compares the entire decoded body, including error messages, ignoring object order. HEAD checks for empty bodies. Differences show reference first and the first divergent JSON path where applicable.
 
@@ -30,7 +30,11 @@ These rows are a sample. They do not certify complete route or schema coverage, 
 | FAIL | `GET /category/uncategorized/` | transport | HTTP 200 vs 404 |
 | FAIL | `GET /author/admin/` | transport | HTTP 200 vs 404 |
 | pass | `GET /page/999/` | transport |  |
+| pass | `GET /wp-admin` | transport |  |
 | pass | `GET /wp-admin/` | transport |  |
+| pass | `GET /wp-admin/edit.php` | transport |  |
+| pass | `GET /wp-admin/edit.php?post_type=page` | transport |  |
+| pass | `GET /wp-admin/post-new.php` | transport |  |
 | pass | `GET /wp-login.php` | transport |  |
 | FAIL | `GET /xmlrpc.php` | transport | HTTP 405 vs 404, Content-Type |
 | FAIL | `GET /robots.txt` | exact | body |
@@ -192,7 +196,23 @@ These rows are a sample. They do not certify complete route or schema coverage, 
 | FAIL | `OPTIONS /wp-json/wp/v2/comments` | REST JSON | body.endpoints[0].args.context.description missing |
 | FAIL | `OPTIONS /wp-json/wp/v2/users` | REST JSON | body.endpoints[0].allow_batch missing |
 | FAIL | `OPTIONS /wp-json/wp/v2/settings` | REST JSON | body.endpoints[1].args.title.title missing |
+| pass | `POST /wp-json/wp/v2/posts {}` | REST JSON |  |
+| pass | `POST /wp-json/wp/v2/pages {}` | REST JSON |  |
+| pass | `POST /wp-json/wp/v2/posts/1 {}` | REST JSON |  |
+| pass | `POST /wp-json/wp/v2/pages/2 {}` | REST JSON |  |
+| pass | `POST /wp-json/wp/v2/pages/3 {}` | REST JSON |  |
+| pass | `POST /wp-json/wp/v2/posts/99999999 {}` | REST JSON |  |
+| pass | `DELETE /wp-json/wp/v2/posts/99999999` | REST JSON |  |
+| pass | `DELETE /wp-json/wp/v2/pages/99999999` | REST JSON |  |
+| pass | `POST /wp-json/wp/v2/posts {"id":2}` | REST JSON |  |
+| pass | `POST /wp-json/wp/v2/posts {"title":"Draft","status":"illegal"}` | REST JSON |  |
+| pass | `POST /wp-json/wp/v2/posts {"date":"invalid"}` | REST JSON |  |
+| pass | `POST /wp-json/wp/v2/posts {"categories":["x"]}` | REST JSON |  |
+| pass | `POST /wp-json/wp/v2/posts {"featured_media":"z"}` | REST JSON |  |
+| pass | `POST /wp-json/wp/v2/posts {"slug":4}` | REST JSON |  |
+| pass | `POST /wp-json/wp/v2/posts {"sticky":"yes"}` | REST JSON |  |
+| pass | `POST /wp-json/wp/v2/posts {"comment_status":"bad","ping_status":"bad"}` | REST JSON |  |
+| pass | `GET /wp-json/wp/v2/posts?_wpnonce=unavailable` | REST JSON |  |
 | pass | `HEAD /wp-json/wp/v2/posts` | REST headers |  |
 | pass | `GET /wp-json/wp/v2/posts (with Origin)` | REST JSON |  |
-| pass | `POST /wp-json/wp/v2/posts` | REST JSON |  |
 | pass | `POST /wp-json/wp/v2/posts (malformed JSON)` | REST JSON |  |

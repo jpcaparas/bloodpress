@@ -135,7 +135,7 @@ priv fn row(mut results: Results, c: Case, diff: str) {
     let status = if diff.is_empty() { "pass" } else { "FAIL" }
     if diff.is_empty() { results.passed += 1 } else { results.failed += 1 }
     let path = c.path.replace("|", "%7C").replace("${backtick()}", "%60")
-    let note = if !c.origin.is_empty() { " (with Origin)" } else if c.body == "{" { " (malformed JSON)" } else { "" }
+    let note = if !c.origin.is_empty() { " (with Origin)" } else if c.body == "{" { " (malformed JSON)" } else if !c.body.is_empty() { " ${c.body.replace("|","%7C").replace(backtick(),"%60")}" } else { "" }
     let request = "${label(c)} $path$note"
     results.rows.push("| $status | ${backtick()}$request${backtick()} | ${check_name(c)} | ${diff.replace("|", "\\|")} |\n")
 }
