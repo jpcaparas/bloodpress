@@ -1,0 +1,79 @@
+namespace bloodpress
+
+pub fn application_keys(id: u64) -> Val needs { Db } fails { DbError } {
+    let data = user_meta(id,"_application_passwords")?
+    if data.is_empty() { return array() }
+    let keys = unserialize(data) ?? fail DbError.Encoding
+    if !(keys.kind is .Array) { fail .Encoding }
+    keys
+}
+
+pub fn application_index(keys: Val, uuid: str) -> Option<u64> {
+    if uuid.is_empty() { return .None }
+    for i in 0..keys.items.len() { if keys.items[i].str_at("uuid") == uuid { return .Some(i) } }
+    .None
+}
+
+pub fn lock_account(id: u64) needs { Db } fails { DbError } {
+    if Db.sqlite() { return }
+    let _ = query("SELECT ID FROM ${Db.prefix()}users WHERE ID=$id FOR UPDATE",[])?
+}
+
+pub fn store_application_keys(id: u64, keys: Val) needs { Db } fails { DbError } {
+    if keys.items.is_empty() { remove_user_meta(id,"_application_passwords")? }
+    else { set_user_meta(id,"_application_passwords",keys.serialized())? }
+}
+
+priv fn record_application_use(id: u64, item: Val, now: u64) -> bool needs { Db } fails { DbError } {
+    let last = number(item.str_at("last_used"))
+    if !Db.writable() || (last > 0 && (now <= last || now-last < 86400)) { return true }
+    begin_write()?
+    errdefer rollback_write()
+    lock_account(id)?
+    let all = application_keys(id)?
+    let i = application_index(all,item.str_at("uuid")) ?? { rollback_write(); return false }
+    if all.items[i].str_at("password") != item.str_at("password") { rollback_write(); return false }
+    all.items[i].put("last_used",uint(now))
+    // The built-in HTTP service binds only to the local loopback interface.
+    all.items[i].put("last_ip",text("127.0.0.1"))
+    store_application_keys(id,all)?
+    commit_write()?
+    true
+}
+
+pub fn application_login(mut req: Request, site: Site, login: str, password: str) -> bool needs { Db } fails { DbError } {
+    if !site.application_passwords || password.len() > 128 { return false }
+    let secret = ""
+    for c in password.chars() {
+        if c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' { secret.push(std.text.from_scalar(c)) }
+    }
+    if secret.len() != 24 { return false }
+    let target = account_for(login,false)?
+    if target.is_none() && login.contains("@") { target = account_for(login,true)? }
+    let user = target ?? return false
+    let all = application_keys(user.id)?
+    for item in all.items {
+        if !verify_fast_hash(secret,item.str_at("password")) { continue }
+        if item.str_at("uuid").is_empty() { continue }
+        if !record_application_use(user.id,item,(req.now/1000000000).to_u64())? { return false }
+        req.identify(site,user.id)?
+        req.app_uuid = item.str_at("uuid")
+        return true
+    }
+    false
+}
+
+pub fn basic_application(mut req: Request, site: Site, header: str) -> bool needs { Db } fails { DbError } {
+    if !site.application_passwords || header.len() > 2048 || !std.text.lower(header).starts_with("basic ") { return false }
+    let decoded = std.enc.base64_decode_vec(header[6..header.len()].trim(),.Standard) ?? return false
+    let pair = std.text.from_utf8_slice(decoded.view_of()) ?? return false
+    let i = pair.find(":") ?? return false
+    application_login(mut req,site,pair[0..i],pair[i+1..pair.len()])?
+}
+
+pub fn display_app_key(password: str) -> str {
+    if !password.is_ascii() || password.len()!=24 { return "" }
+    let chunks: Vec<str> = []
+    for i in 0..6 { chunks.push(password[i*4..i*4+4].clone()) }
+    std.text.join(chunks," ")
+}

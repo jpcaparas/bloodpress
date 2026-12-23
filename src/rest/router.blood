@@ -30,7 +30,9 @@ pub fn api_request(reg: Registry, site: Site, req: Request, route: str) -> Rest 
         if path.len() == 4 && path[2] == "users" && path[3] == "me" {
             if req.user_id > 0 || !req.is_read() { return rest_users(req,site,.Some(req.user_id))? }
             return rest_error(401,"rest_not_logged_in","You are not currently logged in.").allowed("GET") }
-        if path.len() == 5 && path[2] == "users" && path[4] == "application-passwords" { return rest_error(501,"application_passwords_disabled","Application passwords are not available.") }
+        if path.len() >= 5 && path[2] == "users" && path[4] == "application-passwords" {
+            return rest_applications(req,site,path[3],path.get_cloned(5) ?? "")?
+        }
         if path.len() >= 5 && digits(path[3]) && (path[4] == "revisions" || path[4] == "autosaves") {
             let kind = match path[2] {
                 "posts" => "post"

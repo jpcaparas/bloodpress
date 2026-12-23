@@ -15,6 +15,7 @@ pub struct Site {
     mount: str = ""
     name: str = ""
     pattern: str = ""
+    application_passwords: bool = false
 }
 
 pub fn Site.option(site: Site, key: str) -> str { site.options.get(key) ?? "" }
@@ -33,6 +34,8 @@ pub fn Site.load(cfg: Config) -> Site needs { Db } fails { DbError } {
     if site.home.is_empty() { site.home = site.base.clone() }
     let url = std.url.parse(site.home) ?? fail DbError.Configuration
     site.mount = no_slash(url.path)
+    let local = url.host == "127.0.0.1" || url.host == "localhost" || url.host == "[::1]"
+    site.application_passwords = site.secure() || (cfg.local_app_passwords && local)
     site.name = site.option("blogname")
     site.pattern = site.option("permalink_structure")
     site
@@ -60,6 +63,7 @@ pub struct Request {
     caps: Vec<str> = []
     now: i64 = 0
     token: str = ""
+    app_uuid: str = ""
     rest_nonce: str = ""
     logout_nonce: str = ""
 }

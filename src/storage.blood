@@ -10,6 +10,7 @@ pub struct Config {
     sqlite: str = ""
     writable: bool = false
     setup: bool = false
+    local_app_passwords: bool = false
     url: str = ""
     content: str = "wp-content"
     demo_password: str = ""
@@ -44,6 +45,7 @@ pub fn config() -> Config needs { std.sys.Env } fails { DbError } {
         prefix
         sqlite: env("BP_SQLITE", "")
         writable: env("BP_WRITE", "") == "1"
+        local_app_passwords: env("BP_APPLICATION_PASSWORDS","") == "1"
         url: env("BP_URL", "")
         content: env("BP_CONTENT", "wp-content")
         skip_plugins: env("BP_SKIP_PLUGINS","") == "1"

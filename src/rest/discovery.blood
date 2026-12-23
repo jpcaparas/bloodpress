@@ -269,6 +269,10 @@ pub fn discovery(reg: Registry, site: Site, ns: str) -> Rest {
         ("url",text(site.base)), ("home",text(site.home)), ("gmt_offset",text(site.option("gmt_offset"))),
         ("timezone_string",text(site.option("timezone_string"))), ("show_on_front",text(site.option("show_on_front"))),
         ("namespaces",strings(reg.namespaces)), ("authentication",array()), ("routes",routes)])
+    if site.application_passwords {
+        let endpoints = obj([("authorization",text("${site.base}/wp-admin/authorize-application.php"))])
+        data.put("authentication",obj([("application-passwords",obj([("endpoints",endpoints)]))]))
+    }
     for field in ["page_for_posts","page_on_front","site_logo","site_icon"] {
         data.put(field,uint(number(site.option(field))))
     }

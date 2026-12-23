@@ -77,12 +77,16 @@ priv fn rpc_dispatch(site: Site, now: i64, name: str, args: Val, nested: bool, m
     if args.items.len() < i + 2 { return rpc_invalid() }
     let bad = fault_rpc(403,"Incorrect username or password.")
     if rejected { return bad }
-    let account = authenticate(args.at(i).php_string(),args.at(i+1).php_string())? ?? {
-        rejected = true
-        return bad
-    }
     let req = Request { path:"/xmlrpc.php",method:.Post,now }
-    req.identify(site,account.id)?
+    let login = args.at(i).php_string()
+    let password = args.at(i+1).php_string()
+    if !application_login(mut req,site,login,password)? {
+        let account = authenticate(login,password)? ?? {
+            rejected = true
+            return bad
+        }
+        req.identify(site,account.id)?
+    }
     rpc_operation(site,req,name,args)?
 }
 

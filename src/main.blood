@@ -14,7 +14,12 @@ priv fn dispatch(raw: http.Request, cfg: Config, reg: Registry, keys: SigningKey
     let cookies = raw.header("Cookie") ?? ""
     if req.route() is .Some(route) {
         let nonce = raw.header("X-WP-Nonce") ?? req.get("_wpnonce")
-        if !nonce.is_empty() || req.has("_wpnonce") {
+        let authorization = raw.header("Authorization") ?? ""
+        if site.application_passwords && std.text.lower(authorization).starts_with("basic ") {
+            if !basic_application(mut req,site,authorization)? {
+                return private_page(rest_error(401,"incorrect_password","The provided password is an invalid application password.").response(req,site))
+            }
+        } else if !nonce.is_empty() || req.has("_wpnonce") {
             restore_session(mut req,site,keys,cookies,true,now)?
             if !keys.valid_nonce(req,"wp_rest",nonce,now) {
                 return private_page(rest_error(403,"rest_cookie_invalid_nonce","Cookie check failed").response(req,site))
@@ -25,6 +30,7 @@ priv fn dispatch(raw: http.Request, cfg: Config, reg: Registry, keys: SigningKey
         let reply = if vm.content.is_empty() { api_request(reg,site,req,route)? }
             else { vm.rest_response(reg,route)? }
         let res = reply.response(req,site)
+        if !req.app_uuid.is_empty() { return private_page(res) }
         if req.user_id != 0 { return private_page(res.with_header("X-WP-Nonce",req.rest_nonce)) }
         return res
     }

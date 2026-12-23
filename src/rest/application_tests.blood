@@ -1,0 +1,39 @@
+namespace bloodpress
+
+test "an application password is displayed once, restricted to API authentication and revocable" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("bp-client")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let cfg = Config {sqlite:std.path.join(tmp.path(),"client.sqlite"),prefix:"api_",local_app_passwords:true,
+            writable:true,url:"http://127.0.0.1:8174",demo_password:random_alnum(24)?}
+        prepare_demo(cfg)?
+        provide { SQLite(cfg) } {
+            let site = Site.load(cfg)?
+            assert site.application_passwords
+            let req = Request {method:.Post,now:std.sys.Clock.wall().ns,json:obj([("name",text("Research desk"))])}
+            req.identify(site,1)?
+            let created = rest_applications(req,site,"me","")?
+            assert created.status == 201
+            let uuid = created.data.str_at("uuid")
+            let pass = created.data.str_at("password")
+            assert pass.len() == 24
+            assert !user_meta(1,"_application_passwords")?.contains(pass)
+            assert authenticate("editor",pass)?.is_none()
+            assert rest_applications(req,site,"me","")?.status == 400
+            let client = Request {now:req.now}
+            assert !application_login(mut client,site,"editor",cfg.demo_password)?
+            let header = "Basic ${std.enc.base64_str("editor:${display_app_key(pass)}",.Standard)}"
+            assert basic_application(mut client,site,header)?
+            assert client.app_uuid == uuid && client.can("manage_options")
+            let introspect = rest_applications(client,site,"me","introspect")?
+            assert introspect.status == 200
+            assert !introspect.data.has("password")
+            assert !introspect.data.str_at("last_used").is_empty()
+            assert !rest_applications(client,site,"me","")?.data.json().contains(pass)
+            req.method = .Delete
+            assert rest_applications(req,site,"me",uuid)?.data.flag("deleted")
+            let again = Request {}
+            assert !basic_application(mut again,site,header)?
+        }
+    }
+}

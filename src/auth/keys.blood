@@ -1,0 +1,46 @@
+namespace bloodpress
+
+/// Format for high-entropy generated keys. User-chosen passwords always go
+/// through the slow password hasher, never this function.
+pub fn fast_hash(secret: str) -> str {
+    let bytes = std.crypto.blake2b_keyed("wp_fast_hash_6.8+",secret,30) ?? return ""
+    let out = r#"$generic$"#
+    out.push(std.enc.base64_str(bytes.view_of(),.UrlNoPad))
+    out
+}
+
+pub fn verify_fast_hash(secret: str, encoded: str) -> bool {
+    if secret.is_empty() || secret.len() > 4096 || encoded.is_empty() { return false }
+    if encoded.starts_with(r#"$generic$"#) { return std.crypto.ct_eq(encoded,fast_hash(secret)) }
+    if encoded.starts_with(r#"$P$"#) || encoded.starts_with(r#"$H$"#) { return check_password(secret,encoded) }
+    false
+}
+
+pub fn random_alnum(length: u64) -> str needs { std.sys.Random } fails { DbError } {
+    let alphabet = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
+    let out = ""
+    while out.len() < length {
+        let bytes = std.sys.Random.bytes(32) ?? fail DbError.Configuration
+        if bytes.len() != 32 { fail .Configuration }
+        for b in bytes {
+            if b >= 248 { continue }
+            let i = b.to_u64()%62
+            out.push(alphabet[i..i+1])
+            if out.len() == length { break }
+        }
+    }
+    out
+}
+
+test "fast hashes use the compatible keyed BLAKE2b format for generated secrets" {
+    let encoded = fast_hash("public example for tests")
+    assert encoded == r#"$generic$c7bTnuPB-mOaDejMV5X_QdGb0wl--xskdkLIIVtW"#
+    assert verify_fast_hash("public example for tests",encoded)
+    assert !verify_fast_hash("different",encoded)
+    assert !verify_fast_hash("","")
+    provide { std.sys.Host } {
+        let one = random_alnum(24)?
+        assert one.len() == 24 && identifier(one)
+        assert one != random_alnum(24)?
+    }
+}

@@ -1,0 +1,123 @@
+namespace bloodpress
+
+priv fn app_time(raw: str) -> Val {
+    let n = std.num.parse_i64(raw) ?? return null()
+    if n <= 0 { return null() }
+    api_date(sql_date(n.checked_mul(1000000000) ?? return null()))
+}
+
+pub fn app_record(item: Val, site: Site, id: u64) -> Val {
+    let uuid = item.str_at("uuid")
+    let base = "${site.api()}/wp/v2/users/$id"
+    let collection = "$base/application-passwords"
+    let links = obj([("self",self_link("$collection/$uuid",["GET","POST","PUT","PATCH","DELETE"])),
+        ("collection",arr([rest_link(collection)])),("user",arr([rest_link(base)]))])
+    obj([("uuid",text(uuid)),("name",text(item.str_at("name"))),("app_id",text(item.str_at("app_id"))),
+        ("created",app_time(item.str_at("created"))),("last_used",app_time(item.str_at("last_used"))),
+        ("last_ip",item.get("last_ip")),("_links",links)])
+}
+
+pub fn app_missing() -> Rest {
+    rest_error(404,"rest_application_password_not_found","Application password not found.")
+}
+
+priv fn app_input(req: Request, args: Val, item: bool) -> Option<Rest> {
+    if req.bad_body { return .Some(bad_json().allowed("")) }
+    let issues = Issues {}
+    if req.is_read() { issues.one_of(req,"context",["view","embed","edit"]) }
+    else if !(req.method is .Delete) {
+        if !item && !args.has("name") { return .Some(missing_args(["name"])) }
+        let app_id = args.str_at("app_id")
+        if !app_id.is_empty() && (try std.Uuid.parse(app_id)).is_err() {
+            issues.add("app_id","rest_no_matching_schema","app_id does not match any of the expected formats.",null())
+        }
+        issues.str_input(args,"name")
+    }
+    if issues.any() { return .Some(issues.response().allowed("")) }
+    .None
+}
+
+priv fn change_application(req: Request, site: Site, args: Val, id: u64, uuid: str) -> Rest needs { Db, std.sys.Random } fails { DbError } {
+    let all = application_keys(id)?
+    let item = array()
+    let creation = uuid.is_empty()
+    if !creation {
+        let pos = application_index(all,uuid) ?? return app_missing()
+        item = all.at(pos)
+    }
+    if req.method is .Delete {
+        let keep = array()
+        if !creation {
+            for key in all.items { if key.str_at("uuid") != uuid { keep.push(key.clone()) } }
+        }
+        store_application_keys(id,keep)?
+        let data = obj([("deleted",boolean(true))])
+        if creation { data.put("count",uint(all.items.len())) }
+        else { data.put("previous",app_record(item,site,id)) }
+        return rest_ok(data)
+    }
+    let raw_name = if args.has("name") { args.str_at("name") } else { item.str_at("name") }
+    let name = strip_tags(raw_name).trim()
+    if name.is_empty() { return rest_error(400,"rest_application_password_empty_name","Application password name is required.") }
+    for key in all.items {
+        if key.str_at("uuid") != uuid && std.text.lower(key.str_at("name")) == std.text.lower(name) {
+            return rest_error(400,"rest_application_password_duplicate_name","Each application password must have a unique name.")
+        }
+    }
+    let password = ""
+    if creation {
+        let u = std.Uuid.v4() ?? fail DbError.Configuration
+        password = random_alnum(24)?
+        let hash = fast_hash(password)
+        if hash.is_empty() { fail .Configuration }
+        item.put("uuid",text(u.text()))
+        item.put("app_id",text(args.str_at("app_id")))
+        item.put("password",text(hash))
+        item.put("created",integer(req.now/1000000000))
+        item.put("last_used",null())
+        item.put("last_ip",null())
+    }
+    item.put("name",text(name))
+    if args.has("app_id") { item.put("app_id",text(args.str_at("app_id"))) }
+    if creation { all.push(item.clone()) }
+    else { all.items[application_index(all,uuid) ?? fail DbError.Missing] = item.clone() }
+    store_application_keys(id,all)?
+    let result = rest_ok(app_record(item,site,id))
+    if creation {
+        result.data.put("password",text(password))
+        result.status = 201
+        result.headers.push(("Location","${site.api()}/wp/v2/users/$id/application-passwords/${item.str_at("uuid")}"))
+    }
+    result
+}
+
+pub fn rest_applications(req: Request, site: Site, owner: str, key: str) -> Rest needs { Db, std.sys.Random } fails { DbError } {
+    let args = req.payload()
+    if app_input(req,args,!key.is_empty()) is .Some(bad) { return bad }
+    if !site.application_passwords { return rest_error(501,"application_passwords_disabled","Application passwords are not available.") }
+    if req.user_id == 0 { return rest_error(401,"rest_not_logged_in","You are not currently logged in.") }
+    let id = if owner == "me" { req.user_id } else { number(owner) }
+    if !req.can_edit_user(id) { return rest_error(403,"rest_cannot_manage_application_passwords","You cannot manage application passwords for this user.") }
+    if get_user(id)?.is_none() { return rest_error(404,"rest_user_invalid_id","Invalid user ID.") }
+    let allow = if key.is_empty() { "GET, POST, DELETE" } else if key == "introspect" { "GET" } else { "GET, POST, PUT, PATCH, DELETE" }
+    if req.is_read() {
+        let all = application_keys(id)?
+        if key.is_empty() {
+            let data = array()
+            for item in all.items { data.push(app_record(item,site,id)) }
+            return rest_ok(data).allowed(allow)
+        }
+        let uuid = if key == "introspect" { req.app_uuid.clone() } else { key.clone() }
+        if uuid.is_empty() { return rest_error(404,"rest_no_authenticated_app_password","No application password is in use.") }
+        let i = application_index(all,uuid) ?? return app_missing()
+        return rest_ok(app_record(all.items[i],site,id)).allowed(allow)
+    }
+    if !Db.writable() { return rest_error(403,"rest_forbidden","This site is open for reading only.") }
+    begin_write()?
+    errdefer rollback_write()
+    lock_account(id)?
+    let reply = change_application(req,site,args,id,key)?
+    if reply.status >= 400 { rollback_write(); return reply }
+    commit_write()?
+    reply.allowed(allow)
+}
