@@ -17,10 +17,8 @@ priv fn dispatch(raw: http.Request, cfg: Config, reg: Registry, keys: SigningKey
         }
         let vm = web_machine(site,req,cfg)?
         if vm.flow is .Exit { return vm.web_response() }
-        if !vm.content.is_empty() { vm.action("rest_api_init")? }
-        let reply = if extension_route(route) && !(req.method is .Options) && reg.lookup(route).is_some() {
-            vm.extension_rest(route)?
-        } else { api_request(reg,site,req,route)? }
+        let reply = if vm.content.is_empty() { api_request(reg,site,req,route)? }
+            else { vm.rest_response(reg,route)? }
         let res = reply.response(req,site)
         if req.user_id != 0 { return private_page(res.with_header("X-WP-Nonce",req.rest_nonce)) }
         return res

@@ -39,7 +39,8 @@ pub fn Machine.eval(mut vm: Machine, id: u64) -> Val needs { Db, std.sys.Fs, std
                 vm.cells[slot].clone()
             } else {
                 let arr = vm.eval(ins.kids[0])?
-                arr.php_get(key)
+                if arr.kind is .Handle && vm.is_a(arr,"WP_REST_Request") { vm.deref(arr).get("params").get(key) }
+                else { arr.php_get(key) }
             }
         }
         .Member | .SafeMember | .StaticMember => vm.member_value(ins)?
@@ -128,6 +129,10 @@ pub fn Machine.location(mut vm: Machine, id: u64) -> Location needs { Db, std.sy
                 return Location { cell:vm.slot(0,key) }
             }
             let loc = vm.location(ins.kids[0])?
+            let target = vm.read_at(loc)
+            if target.kind is .Handle && vm.is_a(target,"WP_REST_Request") {
+                loc = Location {cell:number(target.data),keys:["params"]}
+            }
             let key = if ins.kids[1] == 0 { vm.read_at(loc).next_index() } else { vm.eval(ins.kids[1])?.php_key() }
             loc.keys.push(key)
             loc

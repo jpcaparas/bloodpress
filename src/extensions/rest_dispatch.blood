@@ -1,0 +1,149 @@
+namespace bloodpress
+
+/// Resolve object handles only at the boundary to JSON. Repeated handles
+/// can appear in different branches, while cycles must terminate.
+pub fn Machine.export_value(vm: Machine, value: Val) -> Val {
+    let path: Vec<str> = []
+    let budget = 100000u64
+    vm.export_node(value,mut path,mut budget,0)
+}
+
+priv fn Machine.export_node(vm: Machine, value: Val, mut path: Vec<str>, mut budget: u64, depth: u64) -> Val {
+    if depth > 64 || budget == 0 { return null() }
+    budget -= 1
+    if value.kind is .Handle {
+        if path.contains(value.data) { return null() }
+        path.push(value.data.clone())
+        let id = number(value.data)
+        if id >= vm.cells.len() { return null() }
+        let result = vm.export_node(vm.cells[id],mut path,mut budget,depth+1)
+        let _ = path.pop() ?? return null()
+        return result
+    }
+    if !(value.kind is .Array | .Object) { return value.clone() }
+    let result = Val {kind:value.kind,data:value.data.clone()}
+    for i in 0..value.items.len() {
+        if budget == 0 { break }
+        result.keys.push(value.keys[i].clone())
+        result.items.push(vm.export_node(value.items[i],mut path,mut budget,depth+1))
+    }
+    result
+}
+
+priv fn Machine.as_rest(vm: Machine, value: Val, allow: str) -> Rest {
+    let out = Rest {allow:allow.clone()}
+    if vm.is_a(value,"WP_Error") {
+        let error = vm.deref(value)
+        let data = error.get("data")
+        let code = number(data.str_at("status"))
+        let status: u16 = if code >= 400 && code <= 599 { code.to_u16() } else { 500 }
+        out = rest_error(status,error.str_at("code"),error.str_at("message"))
+        if data.truth() { out.data.put("data",vm.export_value(data)) }
+    } else if vm.is_a(value,"WP_REST_Response") || vm.is_a(value,"WP_HTTP_Response") {
+        let response = vm.deref(value)
+        let status = number(response.str_at("status"))
+        if status >= 200 && status <= 599 { out.status = status.to_u16() }
+        out.data = vm.export_value(response.get("data"))
+        let headers = response.get("headers")
+        for i in 0..headers.keys.len() {
+            let key = headers.keys[i]
+            if key.eq_ignore_ascii_case("allow") { out.allow = headers.items[i].php_string() }
+            else { out.headers.push((key.clone(),headers.items[i].php_string())) }
+        }
+    } else { out.data = vm.export_value(value) }
+    out
+}
+
+priv fn Machine.serve_callback(mut vm: Machine, route: str, endpoint: Val, captures: Val, allow: str) -> Rest needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+    if vm.req.bad_body { return bad_json().allowed(allow) }
+    let req = vm.request_object(route,captures,endpoint)
+    if vm.validate_request(req,endpoint.get("args"))? is .Some(bad) { return bad.allowed(allow) }
+    let access = endpoint.get("permission_callback")
+    if access.truth() {
+        let answer = vm.invoke(access,arr([req.clone()]))?
+        if vm.is_a(answer,"WP_Error") { return vm.as_rest(answer,"") }
+        if answer.kind is .Null || answer.kind is .Bool && !answer.truth() {
+            return rest_error(vm.req.auth_status(),"rest_forbidden","Sorry, you are not allowed to do that.")
+        }
+    }
+    let cb = endpoint.get("callback")
+    if !cb.truth() { return rest_error(500,"rest_invalid_handler","No callback for this route.") }
+    let value = vm.apply("rest_request_before_callbacks",arr([null(),endpoint.clone(),req.clone()]),true)?
+    if value.kind is .Null { value = vm.invoke(cb,arr([req.clone()]))? }
+    value = vm.apply("rest_request_after_callbacks",arr([value,endpoint.clone(),req]),true)?
+    if vm.flow is .Throw { fail vm.error("Uncaught REST callback exception") }
+    vm.as_rest(value,allow)
+}
+
+pub fn Machine.custom_rest(mut vm: Machine, reg: Registry, route: str) -> Option<Rest> needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+    if vm.routes.is_empty() { return .None }
+    for i in 0..vm.routes.len() {
+        let item = vm.routes[i].clone()
+        let captures = item.params(route) ?? continue
+        let allowed = std.text.join(item.methods(),", ")
+        if vm.req.method is .Options { return .Some(rest_ok(item.description(vm.site)).allowed(allowed)) }
+        for endpoint in item.endpoints.items {
+            let methods = endpoint_methods(endpoint)
+            if methods.contains(method_name(vm.req.method)) || vm.req.method is .Head && methods.contains("GET") {
+                return .Some(vm.serve_callback(route,endpoint,captures,allowed)?)
+            }
+        }
+    }
+    if vm.req.is_read() { return vm.route_index(reg,route) }
+    .None
+}
+
+pub fn Machine.rest_response(mut vm: Machine, reg: Registry, route: str) -> Rest needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { DbError, PhpError } {
+    let server = vm.instance("WP_REST_Server",object())
+    let _ = vm.apply("rest_api_init",arr([server.clone()]),false)?
+    let req = vm.request_object(route,array(),array())
+    let before = vm.apply("rest_pre_dispatch",arr([null(),server.clone(),req.clone()]),true)?
+    let result = if !(before.kind is .Null) { vm.as_rest(before,"") }
+        else if vm.custom_rest(reg,route)? is .Some(response) { response }
+        else if extension_route(route) && !(vm.req.method is .Options) && reg.lookup(route).is_some() { vm.extension_rest(route)? }
+        else { api_request(reg,vm.site,vm.req,route)? }
+    if !vm.has_hook("rest_post_dispatch",null()).truth() { return result }
+    let headers = array()
+    for (key,value) in result.headers { headers.put(key,text(value)) }
+    let object = vm.construct_native("WP_REST_Response",arr([result.data.clone(),uint(result.status.to_u64()),headers])) ?? fail vm.error("Cannot create response")
+    let changed = vm.apply("rest_post_dispatch",arr([object,server,req]),true)?
+    let out = vm.as_rest(changed,result.allow)
+    out.links = result.links.clone()
+    out
+}
+
+test "PHP REST callbacks receive route data, validated values and authorization" {
+    provide { std.sys.Host, NoSite } {
+        let vm = Machine.new()
+        let _ = vm.run_source(r#"<?php
+            add_action('rest_api_init', function () {
+                register_rest_route('harbour/v1','/article/(?P<num>\d+)', [
+                    'methods' => WP_REST_Server::READABLE,
+                    'args' => ['num' => ['type' => 'integer'], 'key' => ['required' => true]],
+                    'permission_callback' => function ($request) { return $request['key'] === 'enter'; },
+                    'callback' => function (WP_REST_Request $r) {
+                        $n = $r->get_param('num');
+                        if (!$n) return new WP_Error('empty_id', 'No number', ['status'=>422]);
+                        $res = rest_ensure_response(['id'=>$n, 'path'=>$r->get_route()]);
+                        $res->header('X-Issue', 'Autumn');
+                        return $res;
+                    },
+                ]);
+            });
+        "#,"routes.php")?
+        let reg = Registry {}
+        vm.action("rest_api_init")?
+        let route = "/harbour/v1/article/81"
+        assert (vm.custom_rest(reg,route)? ?? fail NotFound {}).status == 400
+        vm.req.params = [("key","denied")]
+        assert (vm.custom_rest(reg,route)? ?? fail NotFound {}).status == 401
+        vm.req.params = [("key","enter")]
+        assert (vm.custom_rest(reg,"/harbour/v1/article/0")? ?? fail NotFound {}).status == 422
+        let result = vm.custom_rest(reg,route)? ?? fail NotFound {}
+        assert result.status == 200 && result.data.get("id").kind is .Int
+        assert result.data.str_at("id") == "81" && result.data.str_at("path") == route
+        assert result.headers[0].0 == "X-Issue" && result.headers[0].1 == "Autumn"
+        vm.req.method = .Post
+        assert vm.custom_rest(reg,route)?.is_none()
+    }
+}

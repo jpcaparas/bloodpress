@@ -116,7 +116,7 @@ pub fn Machine.cms_api(mut vm: Machine, name: str, args: Val) -> Val needs { Db,
         "sanitize_text_field" => text(strip_tags(key).replace("\n"," ").replace("\r"," ").trim())
         "wp_kses_post" => text(limited_html(key))
         "wp_strip_all_tags" => text(strip_tags(key).trim())
-        "wp_json_encode" => text(vm.deref(a).json())
+        "wp_json_encode" => text(vm.export_value(a).json())
         "is_wp_error" => boolean(vm.class_name(a) == "WP_Error")
         "absint" => uint(number(std.text.strip_prefix(key,"-") ?? key.clone()))
         _ => {
@@ -128,6 +128,7 @@ pub fn Machine.cms_api(mut vm: Machine, name: str, args: Val) -> Val needs { Db,
             if vm.user_api(name,args)? is .Some(value) { return value }
             if vm.term_api(name,args)? is .Some(value) { return value }
             if vm.comments_api(name,args)? is .Some(value) { return value }
+            if vm.rest_api(name,args) is .Some(value) { return value }
             fail vm.error("Unknown PHP function $name")
         }
     }

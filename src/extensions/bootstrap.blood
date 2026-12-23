@@ -29,6 +29,7 @@ pub fn Machine.for_site(site: Site, req: Request, cfg: Config) -> Machine {
     }
     for key in ["OBJECT","OBJECT_K","ARRAY_A","ARRAY_N"] { vm.constants.put(key,text(key)) }
     vm.store_global("wp_version",text("7.2"))
+    vm.constants.put("REST_API_VERSION",text("2.0"))
     let get = array()
     let post = array()
     for (k,v) in req.params {

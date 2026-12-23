@@ -1,0 +1,153 @@
+namespace bloodpress
+
+pub fn endpoint_methods(endpoint: Val) -> Vec<str> {
+    let methods = endpoint.get("methods")
+    let verbs: Vec<str> = []
+    if !methods.truth() { return ["GET"] }
+    for i in 0..methods.php_array().items.len() {
+        let source = if methods.kind is .Text { methods.data.clone() }
+            else if is_integer(methods.keys[i]) { methods.items[i].data.clone() }
+            else if methods.items[i].truth() { methods.keys[i].clone() }
+            else { "" }
+        for item in source.split(",") {
+            let name = std.text.upper(item.trim())
+            if !name.is_empty() && !verbs.contains(name) { verbs.push(name) }
+        }
+    }
+    verbs
+}
+
+priv fn Machine.register_endpoint(mut vm: Machine, args: Val) -> bool {
+    let ns = std.text.trim_matches(args.at(0).data,"/")
+    let route = std.text.trim_matches(args.at(1).data,"/")
+    if ns.is_empty() || route.is_empty() { return false }
+    let pattern = "/$ns/$route"
+    let spec = args.at(2)
+    let endpoints = array()
+    let common = spec.get("args").php_array()
+    if spec.has("callback") { endpoints.push(spec.clone()) }
+    else {
+        for i in 0..spec.items.len() {
+            if !is_integer(spec.keys[i]) { continue }
+            let endpoint = spec.at(i)
+            let fields = common.clone()
+            let custom = endpoint.get("args")
+            for j in 0..custom.keys.len() { fields.put(custom.keys[j],custom.at(j)) }
+            endpoint.put("args",fields)
+            endpoints.push(endpoint)
+        }
+    }
+    if endpoints.items.is_empty() { return false }
+    for i in 0..vm.routes.len() {
+        if vm.routes[i].pattern != pattern { continue }
+        if args.at(3).truth() { vm.routes[i].endpoints = endpoints }
+        else { for ep in endpoints.items { vm.routes[i].endpoints.push(ep.clone()) } }
+        return true
+    }
+    vm.routes.push(PhpRoute {ns,pattern,endpoints})
+    true
+}
+
+pub fn Machine.rest_api(mut vm: Machine, name: str, args: Val) -> Option<Val> {
+    let result = match name {
+        "register_rest_route" => boolean(vm.register_endpoint(args))
+        "rest_ensure_response" => {
+            let value = args.at(0)
+            if vm.is_a(value,"WP_Error") || vm.is_a(value,"WP_REST_Response") { value }
+            else { vm.construct_native("WP_REST_Response",args) ?? null() }
+        }
+        "rest_authorization_required_code" => uint(vm.req.auth_status().to_u64())
+        "rest_get_url_prefix" => text("wp-json")
+        "rest_get_server" => vm.instance("WP_REST_Server",object())
+        "rest_sanitize_boolean" => {
+            let value = args.at(0)
+            boolean(value.truth() && !value.data.eq_ignore_ascii_case("false"))
+        }
+        _ => return .None
+    }
+    .Some(result)
+}
+
+pub fn PhpRoute.params(r: PhpRoute, path: str) -> Option<Val> {
+    let params = array()
+    if r.pattern == path { return .Some(params) }
+    if !path.starts_with("/${r.ns}/") { return .None }
+    let matcher = regex.compile_pcre("\\A${r.pattern}\\z") ?? return .None
+    let spans = matcher.captures_at(path,0) ?? return .None
+    let names = matcher.capture_names()
+    for i in 0..names.len() {
+        if names[i].is_empty() || i+1 >= spans.len() { continue }
+        let span = spans[i+1] ?? continue
+        if !path.is_char_boundary(span.lo) || !path.is_char_boundary(span.hi) { return .None }
+        params.put(names[i],text(path[span.lo..span.hi].clone()))
+    }
+    .Some(params)
+}
+
+pub fn PhpRoute.methods(r: PhpRoute) -> Vec<str> {
+    let methods: Vec<str> = []
+    for ep in r.endpoints.items {
+        for method in endpoint_methods(ep) {
+            if !methods.contains(method) { methods.push(method.clone()) }
+        }
+    }
+    methods
+}
+
+pub fn PhpRoute.description(r: PhpRoute, site: Site) -> Val {
+    let endpoints = array()
+    for endpoint in r.endpoints.items {
+        let fields = endpoint.get("args")
+        let schema = array()
+        if !fields.items.is_empty() { schema = object() }
+        for i in 0..fields.keys.len() {
+            let attr = fields.at(i)
+            let field = obj([("required",boolean(attr.get("required").truth()))])
+            for key in ["description","type","format","enum","default","items","minimum","maximum","pattern"] {
+                if attr.has(key) { field.put(key,attr.get(key)) }
+            }
+            schema.put(fields.keys[i],field)
+        }
+        endpoints.push(obj([("methods",strings(endpoint_methods(endpoint))),("args",schema)]))
+    }
+    let result = obj([("namespace",text(r.ns)),("methods",strings(r.methods())),("endpoints",endpoints)])
+    if !r.pattern.contains("(") {
+        result.put("_links",obj([("self",arr([rest_link("${site.api()}${r.pattern}")]))]))
+    }
+    result
+}
+
+pub fn Machine.route_index(vm: Machine, reg: Registry, route: str) -> Option<Rest> {
+    let ns = std.text.trim_matches(route,"/")
+    let exists = false
+    for item in vm.routes { if item.ns == ns { exists = true; break } }
+    if !ns.is_empty() && !exists { return .None }
+    let result = discovery(reg,vm.site,ns)
+    let routes = result.data.get("routes")
+    let namespaces = reg.namespaces.clone()
+    for item in vm.routes {
+        if !ns.is_empty() && item.ns != ns { continue }
+        if !namespaces.contains(item.ns) {
+            namespaces.push(item.ns.clone())
+            let args = obj([("namespace",obj([("default",text(item.ns)),("required",boolean(false))])),
+                ("context",obj([("default",text("view")),("required",boolean(false))]))])
+            let endpoint = obj([("methods",strings(["GET"])),("args",args)])
+            let index = obj([("namespace",text(item.ns)),("methods",strings(["GET"])),("endpoints",arr([endpoint])),
+                ("_links",obj([("self",arr([rest_link("${vm.site.api()}/${item.ns}")]))]))])
+            routes.put("/${item.ns}",index)
+        }
+        routes.put(item.pattern,item.description(vm.site))
+    }
+    if ns.is_empty() { result.data.put("namespaces",strings(namespaces)) }
+    result.data.put("routes",routes)
+    .Some(result)
+}
+
+test "custom REST routes support named captures and grouped methods" {
+    let route = PhpRoute {ns:"reading/v1",pattern:r#"/reading/v1/(?P<issue>\d+)/(?P<slug>[a-z-]+)"#,
+        endpoints:arr([obj([("methods",text("GET, POST"))]),obj([("methods",strings(["PUT","DELETE"]))])])}
+    let result = route.params("/reading/v1/72/early-tide") ?? fail NotFound {}
+    assert result.str_at("issue")=="72" && result.str_at("slug")=="early-tide"
+    assert route.params("/reading/v1/0/").is_none()
+    assert route.methods() == ["GET","POST","PUT","DELETE"]
+}

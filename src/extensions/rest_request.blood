@@ -1,0 +1,97 @@
+namespace bloodpress
+
+pub fn Machine.request_object(mut vm: Machine, route: str, url: Val, endpoint: Val) -> Val {
+    let params = url.clone()
+    let query = array()
+    let body = array()
+    for (key,value) in vm.req.params {
+        if vm.req.is_read() { query.put(key,text(value)) } else { body.put(key,text(value)) }
+    }
+    let input = vm.req.payload()
+    for i in 0..input.keys.len() { params.put(input.keys[i],input.at(i)) }
+    let fields = endpoint.get("args")
+    for i in 0..fields.keys.len() {
+        let key = fields.keys[i]
+        if !params.has(key) && fields.items[i].has("default") { params.put(key,fields.items[i].get("default")) }
+    }
+    let props = obj([("method",text(method_name(vm.req.method))),("route",text(route)),("params",params),
+        ("query",query),("body",body),("json",vm.req.json.php_array()),("url",url.clone()),
+        ("attributes",endpoint.clone()),("headers",array())])
+    vm.instance("WP_REST_Request",props)
+}
+
+priv fn validate_parameter(mut issues: Issues, key: str, field: Val, mut params: Val) {
+    let value = params.get(key)
+    let type = field.str_at("type")
+    match type {
+        "integer" => {
+            issues.int_input(params,key)
+            if !issues.messages.has(key) { params.put(key,integer(value.int())) }
+        }
+        "boolean" => {
+            issues.bool_input(params,key)
+            if !issues.messages.has(key) { params.put(key,boolean(value.truth() && !value.data.eq_ignore_ascii_case("false"))) }
+        }
+        "number" => {
+            if !value.numeric() { issues.type_error(key,key,type) }
+            else { params.put(key,real(value.float())) }
+        }
+        "string" => issues.str_input(params,key)
+        "array" => {
+            if value.kind is .Text { params.put(key,strings(params.string_list(key))) }
+            else if !(value.kind is .Array) { issues.type_error(key,key,type) }
+        }
+        "object" => if !(value.kind is .Object | .Array) { issues.type_error(key,key,type) }
+        _ => ()
+    }
+    if issues.messages.has(key) { return }
+    if field.has("minimum") && value.float() < field.get("minimum").float() ||
+       field.has("maximum") && value.float() > field.get("maximum").float() {
+        issues.add(key,"rest_out_of_bounds","$key is outside the permitted range.",null())
+    }
+    if field.has("enum") {
+        let choices: Vec<str> = []
+        for choice in field.get("enum").items { choices.push(choice.php_string()) }
+        issues.one_of(Request {params:[(key.clone(),value.php_string())]},key,choices)
+    }
+    if field.has("pattern") {
+        let re = regex.compile_pcre(field.str_at("pattern")) ?? return
+        if !re.is_match(value.data) { issues.add(key,"rest_invalid_pattern","$key does not match the expected pattern.",null()) }
+    }
+    if field.str_at("format") == "email" && !clean_email(value.data) { issues.add(key,"rest_invalid_email","Invalid email address.",null()) }
+}
+
+pub fn Machine.validate_request(mut vm: Machine, request: Val, fields: Val) -> Option<Rest> needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+    let params = vm.deref(request).get("params")
+    let absent: Vec<str> = []
+    for i in 0..fields.keys.len() {
+        let key = fields.keys[i]
+        if fields.items[i].get("required").truth() && params.get(key).kind is .Null { absent.push(key.clone()) }
+    }
+    if !absent.is_empty() { return .Some(missing_args(absent)) }
+    let issues = Issues {}
+    for i in 0..fields.keys.len() {
+        let key = fields.keys[i].clone()
+        let spec = fields.at(i)
+        if !params.has(key) { continue }
+        let validate = spec.get("validate_callback")
+        let sanitize = spec.get("sanitize_callback")
+        if validate.truth() {
+            let ok = vm.invoke(validate,arr([params.get(key),request.clone(),text(key)]))?
+            if vm.is_a(ok,"WP_Error") {
+                let problem = vm.deref(ok)
+                issues.add(key,problem.str_at("code"),problem.str_at("message"),problem.get("data"))
+            } else if !ok.truth() { issues.add(key,"rest_invalid_param","Invalid parameter.",null()) }
+        } else { validate_parameter(mut issues,key,spec,mut params) }
+        if sanitize.truth() && !issues.messages.has(key) {
+            let value = vm.invoke(sanitize,arr([params.get(key),request.clone(),text(key)]))?
+            if vm.is_a(value,"WP_Error") {
+                let problem = vm.deref(value)
+                issues.add(key,problem.str_at("code"),problem.str_at("message"),problem.get("data"))
+            } else { params.put(key,value) }
+        }
+    }
+    if issues.any() { return .Some(issues.response()) }
+    vm.cells[number(request.data)].put("params",params)
+    .None
+}

@@ -8,7 +8,12 @@ pub fn Machine.construct_native(mut vm: Machine, name: str, args: Val) -> Option
             props.put("message",args.at(1))
             props.put("data",args.at(2))
         }
-        "wp_rest_response" => {
+        "wp_rest_request" => {
+            props.put("method",if args.items.is_empty() { text("GET") } else { args.at(0) })
+            props.put("route",args.at(1))
+            props.put("params",array())
+        }
+        "wp_rest_response" | "wp_http_response" => {
             props.put("data",args.at(0))
             props.put("status",if args.items.len() > 1 { args.at(1) } else { uint(200) })
             props.put("headers",args.at(2))
@@ -30,7 +35,31 @@ pub fn Machine.native_method(mut vm: Machine, receiver: Val, class: str, method:
         "get_status" => object.get("status")
         "get_param" => object.get("params").get(args.at(0).data)
         "get_params" => object.get("params")
-        "set_data" | "set_status" if receiver.kind is .Handle => {
+        "has_param" => boolean(object.get("params").has(args.at(0).data))
+        "get_url_params" => object.get("url")
+        "get_query_params" => object.get("query")
+        "get_body_params" => object.get("body")
+        "get_json_params" => object.get("json")
+        "get_route" => object.get("route")
+        "get_method" => object.get("method")
+        "get_attributes" => object.get("attributes")
+        "get_header" => {
+            let headers = object.get("headers")
+            let which = args.at(0).data
+            for i in 0..headers.keys.len() {
+                if headers.keys[i].eq_ignore_ascii_case(which) { return headers.at(i) }
+            }
+            null()
+        }
+        "set_param" | "header" | "set_header" if receiver.kind is .Handle => {
+            let field = if key == "set_param" { "params" } else { "headers" }
+            let items = object.get(field).php_array()
+            items.put(args.at(0).data,args.at(1))
+            vm.cells[number(receiver.data)].put(field,items)
+            null()
+        }
+        "is_error" => boolean(number(object.str_at("status")) >= 400)
+        "set_data" | "set_status" | "set_headers" | "set_route" | "set_method" if receiver.kind is .Handle => {
             let field = std.text.strip_prefix(key,"set_") ?? key.clone()
             vm.cells[number(receiver.data)].put(field,args.at(0))
             null()
@@ -116,7 +145,7 @@ pub fn Machine.builtin(mut vm: Machine, name: str, args: Arguments) -> Val needs
         "serialize" => text(vm.deref(a).serialized())
         "unserialize" => unserialize(a.data) ?? boolean(false)
         "json_decode" => parse_json(a.data) ?? null()
-        "json_encode" => text(vm.deref(a).json())
+        "json_encode" => text(vm.export_value(a).json())
         "dirname" => text(std.path.parent(a.data) ?? ".")
         "basename" => text(std.path.file_name(a.data) ?? a.data.clone())
         "func_get_args" => arr(vm.frames[vm.frame()].args.clone())
