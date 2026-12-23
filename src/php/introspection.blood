@@ -137,6 +137,7 @@ pub fn intrinsic(name: str) -> bool {
         "http_response_code" | "setcookie" | "setrawcookie" => true
         "term_description" | "tag_description" | "category_description" => true
         "get_avatar_url" | "get_avatar_data" | "get_avatar" | "is_super_admin" | "remove_accents" => true
+        "get_terms" | "get_categories" | "get_tags" | "wp_count_terms" | "get_term_children" => true
         "get_term" | "get_term_by" | "term_exists" | "get_term_link" | "get_term_field" => true
         "get_category" | "get_category_link" | "get_category_by_slug" | "get_cat_id" | "get_tag" | "get_tag_link" => true
         "get_ancestors" | "get_post_ancestors" => true

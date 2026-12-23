@@ -1,13 +1,13 @@
 namespace bloodpress
 
-priv fn term_record(row: Vec<str>) -> Val {
+pub fn term_record(row: Vec<str>) -> Val {
     obj([("term_id",uint(number(row[0]))),("name",text(row[1])),("slug",text(row[2])),
         ("term_group",uint(number(row[8]))),("term_taxonomy_id",uint(number(row[7]))),
         ("taxonomy",text(row[3])),("description",text(row[4])),("parent",uint(number(row[5]))),
         ("count",uint(number(row[6]))),("filter",text("raw"))])
 }
 
-priv fn term_rows(sel: Selection) -> Vec<Vec<str>> needs { Db } fails { DbError } {
+pub fn term_rows(sel: Selection) -> Vec<Vec<str>> needs { Db } fails { DbError } {
     let t=Db.prefix()
     query("SELECT t.term_id,t.name,t.slug,tt.taxonomy,tt.description,tt.parent,tt.count,tt.term_taxonomy_id,t.term_group FROM ${t}terms t JOIN ${t}term_taxonomy tt ON tt.term_id=t.term_id WHERE ${sel.where_sql} ORDER BY ${sel.order} LIMIT ${sel.limit} OFFSET ${sel.offset}",sel.params)?
 }
@@ -89,6 +89,7 @@ priv fn Machine.term_parents(mut vm: Machine, id: u64, tax: str, resource: str) 
 
 pub fn Machine.term_lookup_api(mut vm: Machine, name: str, args: Val) -> Option<Val> needs { PhpHost } fails { PhpError } {
     match name {
+        "get_terms" | "get_categories" | "get_tags" | "wp_count_terms" | "get_term_children" => return .Some(vm.term_collection(name,args)?)
         "get_term" | "get_term_by" | "term_exists" | "get_term_link" | "get_term_field" |
         "get_category" | "get_category_link" | "get_category_by_slug" | "get_cat_id" | "get_tag" | "get_tag_link" |
         "get_ancestors" | "get_post_ancestors" | "term_description" | "category_description" | "tag_description" => {}

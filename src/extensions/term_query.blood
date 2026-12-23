@@ -1,0 +1,157 @@
+namespace bloodpress
+
+priv fn term_selection(settings: Val) -> Selection needs { Db } fails { DbError } {
+    let sel=Selection {limit:9223372036854775807u64}
+    let tax=settings.string_list("taxonomy")
+    sel.query_values("tt.taxonomy",tax)
+    let include=cache_ids(settings.get("include"))
+    if !include.is_empty() { sel.add("t.term_id IN (${sql_ids(include)})") }
+    else {
+        let exclude=cache_ids(settings.get("exclude"))
+        if tax.len()==1 {
+            for id in cache_ids(settings.get("exclude_tree")) {
+                for child in taxonomy_branch(tax[0],number(id))? { exclude.push(child.clone()) }
+            }
+        }
+        if !exclude.is_empty() { sel.add("t.term_id NOT IN (${sql_ids(exclude)})") }
+    }
+    let ttids=cache_ids(settings.get("term_taxonomy_id"))
+    if !ttids.is_empty() { sel.add("tt.term_taxonomy_id IN (${sql_ids(ttids)})") }
+    for field in ["name","slug"] {
+        let values=settings.get(field)
+        if values.truth() {
+            let items: Vec<str>=[]
+            for value in values.php_array().items {
+                items.push(if field=="slug" { slugify(value.data) } else { value.data.clone() })
+            }
+            sel.query_values("t.$field",items)
+        }
+    }
+    let parent=settings.get("parent")
+    if parent.kind is .Int || digits(parent.data) { sel.add("tt.parent=${number(parent.data)}") }
+    else if settings.get("child_of").truth() && tax.len()==1 {
+        let id=number(settings.str_at("child_of"))
+        let ids=taxonomy_branch(tax[0],id)?
+        sel.add("t.term_id!=$id AND t.term_id IN (${sql_ids(ids)})")
+    }
+    let ids=cache_ids(settings.get("object_ids"))
+    if !ids.is_empty() {
+        sel.add("tt.term_taxonomy_id IN (SELECT term_taxonomy_id FROM ${Db.prefix()}term_relationships WHERE object_id IN (${sql_ids(ids)}))")
+    } else if settings.get("hide_empty").truth() { sel.add("tt.count>0") }
+    let term=settings.str_at("search")
+    if !term.is_empty() {
+        sel.add("t.name LIKE ? ESCAPE '!' OR t.slug LIKE ? ESCAPE '!'")
+        sel.params.push(like_pattern(term))
+        sel.params.push(like_pattern(term))
+    }
+    for (key,col) in [("name__like","t.name"),("description__like","tt.description")] {
+        if settings.get(key).truth() { sel.filter("$col LIKE ? ESCAPE '!'",like_pattern(settings.str_at(key))) }
+    }
+    let ordering=match settings.str_at("orderby") {
+        "id" | "term_id" | "none" => "t.term_id"
+        "slug" => "t.slug"
+        "term_group" => "t.term_group"
+        "count" => "tt.count"
+        "parent" => "tt.parent"
+        "description" => "tt.description"
+        "term_taxonomy_id" => "tt.term_taxonomy_id"
+        "include" => if include.is_empty() { "t.term_id" } else { sort_ids(include,"t.term_id") }
+        _ => "t.name"
+    }
+    let dir=if settings.str_at("order").eq_ignore_ascii_case("DESC") { "DESC" } else { "ASC" }
+    sel.order="$ordering $dir,tt.term_taxonomy_id ASC"
+    let limit=number(settings.str_at("number"))
+    if limit!=0 { sel.limit=limit }
+    sel.offset=number(settings.str_at("offset"))
+    sel
+}
+
+pub fn Machine.term_collection(mut vm: Machine, name: str, args: Val) -> Val needs { PhpHost } fails { PhpError } {
+    vm.ensure_catalog()
+    let a=vm.deref(args.at(0))
+    let b=vm.deref(args.at(1))
+    let settings=parse_args(a,array())
+    if name=="get_term_children" {
+        if !vm.get_global("wp_taxonomies").has(b.data) { return vm.registration_error("invalid_taxonomy","Unknown taxonomy.") }
+        let ids=taxonomy_branch(b.data,number(a.data)) ?? fail vm.error("Could not read child terms")
+        let children=array()
+        for i in 1..ids.len() { children.push(uint(number(ids[i]))) }
+        return children
+    }
+    if name=="get_categories" || name=="get_tags" {
+        if !settings.has("taxonomy") { settings.put("taxonomy",text(if name=="get_tags" { "post_tag" } else { "category" })) }
+    } else if args.items.len()>1 || a.kind is .Text && !a.data.contains("=") || a.truth() && a.is_list() {
+        settings=parse_args(b,array())
+        settings.put("taxonomy",a.clone())
+    }
+    if name=="wp_count_terms" { settings.put("fields",text("count")) }
+    if !settings.has("hide_empty") { settings.put("hide_empty",boolean(name!="wp_count_terms")) }
+    let tax=settings.string_list("taxonomy")
+    for key in tax {
+        if !vm.get_global("wp_taxonomies").has(key) { return vm.registration_error("invalid_taxonomy","Unknown taxonomy.") }
+    }
+    let names=strings(tax)
+    settings.put("taxonomy",names.clone())
+    let request=vm.instance("WP_Term_Query",obj([("query_vars",settings.clone())]))
+    let _=vm.apply("pre_get_terms",arr([request.clone()]),false)?
+    settings=vm.apply("get_terms_args",arr([vm.deref(request).get("query_vars"),names.clone()]),true)?
+    vm.cells[number(request.data)].put("query_vars",settings.clone())
+    let early=vm.apply("terms_pre_query",arr([null(),request.clone()]),true)?
+    if !(early.kind is .Null) { return early }
+    let sel=term_selection(settings) ?? fail vm.error("Could not select terms")
+    let rows=term_rows(sel) ?? fail vm.error("Could not read terms")
+    let fields=settings.str_at("fields")
+    if fields=="count" { return text("${rows.len()}") }
+    let out=array()
+    for row in rows {
+        match fields {
+            "ids" => out.push(uint(number(row[0])))
+            "tt_ids" => out.push(uint(number(row[7])))
+            "names" => out.push(text(row[1]))
+            "slugs" => out.push(text(row[2]))
+            "id=>name" => out.put(row[0],text(row[1]))
+            "id=>slug" => out.put(row[0],text(row[2]))
+            "id=>parent" => out.put(row[0],uint(number(row[5])))
+            _ => {
+                let term=term_record(row)
+                if name=="get_categories" {
+                    for (label,key) in [("cat_ID","term_id"),("category_count","count"),("category_description","description"),
+                            ("cat_name","name"),("category_nicename","slug"),("category_parent","parent")] {
+                        term.put(label,term.get(key))
+                    }
+                }
+                out.push(vm.instance("WP_Term",term))
+            }
+        }
+    }
+    vm.cells[number(request.data)].put("terms",out.clone())
+    if !settings.get("suppress_filter").truth() {
+        out=vm.apply("get_terms",arr([out,names,settings.clone(),request]),true)?
+    }
+    if name=="get_tags" { out=vm.apply("get_tags",arr([out,settings]),true)? }
+    out
+}
+
+test "term query filters registered vocabularies and returns requested keys" {
+    provide { std.sys.Host } {
+        let tmp=std.r#test.TempDir.with_prefix("bp-terms")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let cfg=Config {sqlite:"${tmp.path()}/site.sqlite",prefix:"journal_",writable:true,demo_password:"example for tests",url:"http://journal.test"}
+        prepare_demo(cfg)?
+        provide { PluginTransport.Offline, SQLite(cfg) } {
+            let _=Db.query("INSERT INTO journal_terms(term_id,name,slug,term_group) VALUES(28,'Rain','rain',0),(29,'Sun','sun',0)",[])?
+            let _=Db.query("INSERT INTO journal_term_taxonomy(term_taxonomy_id,term_id,taxonomy,description,parent,count) VALUES(31,28,'category','Weather',1,1),(38,29,'category','',1,0)",[])?
+            let vm=Machine.for_site(Site.load(cfg)?,Request {},cfg)
+            let result=vm.run_source(r#"<?php
+                $base=['taxonomy'=>'category','fields'=>'id=>name'];
+                $first=get_terms($base);
+                $all=get_terms('category',['fields'=>'tt_ids','hide_empty'=>false,'parent'=>1]);
+                $cats=get_categories(['search'=>'rain']);
+                add_filter('get_terms_args',function($args){ $args['exclude']=[1];return $args; });
+                return [$first,$all,$cats[0]->cat_name,wp_count_terms('category'),get_term_children(1,'category'),
+                    get_terms($base),is_wp_error(get_terms(['taxonomy'=>'missing']))];
+            "#,"terms.php")?
+            assert result.json()==r#"[{"1":"Field notes","28":"Rain"},[31,38],"Rain","2",[28,29],{"28":"Rain"},true]"#
+        }
+    }
+}

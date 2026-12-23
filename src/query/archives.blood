@@ -60,11 +60,15 @@ pub fn lookup_term(tax: str, id: u64, slug: str) -> Option<Term> needs { Db } fa
 }
 
 pub fn category_branch(parent: u64) -> Vec<str> needs { Db } fails { DbError } {
+    taxonomy_branch("category",parent)?
+}
+
+pub fn taxonomy_branch(tax: str, parent: u64) -> Vec<str> needs { Db } fails { DbError } {
     let all: Vec<str> = ["$parent"]
     let batch: Vec<str> = ["$parent"]
     for _ in 0..64 {
         let ids = std.text.join(batch,",")
-        let rows = query("SELECT term_id FROM ${Db.prefix()}term_taxonomy WHERE taxonomy='category' AND parent IN ($ids)",[])?
+        let rows = query("SELECT term_id FROM ${Db.prefix()}term_taxonomy WHERE taxonomy=? AND parent IN ($ids)",[tax.clone()])?
         batch.clear()
         for row in rows {
             let value = "${number(row[0])}"

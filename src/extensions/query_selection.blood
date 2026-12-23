@@ -1,6 +1,6 @@
 namespace bloodpress
 
-priv fn Selection.query_values(mut sel: Selection, field: str, items: Vec<str>) {
+pub fn Selection.query_values(mut sel: Selection, field: str, items: Vec<str>) {
     if items.is_empty() { return }
     let marks: Vec<str>=[]
     for value in items {
