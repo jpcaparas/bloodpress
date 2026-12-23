@@ -1,0 +1,60 @@
+namespace bloodpress
+
+/// Select the untranslated English form before applying language filters.
+/// The numeric entries keep deferred choices usable in list assignment.
+pub fn Machine.localize(mut vm: Machine, name: str, args: Val) -> Val needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+    let a=args.at(0)
+    let b=args.at(1)
+    let c=args.at(2)
+    if name=="_n_noop" || name=="_nx_noop" {
+        let context=if name=="_nx_noop" { c.clone() } else { null() }
+        let domain=if name=="_nx_noop" { args.at(3) } else { c.clone() }
+        let out=arr([a.clone(),b.clone()])
+        if name=="_nx_noop" { out.push(context.clone()) }
+        out.put("singular",a)
+        out.put("plural",b)
+        out.put("context",context)
+        out.put("domain",domain)
+        return out
+    }
+    if name=="translate_nooped_plural" {
+        let params=arr([a.get("singular"),a.get("plural"),b])
+        let context=a.get("context")
+        if context.truth() { params.push(context.clone()) }
+        params.push(if a.get("domain").truth() { a.get("domain") } else { c })
+        return vm.localize(if context.truth() { "_nx" } else { "_n" },params)?
+    }
+    let plural=name=="_n" || name=="_nx"
+    let context=name=="_x" || name=="_nx" || name=="_ex" || name.ends_with("_x") || name=="translate_with_gettext_context"
+    let tag=if plural { "ngettext" } else { "gettext" }
+    let out=if plural && c.int()!=1 { b.clone() } else { a.clone() }
+    let params=arr([out.clone(),a])
+    if plural { params.push(b); params.push(c) }
+    if context {
+        params.push(args.at(params.items.len()-1))
+        tag.push("_with_context")
+    }
+    let domain=args.at(params.items.len()-1)
+    if domain.kind is .Null { domain=text("default") }
+    params.push(domain.clone())
+    for hook in [tag.clone(),"${tag}_${domain.data}"] {
+        if vm.has_hook(hook,null()).truth() || vm.has_hook("all",null()).truth() {
+            out=vm.apply(hook,params,true)?
+            params.items[0]=out.clone()
+        }
+    }
+    if name.starts_with("esc_") { out=text(esc(out.php_string())) }
+    if name=="_e" || name=="_ex" || name.ends_with("_e") { vm.echo_text(out.php_string())? } else { out }
+}
+
+test "deferred plurals preserve translation context and domain filters" {
+    provide { std.sys.Host, NoSite } {
+        let vm=Machine.new()
+        let words=vm.run_source(r#"<?php
+            add_filter('ngettext_with_context_journal',function($v,$a,$b,$n,$ctx){return "$ctx $n $v";},10,5);
+            $items=_nx_noop('boat','boats','found','journal');
+            return [$items[1],translate_nooped_plural($items,2),_n('one','many',1),number_format_i18n(1456.7,2)];
+        "#,"translation.php")?
+        assert words.json()==r#"["boats","found 2 boats","one","1,456.70"]"#
+    }
+}

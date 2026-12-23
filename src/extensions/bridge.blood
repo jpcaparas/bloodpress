@@ -103,11 +103,14 @@ pub fn Machine.cms_api(mut vm: Machine, name: str, args: Val) -> Val needs { Db,
         "wp_is_serving_rest_request" => boolean(vm.req.route().is_some())
         "is_multisite" => boolean(vm.constants.get("MULTISITE").truth())
         "current_user_can" => boolean(vm.allowed(args)?)
-        "__" | "_x" | "translate" => text(key)
-        "_n" | "_nx" => text(if c.int() == 1 { key.clone() } else { b.data.clone() })
-        "_e" | "_ex" => vm.echo_text(key)?
-        "esc_html" | "esc_attr" | "esc_html__" | "esc_attr__" | "esc_html_x" | "esc_attr_x" | "esc_textarea" => text(esc(key))
-        "esc_html_e" | "esc_attr_e" => vm.echo_text(esc(key))?
+        "__" | "_x" | "translate" | "translate_with_gettext_context" | "_n" | "_nx" | "_e" | "_ex" |
+        "_n_noop" | "_nx_noop" | "translate_nooped_plural" | "esc_html__" | "esc_attr__" | "esc_html_x" |
+        "esc_attr_x" | "esc_html_e" | "esc_attr_e" => vm.localize(name,args)?
+        "number_format_i18n" => {
+            let n=text(decimal_format(a.float(),b.int(),".",","))
+            vm.apply(name,arr([n,a,b]),true)?
+        }
+        "esc_html" | "esc_attr" | "esc_textarea" => text(esc(key))
         "esc_url" => text(esc(clean_link(key)))
         "esc_url_raw" | "sanitize_url" => text(clean_link(key))
         "sanitize_title" => text(slugify(key))
