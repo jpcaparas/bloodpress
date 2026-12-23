@@ -16,6 +16,11 @@ Sign in at `/wp-admin/` as `editor` with the password printed on creation.
 Stop the server before using `bin/bloodpress demo-password` to reset it.
 Keep the same `BP_DEMO_DB` setting for that command.
 
+Run `make site` to install an empty SQLite site. Choose an administrator
+and title in the browser. This uses `data/site.sqlite` or BP_SQLITE.
+Restart with the same command. The demo password reset applies only to
+the sample journal.
+
 For an existing database, use `make deps` and `make build`, then
 `bin/bloodpress serve` with the settings in [STATUS.md](STATUS.md).
 Use an isolated copy for development. The default connection is read-only.
@@ -36,9 +41,12 @@ from loading, set `BP_SKIP_PLUGINS=1` or `BP_SKIP_THEMES=1` while recovering.
   resolves site settings and the request mount.
 - `src/storage.blood` defines the database service. Its implementations live in
   `mysql.blood` and `sqlite.blood`. `schema.blood` and `demo.blood` create
-  fresh sites.
+  fresh sites through `install.blood`. The setup form is in `src/admin/installer.blood`.
 - `src/posts.blood` owns shared post queries. `content.blood` handles block
   markup and excerpts. `public.blood` and `assets/folio.css` implement Folio.
+- `src/query/` resolves search, date, taxonomy and author archives.
+- `src/xml/` reads XML and serves a subset of XML-RPC. Only advertise
+  implemented methods, and check permissions for each call in a multicall.
 - `src/auth/` handles passwords, capabilities, cookie signatures and sessions.
 - `src/php/` owns the PHP lexer, parser, evaluator, callable dispatch, hooks,
   output buffers and serialization. `src/extensions/` connects that interpreter

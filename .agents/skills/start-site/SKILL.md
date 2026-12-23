@@ -25,3 +25,17 @@ To reset a lost password, stop the demo and run `bin/bloodpress demo-password`
 with the same BP_DEMO_DB setting. This revokes the editor's sessions. Use
 the new password after restarting with `make demo`. BP_DEMO_PASSWORD sets
 your own password at creation or reset. Avoid sharing terminal logs.
+
+## Start without sample posts
+
+Use `make site` for a separate SQLite site at `data/site.sqlite`. This
+command starts the writable browser installer. Set BP_SQLITE before
+running it to choose another file. Visit the printed URL and choose a
+title, administrator username, email and password. Sign in and publish
+your first entry. Stop the server and run `make site` again to reopen
+the same site. This account uses the password you chose. The demo
+password reset is only for the example journal.
+
+Setup checks the current table prefix. If only some of the site tables
+exist, stop and check the target database before doing anything else.
+Use a new file to start over and keep the existing one intact.

@@ -26,6 +26,15 @@ password shown once in the terminal. Create a post, try the block editor,
 save a draft and publish it to the journal. If you lose the password, stop the demo, run
 `bin/bloodpress demo-password` and start the demo again.
 
+## Start with a blank site
+
+Run `make site` and open the printed setup URL. Choose a title and an
+administrator account, then sign in and publish your first entry.
+The installer uses a separate SQLite file at `data/site.sqlite`.
+Run the same command again to return to your site.
+
+## Extend Bloodpress
+
 Try the [plugin](.agents/skills/write-plugin/SKILL.md) and
 [classic theme](.agents/skills/write-theme/SKILL.md) guides to run small
 PHP extensions on the interpreter written in Blood. The supported language

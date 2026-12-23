@@ -12,6 +12,13 @@ A fresh demo prints its random password once. To replace it, stop the demo
 and run `bin/bloodpress demo-password` with the same `BP_DEMO_DB` setting.
 Restart with `make demo`. This invalidates existing editor sessions.
 
+For an empty SQLite site run `make site`. It starts the browser installer
+at `/wp-admin/install.php` with writes enabled. It uses `data/site.sqlite`
+unless BP_SQLITE is set. Pick a title, username, email and password.
+The site starts with one administrator, a default category and no posts.
+By default it asks crawlers to skip indexing. This preference does not
+restrict access. Restart with `make site`.
+
 For an existing site configure the environment first, then run
 
 ```sh
@@ -35,6 +42,12 @@ bin/bloodpress serve
 | BP_CONTENT | Extension and upload directory, wp-content for existing sites or data/demo-content in the demo |
 | BP_SKIP_PLUGINS | Set to 1 to skip startup of installed plugins, including mu-plugins. |
 | BP_SKIP_THEMES | Set to 1 to skip installed theme code and fall back to Folio. |
+
+For a fresh MariaDB install configure an existing database with an unused
+table prefix and set BP_WRITE to 1. Replace `serve` in the last command
+with `install`. The browser uses BP_URL or the local listener URL.
+Setup stops on a partial table set. MariaDB commits schema changes
+separately, so inspect the database if installation is interrupted.
 
 To share WordPress signatures configure both `BP_<SCHEME>_KEY` and
 `BP_<SCHEME>_SALT` per scheme (AUTH, SECURE_AUTH, LOGGED_IN, NONCE).
@@ -68,7 +81,12 @@ is still unverified.
   editing. Simple formatting, ordering, version loading, status, excerpt and
   taxonomy selection are available. Scheduled publication still needs cron.
 - Site settings, published posts and pages, simple search, dated permalinks,
-  ID redirects, basic nested blocks and excerpts render through Folio.
+  category, tag, author and date archives, ID redirects, basic nested
+  blocks and excerpts render through Folio.
+- The XML-RPC endpoint handles discovery, demo calls, bounded multicalls,
+  site and user reads, including authenticated profiles. Use
+  `system.listMethods` to inspect the current subset. Binary uploads,
+  post and comment operations are pending.
 - `make test` includes a SQLite restart and read-only test. `make parity`
   compares a running candidate with a separate reference on port 8081.
   `BP_REFERENCE` and `BP_CANDIDATE` override the origins. The
