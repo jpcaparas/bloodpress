@@ -10,6 +10,10 @@ pub fn native_class(name: str) -> bool {
 /// Keep in sync with the native PHP and site dispatchers.
 pub fn intrinsic(name: str) -> bool {
     match name {
+        "add_shortcode" | "remove_shortcode" | "remove_all_shortcodes" | "shortcode_exists" => true
+        "shortcode_parse_atts" | "shortcode_atts" | "get_shortcode_regex" | "do_shortcode_tag" => true
+        "do_shortcode" | "apply_shortcodes" | "has_shortcode" | "strip_shortcodes" => true
+        "get_shortcode_tags_in_content" | "shortcode_unautop" => true
         "get_current_screen" | "set_current_screen" | "get_user_locale" | "wptexturize" => true
         "wpautop" | "get_admin_url" | "network_admin_url" | "self_admin_url" => true
         "user_admin_url" | "is_admin_bar_showing" | "show_admin_bar" => true

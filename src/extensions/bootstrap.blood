@@ -34,6 +34,8 @@ pub fn Machine.for_site(site: Site, req: Request, cfg: Config) -> Machine {
     vm.store_global("blog_id",uint(1))
     vm.register_item("scripts","wp-i18n",arr([text("/bp-assets/i18n.js"),array(),null()]))
     vm.register_item("scripts","jquery",arr([text("/bp-assets/extension-dom.js"),array(),null()]))
+    vm.add_hook("the_content",text("shortcode_unautop"),10,1)
+    vm.add_hook("the_content",text("do_shortcode"),11,1)
     vm.add_hook("enqueue_block_assets",text("wp_enqueue_registered_block_scripts_and_styles"),10,0)
     vm.store_global("wp_version",text("7.2"))
     vm.constants.put("REST_API_VERSION",text("2.0"))

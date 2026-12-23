@@ -1,0 +1,187 @@
+namespace bloodpress
+
+priv fn valid_shortcode(tag: str) -> bool {
+    if tag.is_empty() { return false }
+    for c in tag.chars() {
+        if c<=32 || "<>&/[]=".contains(std.text.from_scalar(c)) { return false }
+    }
+    true
+}
+
+priv fn shortcode_pattern(tags: Vec<str>) -> str {
+    let choices: Vec<str>=[]
+    for tag in tags {
+        if valid_shortcode(tag) { choices.push(preg_quote(tag,"~")) }
+    }
+    if choices.is_empty() { return "(?!)" }
+    let names=std.text.join(choices,"|")
+    // Keep six positional groups available for PHP content filters.
+    let pattern=r#"\[(\[?)("#
+    pattern.push(names)
+    pattern.push(r#")(?![\w-])([^\]]*?)(?:(\/)\]|\](?:([\s\S]*?)\[\/\2\])?)(\]?)"#)
+    pattern
+}
+
+priv fn attribute_string(s: str) -> str {
+    let out=""
+    let slash=false
+    for c in s.chars() {
+        if slash {
+            out.push(match c { 'n'=>"\n",'t'=>"\t",'r'=>"\r",_=>std.text.from_scalar(c) })
+            slash=false
+        } else if c==92 { slash=true }
+        else { out.push(std.text.from_scalar(c)) }
+    }
+    if slash { out.push("\\") }
+    if out.contains("<") && !out.contains(">") { return "" }
+    out
+}
+
+priv fn shortcode_args(raw: str) -> Val {
+    let s=raw.replace("\u{a0}"," ").replace("\u{200b}"," ")
+    let result=array()
+    let at: u64=0
+    let next: u64=0
+    while at<s.len() {
+        while at<s.len() && s.byte(at)<=32 { at+=1 }
+        if at==s.len() { break }
+        let start=at
+        while at<s.len() && (php_name_byte(s.byte(at)) || s.byte(at)==45) { at+=1 }
+        let last=at
+        while at<s.len() && s.byte(at)<=32 { at+=1 }
+        let key=""
+        if at<s.len() && s.byte(at)==61 && start<last {
+            key=std.text.ascii_lower_str(s[start..last].clone())
+            at+=1
+            while at<s.len() && s.byte(at)<=32 { at+=1 }
+        } else { at=start }
+        let quoted=at<s.len() && (s.byte(at)==34 || s.byte(at)==39)
+        let stop: u8=if quoted { s.byte(at) } else { 32 }
+        if quoted { at+=1 }
+        let first=at
+        while at<s.len() && (if quoted { s.byte(at)!=stop } else { s.byte(at)>32 }) { at+=1 }
+        let value=attribute_string(s[first..at])
+        if key.is_empty() { key="$next"; next+=1 }
+        result.put(key,text(value))
+        if at<s.len() { at+=1 }
+    }
+    result
+}
+
+priv fn Machine.shortcode_tag(mut vm: Machine, groups: Val) -> str needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+    let tag=groups.at(2).data
+    let left=groups.at(1).data
+    let right=groups.at(6).data
+    if left=="[" && right=="]" {
+        let literal=groups.at(0).data
+        if literal.len()>1 { return literal[1..literal.len()-1].clone() }
+    }
+    let callback=vm.shortcodes.get(tag)
+    if !vm.php_callable(callback)? { return groups.at(0).data }
+    let attrs=shortcode_args(groups.at(3).data)
+    let pre=vm.apply("pre_do_shortcode_tag",arr([boolean(false),text(tag),attrs.clone(),groups.clone()]),true)?
+    if !(pre.kind is .Bool) || pre.truth() { return pre.php_string() }
+    let value=vm.invoke(callback,arr([attrs.clone(),groups.at(5),text(tag)]))?
+    let output="$left${value.php_string()}$right"
+    vm.apply("do_shortcode_tag",arr([text(output),text(tag),attrs,groups.clone()]),true)?.php_string()
+}
+
+priv fn Machine.process_shortcodes(mut vm: Machine, name: str, args: Val) -> Val needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+    let source=args.at(0).php_string()
+    let tags=vm.shortcodes.keys.clone()
+    if name=="has_shortcode" && !tags.contains(args.at(1).data) { return boolean(false) }
+    if name=="has_shortcode" { tags=[args.at(1).data] }
+    if name=="strip_shortcodes" {
+        let wanted=vm.apply("strip_shortcodes_tagnames",arr([strings(tags.clone()),text(source)]),true)?
+        tags=[]
+        for v in wanted.items { tags.push(v.data.clone()) }
+    }
+    let empty=if name=="has_shortcode" { boolean(false) } else if name=="get_shortcode_tags_in_content" { array() } else { text(source) }
+    if tags.is_empty() || !source.contains("[") { return empty }
+    let pattern="~${shortcode_pattern(tags)}~"
+    let id=vm.pattern_index(pattern) ?? fail vm.error("Cannot compile shortcode pattern")
+    let matches=vm.capture_rows(id,source,0,-1,512,true) ?? fail vm.error("Shortcode match limit exceeded")
+    let out=""
+    let at: u64=0
+    let names=array()
+    let in_tag=false
+    for m in matches {
+        vm.spend()?
+        let before=source[at..m.start]
+        if name=="has_shortcode" { return boolean(true) }
+        if name=="get_shortcode_tags_in_content" { names.push(m.groups.at(2)); continue }
+        for c in before.chars() {
+            if c==60 { in_tag=true } else if c==62 { in_tag=false }
+        }
+        if name=="shortcode_unautop" && before.ends_with("<p>") && source[m.end..source.len()].starts_with("</p>") {
+            out.push(source[at..m.start-3])
+            out.push(m.groups.at(0).data)
+            at=m.end+4
+            continue
+        }
+        out.push(before)
+        at=m.end
+        if name=="shortcode_unautop" || in_tag && args.at(1).truth() { out.push(m.groups.at(0).data) }
+        else if name=="strip_shortcodes" && (m.groups.at(1).data.is_empty() || m.groups.at(6).data.is_empty()) {
+            out.push(m.groups.at(1).data)
+            out.push(m.groups.at(6).data)
+        } else { out.push(vm.shortcode_tag(m.groups)?) }
+        if out.len()>16777216 { fail vm.error("Shortcode output too large") }
+    }
+    if name=="has_shortcode" { return boolean(false) }
+    if name=="get_shortcode_tags_in_content" { return names }
+    out.push(source[at..source.len()])
+    text(out)
+}
+
+pub fn Machine.shortcode_api(mut vm: Machine, name: str, args: Val) -> Option<Val> needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+    let result=match name {
+        "add_shortcode" => {
+            let tag=args.at(0).php_string()
+            if valid_shortcode(tag) { vm.shortcodes.put(tag,args.at(1)) }
+            else { let _=vm.apply("doing_it_wrong_run",arr([text(name),text("Invalid shortcode name"),text("4.4.0")]),false)? }
+            null()
+        }
+        "remove_shortcode" => { vm.shortcodes.drop_key(args.at(0).data); null() }
+        "remove_all_shortcodes" => { vm.shortcodes=array(); null() }
+        "shortcode_exists" => boolean(vm.shortcodes.has(args.at(0).data))
+        "shortcode_parse_atts" => shortcode_args(args.at(0).php_string())
+        "shortcode_atts" => {
+            let pairs=args.at(0)
+            let given=args.at(1).php_array()
+            let tag=args.at(2).php_string()
+            let out=array()
+            for key in pairs.keys { out.put(key,if given.has(key) { given.get(key) } else { pairs.get(key) }) }
+            if !tag.is_empty() { vm.apply("shortcode_atts_$tag",arr([out,pairs,given,text(tag)]),true)? } else { out }
+        }
+        "get_shortcode_regex" => {
+            let list=args.at(0)
+            let tags=if list.kind is .Array { [] } else { vm.shortcodes.keys.clone() }
+            for v in list.items { tags.push(v.php_string()) }
+            text(shortcode_pattern(tags))
+        }
+        "do_shortcode_tag" => text(vm.shortcode_tag(args.at(0))?)
+        "do_shortcode" | "apply_shortcodes" | "has_shortcode" | "strip_shortcodes" |
+        "get_shortcode_tags_in_content" | "shortcode_unautop" => vm.process_shortcodes(name,args)?
+        _ => return .None
+    }
+    .Some(result)
+}
+
+test "Shortcode callbacks receive named and positional fields, enclosed text and filters" {
+    provide { std.sys.Host, NoSite } {
+        let vm=Machine.for_site(Site {},Request {},Config {})
+        let result=vm.run_source(r#"<?php
+            add_shortcode('label', function($a,$content,$tag) {
+                $fields=shortcode_atts(['value'=>'?'],$a,$tag);
+                return $tag.':'.$fields['value'].':'.($content ?? 'empty');
+            });
+            add_filter('shortcode_atts_label',function($values){$values['value'].='!';return $values;});
+            $html='<p>[label Value="hot tea"]today[/label]</p>';
+            return [apply_filters('the_content',$html), do_shortcode('[[label]] [label /]'),
+              strip_shortcodes('abc[label]foo[/label]def'),shortcode_parse_atts('ONE test="2" \'with spaces\''),
+              has_shortcode($html,'label'),has_shortcode('[label-on]','label')];
+        "#,"shortcodes.php")?
+        assert result.json()==r#"["label:hot tea!:today","[label] label:?!:empty","abcdef",{"0":"ONE","test":"2","1":"with spaces"},true,false]"#
+    }
+}
