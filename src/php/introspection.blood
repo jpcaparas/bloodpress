@@ -45,6 +45,8 @@ pub fn intrinsic(name: str) -> bool {
         "wp_remote_retrieve_headers" | "wp_remote_retrieve_cookies" | "wp_remote_retrieve_cookie" | "wp_remote_retrieve_cookie_value" => true
         "wp_http_supports" | "wp_http_validate_url" | "_wp_http_get_object" => true
         "get_post_datetime" | "get_post_timestamp" | "get_post_time" | "get_post_modified_time" => true
+        "ctype_alnum" | "ctype_alpha" | "ctype_cntrl" | "ctype_digit" | "ctype_graph" | "ctype_lower" |
+        "ctype_print" | "ctype_punct" | "ctype_space" | "ctype_upper" | "ctype_xdigit" | "str_word_count" | "strtok" => true
         "date_create_from_format" | "date_create_immutable_from_format" | "timezone_open" | "timezone_name_get" => true
         "date_create" | "date_create_immutable" | "date_format" | "date_timestamp_get" => true
         "current_datetime" | "get_plugin_updates" | "get_plugins" | "get_mu_plugins" => true

@@ -1,0 +1,89 @@
+namespace bloodpress
+
+/// PHP starts in the C locale. These predicates operate on bytes, not
+/// Unicode code points. Integers in the historical byte range denote codes.
+priv fn byte_class(name: str, c: u8) -> bool {
+    let upper=c>=65 && c<=90
+    let lower=c>=97 && c<=122
+    let digit=c>=48 && c<=57
+    match name {
+        "ctype_alnum" => upper || lower || digit
+        "ctype_alpha" => upper || lower
+        "ctype_cntrl" => c<32 || c==127
+        "ctype_digit" => digit
+        "ctype_graph" => c>=33 && c<=126
+        "ctype_lower" => lower
+        "ctype_print" => c>=32 && c<=126
+        "ctype_punct" => c>=33 && c<=126 && !upper && !lower && !digit
+        "ctype_space" => c==32 || c>=9 && c<=13
+        "ctype_upper" => upper
+        "ctype_xdigit" => digit || c>=65 && c<=70 || c>=97 && c<=102
+        _ => false
+    }
+}
+
+pub fn php_ctype(name: str, value: Val) -> Val {
+    if value.kind is .Int {
+        let n=value.int()
+        if n>= -128 && n<=255 { return boolean(byte_class(name,((n+256)%256).to_u8())) }
+    } else if !(value.kind is .Text | .Bytes) { return boolean(false) }
+    let raw=value.binary()
+    if raw.is_empty() { return boolean(false) }
+    for c in raw { if !byte_class(name,c) { return boolean(false) } }
+    boolean(true)
+}
+
+pub fn Machine.word_count(vm: Machine, input: Val, format: i64, extra: str) -> Val fails { PhpError } {
+    if format<0 || format>2 { fail vm.error("Invalid word count format") }
+    let bytes=input.binary()
+    let out=array()
+    let count=0u64
+    let i=0u64
+    while i<bytes.len() {
+        let start=i
+        while i<bytes.len() {
+            let c=bytes[i]
+            let punctuation=i>0 && (c==39 || c==45 && i+1<bytes.len())
+            if !punctuation && !byte_class("ctype_alpha",c) && !trim_member(extra,c) { break }
+            i+=1
+        }
+        if i==start { i+=1; continue }
+        if format!=0 {
+            if count>=100000 { fail vm.error("Too many words to return as an array") }
+            out.keys.push(if format==1 { "$count" } else { "$start" })
+            out.items.push(php_bytes(bytes[start..i]))
+        }
+        count+=1
+    }
+    if format==0 { uint(count) } else { out }
+}
+
+pub fn Machine.string_token(mut vm: Machine, args: Val) -> Val {
+    let reset=args.items.len()>1
+    let mask=args.at(if reset { 1 } else { 0 }).binary()
+    if reset {
+        vm.data.put("token_string",args.at(0))
+        vm.data.put("token_cursor",uint(0))
+    }
+    let input=vm.data.get("token_string").binary()
+    let pos=number(vm.data.str_at("token_cursor"))
+    while pos<input.len() && mask.contains(input[pos]) { pos+=1 }
+    let start=pos
+    while pos<input.len() && !mask.contains(input[pos]) { pos+=1 }
+    if start==pos { return boolean(false) }
+    vm.data.put("token_cursor",uint(pos+1))
+    php_bytes(input[start..pos])
+}
+
+test "word positions, byte classes and successive tokens keep PHP byte offsets" {
+    provide { std.sys.Host, NoSite } {
+        let vm=Machine.new()
+        let result=vm.run_source(r#"<?php
+            return [str_word_count("88 Jay's new-book 23"),str_word_count("3 Hi café",2),
+                str_word_count("B4 D2",1,"0..9"),ctype_digit("007"),ctype_digit(""),ctype_digit(48),
+                ctype_xdigit("aF5"),ctype_punct("x!"),ctype_space("\t\v"),
+                strtok(" a,b;;c"," ,"),strtok(";"),strtok(";"),strtok(";")];
+        "#,"words.php")?
+        assert result.json()==r#"[2,{"2":"Hi","5":"caf"},["B4","D2"],true,false,true,true,false,true,"a","b","c",false]"#
+    }
+}

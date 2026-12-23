@@ -178,6 +178,10 @@ pub fn Machine.string_api(mut vm: Machine, name: str, args: Arguments) -> Option
     let c=args.items.at(2)
     let s=a.php_string()
     let value=match name {
+        "ctype_alnum" | "ctype_alpha" | "ctype_cntrl" | "ctype_digit" | "ctype_graph" | "ctype_lower" |
+        "ctype_print" | "ctype_punct" | "ctype_space" | "ctype_upper" | "ctype_xdigit" => php_ctype(name,a)
+        "str_word_count" => vm.word_count(a,b.int(),c.php_string())?
+        "strtok" => vm.string_token(args.items)
         "strtolower" => text(std.text.ascii_lower_str(s))
         "strtoupper" => text(std.text.ascii_upper_str(s))
         "lcfirst" | "ucfirst" => text(ascii_words(s,"",name=="lcfirst"))
