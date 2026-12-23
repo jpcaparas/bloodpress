@@ -14,12 +14,18 @@ pub fn api_request(site: Site, req: Request, route: str) -> Rest needs { Db } fa
         let id: Option<u64> = if path.len() == 4 && digits(path[3]) { .Some(number(path[3])) } else { .None }
         if path.len() == 4 && path[2] == "users" && path[3] == "me" { return rest_error(401,"rest_not_logged_in","You are not currently logged in.").allowed("GET") }
         if path.len() == 5 && path[2] == "users" && path[4] == "application-passwords" { return rest_error(501,"application_passwords_disabled","Application passwords are not available.") }
+        if path.len() == 5 && (path[2] == "posts" || path[2] == "pages") && digits(path[3]) && (path[4] == "revisions" || path[4] == "autosaves") {
+            let kind = if path[2] == "posts" { "post" } else { "page" }
+            return rest_history(kind,number(path[3]),path[4])?
+        }
         if path.len() == 3 || id.is_some() {
             match path[2] {
                 "posts" => return rest_posts(req,site,"post",id)?
                 "pages" => return rest_posts(req,site,"page",id)?
                 "media" => return rest_posts(req,site,"attachment",id)?
                 "users" if req.is_read() => return rest_users(req,site,id)?
+                "search" if req.is_read() && id.is_none() => return rest_search(req,site)?
+                "comments" if req.is_read() => return rest_comments(req,site,id)?
                 "categories" if req.is_read() => return rest_terms(req,site,"category",id)?
                 "tags" if req.is_read() => return rest_terms(req,site,"post_tag",id)?
                 _ => ()

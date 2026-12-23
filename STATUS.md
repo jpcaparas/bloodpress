@@ -30,8 +30,8 @@ bin/bloodpress serve
 
 - The same post queries run on SQLite and MariaDB. The latter uses native
   password authentication over local TCP. Keep it on a trusted host.
-- REST posts and pages support public reads, field selection, filtering,
-  paging, headers and common input errors. Embedded relationships, schema
+- REST posts, pages, comments, users, terms and search support public reads, field selection, filtering,
+  paging, headers and common input errors. Basic embedding works. Schema
   discovery and authenticated writes are still in progress.
 - Site settings, published posts and pages, simple search, dated permalinks,
   ID redirects, basic nested blocks and excerpts render through Folio.

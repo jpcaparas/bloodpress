@@ -1,0 +1,118 @@
+namespace bloodpress
+
+pub struct Comment {
+    id: u64
+    post: Post
+    parent: u64
+    author: u64
+    name: str
+    url: str
+    email: str
+    date: str
+    gmt: str
+    content: str
+    kind: str
+    status: str
+}
+
+priv const COMMENT_FIELDS: str = "c.comment_ID,c.comment_post_ID,c.comment_parent,c.user_id,c.comment_author,c.comment_author_url,c.comment_author_email,c.comment_date,c.comment_date_gmt,c.comment_content,c.comment_type,c.comment_approved,p.post_type,p.post_date,p.post_name"
+
+pub fn Comment.from_row(row: Vec<str>) -> Comment fails { DbError } {
+    if row.len() < 15 { fail .Protocol }
+    let post = Post { id: number(row[1]), kind: row[12].clone(), date: row[13].clone(), slug: row[14].clone() }
+    let status = match row[11] {
+        "1" => "approved"
+        "0" => "hold"
+        _ => row[11].clone()
+    }
+    Comment { id: number(row[0]), post, parent: number(row[2]), author: number(row[3]), name: row[4].clone(),
+        url: row[5].clone(), email: row[6].clone(), date: row[7].clone(), gmt: row[8].clone(),
+        content: row[9].clone(), kind: if row[10].is_empty() { "comment" } else { row[10].clone() }, status }
+}
+
+pub fn Comment.link(c: Comment, site: Site) -> str { "${c.post.link(site)}#comment-${c.id}" }
+
+pub fn Comment.document(c: Comment, site: Site, embed: bool) -> Val {
+    let api = "${site.api()}/wp/v2"
+    let data = obj([("id",uint(c.id)),("parent",uint(c.parent)),("author",uint(c.author)),
+        ("author_name",text(c.name)),("author_url",text(c.url)),("date",api_date(c.date)),
+        ("link",text(c.link(site))),("type",text(c.kind)),("content",rendered(render_content(c.content)))])
+    if !embed {
+        data.put("post",uint(c.post.id))
+        data.put("date_gmt",api_date(c.gmt))
+        data.put("status",text(c.status))
+        data.put("meta",obj([("_wp_note_status",null())]))
+    }
+    if site.option("show_avatars") != "0" { data.put("author_avatar_urls", avatar_urls(site,c.email)) }
+    let links = resource_links("$api/comments",c.id)
+    let up = embedded_link(c.post.api_link(site))
+    up.put("post_type",text(c.post.kind))
+    links.put("up",arr([up]))
+    if c.parent > 0 { links.put("in-reply-to",arr([embedded_link("$api/comments/${c.parent}")])) }
+    if c.author > 0 { links.put("author",arr([embedded_link("$api/users/${c.author}")])) }
+    data.put("_links",links)
+    data
+}
+
+pub fn comment_rows(sel: Selection) -> Rows needs { Db } fails { DbError } {
+    let t = Db.prefix()
+    sel.read("${t}comments c JOIN ${t}posts p ON c.comment_post_ID=p.ID",COMMENT_FIELDS)?
+}
+
+pub fn public_comments(req: Request, id: Option<u64>) -> Rows needs { Db } fails { DbError } {
+    let order = match req.get("orderby") {
+        "id" => "c.comment_ID"
+        "parent" => "c.comment_parent"
+        "post" => "c.comment_post_ID"
+        "type" => "c.comment_type"
+        _ => "c.comment_date_gmt"
+    }
+    let sel = selection_for(req,id,"c.comment_ID",order,"desc")
+    sel.add("c.comment_approved='1' AND c.comment_type IN ('','comment') AND p.post_status='publish' AND p.post_password='' AND p.post_type IN ('post','page')")
+    if id.is_none() {
+        sel.ids(req,"post","c.comment_post_ID",false)
+        sel.ids(req,"post_exclude","c.comment_post_ID",true)
+        sel.ids(req,"parent","c.comment_parent",false)
+        sel.ids(req,"parent_exclude","c.comment_parent",true)
+        sel.dates(req,"c.comment_")
+        if req.has("search") {
+            let term = like_pattern(req.get("search"))
+            sel.add("c.comment_content LIKE ? ESCAPE '!' OR c.comment_author LIKE ? ESCAPE '!'")
+            sel.params.push(term.clone())
+            sel.params.push(term)
+        }
+    }
+    comment_rows(sel)?
+}
+
+pub fn rest_comments(req: Request, site: Site, id: Option<u64>) -> Rest needs { Db } fails { DbError } {
+    let issues = common_issues(req,id.is_none())
+    if id.is_none() {
+        issues.dates(req)
+        for key in ["post","parent","parent_exclude","author","author_exclude"] { issues.ids(req,key) }
+    }
+    if issues.any() { return issues.response() }
+    if req.get("context") == "edit" { return forbidden_context("comments") }
+    let forbidden: Vec<str> = []
+    for key in ["author","author_exclude","author_email","karma"] {
+        if req.has(key) { forbidden.push(key.clone()) }
+    }
+    if req.param("status","approve") != "approve" { forbidden.push("status") }
+    if req.param("type","comment") != "comment" { forbidden.push("type") }
+    if !forbidden.is_empty() {
+        return rest_error(401, "rest_forbidden_param", "Query parameter not permitted: ${std.text.join(forbidden,", ")}")
+    }
+    for post_id in req.values("post") {
+        if get_post(number(post_id))? is .Some(post) && (post.status != "publish" || !post.password.is_empty()) {
+            return rest_error(401,"rest_cannot_read_post","Sorry, you are not allowed to read the post for this comment.")
+        }
+    }
+    let rows = public_comments(req,id)?
+    let data = array()
+    for row in rows.rows { data.push(Comment.from_row(row)?.document(site,req.is_embed())) }
+    if id.is_some() {
+        if data.items.is_empty() { return rest_error(404,"rest_comment_invalid_id","Invalid comment ID.") }
+        return rest_ok(data.at(0))
+    }
+    collection(data,rows.total,req,site,"/wp/v2/comments")
+}

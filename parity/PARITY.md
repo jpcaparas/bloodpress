@@ -1,6 +1,6 @@
 # Bloodpress parity
 
-**54 passed, 70 failed** across 124 paired requests.
+**73 passed, 51 failed** across 124 paired requests.
 
 Both servers receive the same method, path, query, supplied headers and body. Redirects stay visible. Each row compares status, Content-Type and Location. Transport ends there. Title compares the HTML title, with a content marker when indicated. Exact compares the UTF-8 body. REST checks Allow, pagination, robots, nosniff, Link, Vary and CORS headers. JSON compares the entire decoded body, including error messages, ignoring object order. HEAD checks for empty bodies. Differences show reference first and the first divergent JSON path where applicable.
 
@@ -71,31 +71,31 @@ These rows are a sample. They do not certify complete route or schema coverage, 
 | pass | `GET /wp-json/wp/v2/posts?per_page=1&per_page=2` | REST JSON |  |
 | pass | `GET /wp-json/wp/v2/posts?_fields=id,title.rendered,content` | REST JSON |  |
 | pass | `GET /wp-json/wp/v2/posts?_fields=id,link,slug` | REST JSON |  |
-| FAIL | `GET /wp-json/wp/v2/posts?_embed=author` | REST JSON | body[0]._embedded missing |
-| FAIL | `GET /wp-json/wp/v2/posts/1?_embed` | REST JSON | body._embedded missing |
-| FAIL | `GET /wp-json/wp/v2/posts/1/revisions` | REST JSON | HTTP 401 vs 404, body.code value |
-| FAIL | `GET /wp-json/wp/v2/posts/1/autosaves` | REST JSON | HTTP 401 vs 404, body.code value |
+| pass | `GET /wp-json/wp/v2/posts?_embed=author` | REST JSON |  |
+| pass | `GET /wp-json/wp/v2/posts/1?_embed` | REST JSON |  |
+| pass | `GET /wp-json/wp/v2/posts/1/revisions` | REST JSON |  |
+| pass | `GET /wp-json/wp/v2/posts/1/autosaves` | REST JSON |  |
 | pass | `GET /wp-json/wp/v2/pages` | REST JSON |  |
 | pass | `GET /wp-json/wp/v2/pages/2` | REST JSON |  |
 | pass | `GET /wp-json/wp/v2/pages/3` | REST JSON |  |
 | pass | `GET /wp-json/wp/v2/pages?parent=0` | REST JSON |  |
 | pass | `GET /wp-json/wp/v2/media` | REST JSON |  |
 | pass | `GET /wp-json/wp/v2/media/1` | REST JSON |  |
-| FAIL | `GET /wp-json/wp/v2/categories` | REST JSON | HTTP 200 vs 404, Allow, X-WP-Total, X-WP-TotalPages, body type |
-| FAIL | `GET /wp-json/wp/v2/categories/1` | REST JSON | HTTP 200 vs 404, Allow, body.id missing |
-| FAIL | `GET /wp-json/wp/v2/tags` | REST JSON | HTTP 200 vs 404, Allow, X-WP-Total, X-WP-TotalPages, body type |
-| FAIL | `GET /wp-json/wp/v2/tags/1` | REST JSON | body.code value |
-| FAIL | `GET /wp-json/wp/v2/comments` | REST JSON | HTTP 200 vs 404, Allow, X-WP-Total, X-WP-TotalPages, body type |
-| FAIL | `GET /wp-json/wp/v2/comments/1` | REST JSON | HTTP 200 vs 404, Allow, body.id missing |
-| FAIL | `GET /wp-json/wp/v2/comments?post=1` | REST JSON | HTTP 200 vs 404, Allow, X-WP-Total, X-WP-TotalPages, body type |
-| FAIL | `GET /wp-json/wp/v2/comments?status=hold` | REST JSON | HTTP 401 vs 404, body.code value |
-| FAIL | `GET /wp-json/wp/v2/search` | REST JSON | HTTP 200 vs 404, Allow, X-WP-Total, X-WP-TotalPages, body type |
-| FAIL | `GET /wp-json/wp/v2/search?search=hello` | REST JSON | HTTP 200 vs 404, Allow, X-WP-Total, X-WP-TotalPages, body type |
-| FAIL | `GET /wp-json/wp/v2/search?type=term` | REST JSON | HTTP 200 vs 404, Allow, X-WP-Total, X-WP-TotalPages, body type |
-| FAIL | `GET /wp-json/wp/v2/users` | REST JSON | HTTP 200 vs 404, Allow, X-WP-Total, X-WP-TotalPages, body type |
-| FAIL | `GET /wp-json/wp/v2/users/1` | REST JSON | HTTP 200 vs 404, Allow, body.id missing |
-| FAIL | `GET /wp-json/wp/v2/users/me` | REST JSON | HTTP 401 vs 404, Allow, body.code value |
-| FAIL | `GET /wp-json/wp/v2/users/1/application-passwords` | REST JSON | HTTP 501 vs 404, body.code value |
+| pass | `GET /wp-json/wp/v2/categories` | REST JSON |  |
+| pass | `GET /wp-json/wp/v2/categories/1` | REST JSON |  |
+| pass | `GET /wp-json/wp/v2/tags` | REST JSON |  |
+| pass | `GET /wp-json/wp/v2/tags/1` | REST JSON |  |
+| pass | `GET /wp-json/wp/v2/comments` | REST JSON |  |
+| pass | `GET /wp-json/wp/v2/comments/1` | REST JSON |  |
+| pass | `GET /wp-json/wp/v2/comments?post=1` | REST JSON |  |
+| pass | `GET /wp-json/wp/v2/comments?status=hold` | REST JSON |  |
+| pass | `GET /wp-json/wp/v2/search` | REST JSON |  |
+| pass | `GET /wp-json/wp/v2/search?search=hello` | REST JSON |  |
+| pass | `GET /wp-json/wp/v2/search?type=term` | REST JSON |  |
+| pass | `GET /wp-json/wp/v2/users` | REST JSON |  |
+| pass | `GET /wp-json/wp/v2/users/1` | REST JSON |  |
+| pass | `GET /wp-json/wp/v2/users/me` | REST JSON |  |
+| pass | `GET /wp-json/wp/v2/users/1/application-passwords` | REST JSON |  |
 | FAIL | `GET /wp-json/wp/v2/types` | REST JSON | HTTP 200 vs 404, Allow, body.post missing |
 | FAIL | `GET /wp-json/wp/v2/types/post` | REST JSON | HTTP 200 vs 404, Allow, body.description missing |
 | FAIL | `GET /wp-json/wp/v2/types/page` | REST JSON | HTTP 200 vs 404, Allow, body.description missing |

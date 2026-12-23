@@ -1,0 +1,33 @@
+namespace bloodpress
+
+/// Embedded resources use their ordinary context=embed representations and
+/// preserve the link order, including empty collections for missing terms.
+pub fn embed_post(mut data: Val, p: Post, site: Site, req: Request) needs { Db } fails { DbError } {
+    if !req.has("_embed") || !req.wants("_embedded") { return }
+    let included = object()
+    if req.embed("author") && p.author != 0 {
+        let user = get_user(p.author)?
+        if user is .Some(author) { included.put("author",arr([author.document(site,true)])) }
+    }
+    let sub = Request { params: [("context","embed"),("post","${p.id}")] }
+    if req.embed("replies") {
+        let comments = rest_comments(sub,site,.None)?
+        included.put("replies",arr([comments.data]))
+    }
+    if req.embed("wp:term") && p.kind == "post" {
+        let terms = array()
+        for tax in ["category","post_tag"] {
+            let result = rest_terms(sub,site,tax,.None)?
+            terms.push(result.data)
+        }
+        included.put("wp:term",terms)
+    }
+    if !included.items.is_empty() { data.put("_embedded",included) }
+}
+
+pub fn rest_history(kind: str, parent: u64, history: str) -> Rest needs { Db } fails { DbError } {
+    let missing = rest_error(404,"rest_post_invalid_parent","Invalid post parent ID.")
+    let post = get_post(parent)? ?? return missing
+    if post.kind != kind { return missing }
+    rest_error(401,"rest_cannot_read","Sorry, you are not allowed to view $history of this post.")
+}

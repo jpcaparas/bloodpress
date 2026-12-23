@@ -1,0 +1,59 @@
+namespace bloodpress
+
+priv fn search_item(site: Site, id: u64, title: str, url: str, subtype: str, term: bool) -> Val {
+    let api = "${site.api()}/wp/v2"
+    let path = if term { tax_route(subtype) } else { posts_base(subtype) }
+    let schema = if term { "taxonomies" } else { "types" }
+    let item = embedded_link("$api/$path/$id")
+    item.put("targetHints",obj([("allow",strings(["GET"]))]))
+    let links = obj([
+        ("self",arr([item])), ("about",arr([rest_link("$api/$schema/$subtype")])),
+        ("collection",arr([rest_link("$api/search")]))
+    ])
+    let data = obj([("id",uint(id)),("title",text(title)),("url",text(url)),("_links",links)])
+    if term { data.put("type",text(subtype)) }
+    else {
+        data.put("type",text("post"))
+        data.put("subtype",text(subtype))
+    }
+    data
+}
+
+pub fn rest_search(req: Request, site: Site) -> Rest needs { Db } fails { DbError } {
+    let issues = common_issues(req,true)
+    issues.one_of(req,"type",["post","term","post-format"])
+    let types = req.values("subtype")
+    for i in 0..types.len() {
+        let name = types[i]
+        if !(name == "post" || name == "page" || name == "category" || name == "post_tag" || name == "any") {
+            issues.add("subtype","rest_not_in_enum","subtype[$i] is not one of post, page, category, post_tag, and any.",null())
+            break
+        }
+    }
+    if issues.any() { return issues.response() }
+    let kind = req.param("type","post")
+    let data = array()
+    let total: u64 = 0
+    if kind == "term" {
+        let tax = if types.len() == 1 && types[0] != "any" { types[0].clone() } else { "" }
+        let page = find_terms(req,tax,.None)?
+        total = page.total
+        for row in page.rows {
+            let term = Term.from_row(row)?
+            data.push(search_item(site,term.id,term.name,term.link(site),term.taxonomy,true))
+        }
+    } else if kind == "post" {
+        let sel = req.post_selection("",Db.prefix())
+        let posts = types.contains("post")
+        let pages = types.contains("page")
+        if pages && !posts { sel.add("p.post_type='page'") }
+        else if !types.is_empty() && !types.contains("any") && !pages { sel.add("p.post_type='post'") }
+        else { sel.add("p.post_type IN ('post','page')") }
+        sel.add("p.post_password=''")
+        total = sel.count()?
+        for post in sel.posts()? {
+            data.push(search_item(site,post.id,strip_tags(texturize(post.title)),post.link(site),post.kind,false))
+        }
+    }
+    collection(data,total,req,site,"/wp/v2/search")
+}
