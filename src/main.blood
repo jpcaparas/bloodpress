@@ -101,6 +101,7 @@ priv fn browser_request(raw: http.Request, site: Site, req: Request, keys: Signi
         return private_page(vm.ajax_response()?)
     }
     if req.admin() {
+        if req.path=="/wp-admin" && site.mount.is_empty() { return redirect(302,"${site.base}/wp-admin/") }
         if req.user_id == 0 { return private_page(sign_in_redirect(raw,site)) }
         if req.path == "/wp-admin/authorize-application.php" { return private_page(authorize_app(site,req,keys)?) }
         let response=if req.has("page") && vm.data.get("desk_pages").has(req.get("page")) {
