@@ -16,7 +16,7 @@ own check against the running site.
 | Hello Dolly | 1.7.2 | Pass | Pass | Six signed-in views of the overview and post list each showed a single styled, visible notice. Text varied. No notice on the public home page. |
 | Query Monitor | 4.2.0 | Fails | — | Web startup stops at PHP error constants. Checked that a failed activation leaves the site accessible. |
 | Redirection | 5.10.1 | Pass | Pass | Admin menu and database adapter calls fail |
-| Regenerate Thumbnails | 3.1.6 | Pass | Pass | Skips setup while WP_REST_Controller is unavailable |
+| Regenerate Thumbnails | 3.1.6 | Pass | Pass | REST and All Attachments restored a deleted thumbnail byte for byte. Medium size unchanged. Anonymous regeneration denied. Featured-image lookup needs prepared queries. |
 | Yoast SEO | 29.1 | Fails | — | Migration needs relative date parsing |
 | WP Super Cache | 3.1.7 | Fails | — | Cache directory setup needs the HTTP client |
 

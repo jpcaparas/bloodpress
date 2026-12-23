@@ -68,6 +68,22 @@
     return body;
   }
   select.param = data => fields(data).toString();
+  select.extend = function(...args) {
+    const deep=args[0]===true;
+    if (typeof args[0]==="boolean") args.shift();
+    const target=args.length>1 ? args.shift() ?? {} : this;
+    for (const source of args) {
+      for (const key of Object.keys(source ?? {})) {
+        if (key==="__proto__" || key==="prototype" || key==="constructor") continue;
+        const value=source[key];
+        if (deep && value && (Array.isArray(value) || Object.getPrototypeOf(value)===Object.prototype)) {
+          const original=Object.hasOwn(target,key) && typeof target[key]==="object" ? target[key] : null;
+          target[key]=select.extend(true,original ?? (Array.isArray(value)?[]:{}),value);
+        } else if (value!==undefined) target[key]=value;
+      }
+    }
+    return target;
+  };
   select.ajax = function(url,options) {
     const opts = typeof url==="object" ? url : {...options,url};
     const target = new URL(opts.url ?? location.href,location.href);
@@ -83,18 +99,30 @@
     if (opts.contentType) headers.set("Content-Type",opts.contentType);
     const controller=new AbortController();
     const task=fetch(target,{method,body,headers,signal:controller.signal}).then(async response=>{
-      if (!response.ok) throw response;
+      task.status=response.status;
+      task.statusText=response.statusText;
+      task.getResponseHeader = name => response.headers.get(name);
+      task.responseText=await response.text();
       const type=opts.dataType ?? response.headers.get("content-type") ?? "";
-      const data=type.includes("json") ? await response.json() : await response.text();
-      opts.success?.(data,"success",response);
-      return data;
+      if (type.includes("json") && task.responseText) {
+        try { task.responseJSON=JSON.parse(task.responseText); }
+        catch (error) { if (response.ok) throw error; }
+      }
+      if (!response.ok) throw new Error(response.statusText);
+      return type.includes("json") ? task.responseJSON : task.responseText;
     });
-    task.done = fn => { task.then(fn,()=>{}); return task; };
-    task.fail = fn => { task.catch(fn); return task; };
-    task.always = fn => { task.then(fn,fn); return task; };
+    const context=opts.context ?? opts;
+    const success=fn=>value=>fn.call(context,value,"success",task);
+    const failure=fn=>error=>fn.call(context,task,controller.signal.aborted?"abort":"error",error.message);
+    task.status=0;
+    task.getResponseHeader=()=>null;
+    task.done = fn => { task.then(success(fn),()=>{}); return task; };
+    task.fail = fn => { task.catch(failure(fn)); return task; };
+    task.always = fn => { task.then(success(fn),failure(fn)); return task; };
     task.abort = () => controller.abort();
+    if (opts.success) task.done(opts.success);
     if (opts.error) task.fail(opts.error);
-    if (opts.complete) task.always(opts.complete);
+    if (opts.complete) task.always(()=>opts.complete.call(context,task,task.statusText));
     return task;
   };
   for (const method of ["get","post"]) {

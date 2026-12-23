@@ -133,6 +133,9 @@ Post and page lists apply row action filters. Duplicate Post 4.7 used
 its signed Clone link to copy a published entry to a new draft on SQLite,
 including terms and metadata. Omitting the nonce rejected the request.
 PHP inserts and updates share the post store and dispatch save hooks.
+Plugin AJAX callbacks have separate signed-in and public actions. The
+Regenerate Thumbnails 3.1.6 REST callback and bulk screen rebuilt a
+deleted PNG size. PHP image editor methods and bulk options are partial.
 The runtime also handles anonymous classes, trait methods, object cloning,
 simple generators, PCRE matching, input filters, array callbacks, byte
 strings, URL and form parsing, file streams and local writes under the

@@ -1,5 +1,6 @@
 "use strict";
 
+document.documentElement.classList.add("js");
 const reveal = document.querySelector("[data-reveal]");
 if (reveal) {
   reveal.hidden = false;

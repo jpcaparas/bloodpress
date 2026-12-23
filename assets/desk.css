@@ -5,6 +5,11 @@
   font-synthesis:none;
 }
 * {box-sizing:border-box}
+.js .hide-if-js,html:not(.js) .hide-if-no-js {display:none!important}
+.workspace .wrap > h1 {margin-bottom:24px}
+.workspace .wrap p {margin:.7em 0}
+.workspace .wrap h2 {margin:1em 0 .4em}
+.workspace .wrap button {margin-block:5px}
 body, h1, h2, h3, p {margin:0}
 h1,h2,h3 {text-wrap:balance}
 h1 {font:normal clamp(2.6rem,4vw,4.1rem)/1.05 Georgia,serif; letter-spacing:-.045em}
