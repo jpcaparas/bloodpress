@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Bloodpress collection checks</title>
+<output>Running collection checks</output>
+<script src="../../assets/collections.js"></script>
+<script>
+"use strict";
+(()=>{
+  const same=(value,expected)=>{ if (JSON.stringify(value)!==JSON.stringify(expected)) throw new Error(JSON.stringify({value,expected})); };
+  const items=[{id:1,group:"a"},{id:3,group:"a"},{id:2,group:"b"}];
+  same(_.map(_.orderBy(items,["group","id"],["asc","desc"]),"id"),[3,1,2]);
+  same(_.uniqBy(items,"group"),[items[0],items[2]]);
+  same(_.get(_.groupBy(items,"group"),"a[1].id"),3);
+  same(_.pick({items},"items[0].id"),{items:[{id:1}]});
+  same(_.defaultsDeep({a:{n:4}},{a:{n:5,x:0}}),{a:{n:4,x:0}});
+  const edited=_.set(_.cloneDeep(items),"[0].details.title","Page");
+  same(edited[0].details.title,"Page");
+  same(items[0],{id:1,group:"a"});
+  same(_.snakeCase("BlogPost title"),"blog_post_title");
+  same(_.mapValues({posts:items},"length"),{posts:3});
+  same(_.escapeRegExp("a(b)c.d"),"a\\(b\\)c\\.d");
+  let invokes=0;
+  const save=_.debounce(()=>++invokes,30);
+  save();save();save.flush();
+  same(invokes,1);
+  document.querySelector("output").textContent="Collection checks passed.";
+  document.documentElement.dataset.complete="yes";
+})();
+</script>
+</html>
