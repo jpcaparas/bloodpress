@@ -35,7 +35,7 @@ pub fn Machine.for_site(site: Site, req: Request, cfg: Config) -> Machine {
     vm.store_global("blog_id",uint(1))
     let tables=obj([("prefix",text(cfg.prefix)),("base_prefix",text(cfg.prefix)),("blogid",uint(1)),("siteid",uint(1)),
         ("insert_id",uint(0)),("last_error",text("")),("last_query",text("")),("last_result",array()),("num_rows",uint(0)),
-        ("num_queries",uint(0)),("rows_affected",uint(0)),("charset",text("utf8mb4")),("collate",text(""))])
+        ("num_queries",uint(0)),("rows_affected",uint(0)),("queries",array()),("show_errors",boolean(false)),("suppress_errors",boolean(false)),("charset",text("utf8mb4")),("collate",text(""))])
     for suffix in ["posts","postmeta","comments","commentmeta","terms","termmeta","term_relationships","term_taxonomy","links","options","users","usermeta"] {
         tables.put(suffix,text("${cfg.prefix}$suffix"))
     }

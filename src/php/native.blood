@@ -25,8 +25,9 @@ pub fn Machine.construct_native(mut vm: Machine, name: str, args: Val) -> Option
 }
 
 pub fn Machine.native_method(mut vm: Machine, receiver: Val, class: str, method: str, args: Val) -> Val needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
-    let object = vm.deref(receiver)
     let key = std.text.lower(method)
+    if class.eq_ignore_ascii_case("wpdb") { return vm.database_method(receiver,key,args)? }
+    let object = vm.deref(receiver)
     if class.eq_ignore_ascii_case("WP_Role") || class.eq_ignore_ascii_case("WP_Roles") {
         return vm.role_method(receiver,class,key,args)?
     }

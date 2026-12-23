@@ -15,8 +15,8 @@ own check against the running site.
 | Duplicate Post | 4.7 | Pass | Pass | Signed Clone created a new draft with matching title, content, excerpt, two categories, tag, and custom metadata. Source unchanged. Missing nonce returned 403 without a copy. Rewrite and republish untested. |
 | Hello Dolly | 1.7.2 | Pass | Pass | Six signed-in views of the overview and post list each showed a single styled, visible notice. Text varied. No notice on the public home page. |
 | Query Monitor | 4.2.0 | Fails | — | Web startup stops at PHP error constants. Checked that a failed activation leaves the site accessible. |
-| Redirection | 5.10.1 | Pass | Pass | Admin menu and database adapter calls fail |
-| Regenerate Thumbnails | 3.1.6 | Pass | Pass | REST and All Attachments restored a deleted thumbnail byte for byte. Medium size unchanged. Anonymous regeneration denied. Featured-image lookup needs prepared queries. |
+| Redirection | 5.10.1 | Pass | Pass | Home, REST and dashboard load. The setup screen requires screen options. |
+| Regenerate Thumbnails | 3.1.6 | Pass | Pass | REST and All Attachments restored a deleted thumbnail byte for byte. Medium size unchanged. Anonymous regeneration denied. Featured image lookup returned the uploaded image and total. The bulk controls appeared in the desk. |
 | Yoast SEO | 29.1 | Fails | — | Migration needs relative date parsing |
 | WP Super Cache | 3.1.7 | Fails | — | Cache directory setup needs the HTTP client |
 

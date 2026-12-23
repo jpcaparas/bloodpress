@@ -1,0 +1,186 @@
+namespace bloodpress
+
+priv fn read_plugin_table(sql: PluginSQL, found: u64) -> (Table,u64) needs { Db } fails { DbError } {
+    let command=sql.command
+    let compact=std.text.upper(sql.statement).replace(" ","")
+    if compact=="SELECTFOUND_ROWS()" { return (Table {columns:["FOUND_ROWS()"],rows:[["$found"]]},found) }
+    match command {
+        "SELECT" => {}
+        "INSERT" | "UPDATE" | "REPLACE" | "DELETE" | "CREATE" | "ALTER" | "DROP" | "TRUNCATE" |
+        "START" | "BEGIN" | "COMMIT" | "ROLLBACK" => { if !Db.writable() { fail .ReadOnly } }
+        "SHOW" | "DESCRIBE" | "DESC" | "EXPLAIN" => {}
+        _ => fail .Parameters
+    }
+    if command=="SELECT" {
+        let words=" ${std.text.upper(sql.statement)} "
+        if words.contains(" INTO ") || words.contains(" LOAD_FILE(") { fail .Parameters }
+    }
+    let table=Db.query(sql.statement,sql.bindings)?
+    let count=table.rows.len()
+    if sql.calculate && !sql.count_query.is_empty() {
+        let bindings: Vec<str>=[]
+        for i in 0..sql.count_params { bindings.push(sql.bindings[i].clone()) }
+        let total=scalar("SELECT COUNT(*) FROM (${sql.count_query}) AS bp_total",bindings)?
+        count=number(total)
+    }
+    (table,count)
+}
+
+priv fn Machine.plugin_results(mut vm: Machine, records: Val, mode: str, single: bool, row: u64) -> Val {
+    if single {
+        if row>=records.items.len() { return null() }
+        let value=records.at(row)
+        if mode=="ARRAY_A" { return vm.deref(value).php_array() }
+        if mode=="ARRAY_N" { return arr(vm.deref(value).items.clone()) }
+        return value
+    }
+    if mode=="OBJECT" || mode.is_empty() { return records.clone() }
+    let out=array()
+    for record in records.items {
+        let fields=vm.deref(record)
+        if mode=="OBJECT_K" {
+            let key=fields.at(0).php_key()
+            if !out.has(key) { out.put(key,record.clone()) }
+        } else if mode=="ARRAY_N" { out.push(arr(fields.items.clone())) }
+        else { out.push(fields.php_array()) }
+    }
+    out
+}
+
+priv fn Machine.db_reset(mut vm: Machine, slot: u64) {
+    vm.cells[slot].put("last_result",array())
+    vm.cells[slot].put("last_error",text(""))
+    vm.cells[slot].put("last_query",text(""))
+    vm.cells[slot].put("num_rows",uint(0))
+    vm.cells[slot].put("rows_affected",uint(0))
+}
+
+priv fn Machine.db_statement(mut vm: Machine, slot: u64, source: str) -> Val needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+    let filtered=vm.apply("query",arr([text(source)]),true)?
+    let query=filtered.php_string()
+    vm.db_reset(slot)
+    vm.cells[slot].put("last_query",text(query))
+    let sql=plugin_sql(query,Db.sqlite()) ?? {
+        vm.cells[slot].put("last_error",text("Expected one complete SQL statement."))
+        return boolean(false)
+    }
+    let queries=number(vm.cells[slot].str_at("num_queries"))
+    vm.cells[slot].put("num_queries",uint(queries+1))
+    let insert=sql.command=="INSERT" || sql.command=="REPLACE"
+    if insert { vm.cells[slot].put("insert_id",uint(0)) }
+    let found=number(vm.data.str_at("db_found"))
+    let started=std.sys.Clock.wall().ns
+    let (data,count)=read_plugin_table(sql,found) ?? {
+        vm.cells[slot].put("last_error",text("The database could not execute this statement."))
+        return boolean(false)
+    }
+    if vm.constants.get("SAVEQUERIES").truth() || vm.cells[slot].get("save_queries").truth() {
+        let log=vm.cells[slot].get("queries").php_array()
+        let seconds=(std.sys.Clock.wall().ns-started).to_f64()/1000000000.0
+        log.push(arr([text(query),real(seconds),text(""),real(started.to_f64()/1000000000.0),array()]))
+        vm.cells[slot].put("queries",log)
+    }
+    if insert { vm.cells[slot].put("insert_id",uint(data.inserted)) }
+    if sql.command=="CREATE" || sql.command=="DROP" || sql.command=="ALTER" || sql.command=="TRUNCATE" { return boolean(true) }
+    if insert || sql.command=="UPDATE" || sql.command=="DELETE" {
+        vm.cells[slot].put("rows_affected",uint(data.affected))
+        return uint(data.affected)
+    }
+    vm.data.put("db_found",uint(count))
+    let records=array()
+    for row in data.rows {
+        let object=object()
+        for i in 0..data.columns.len() {
+            if i<row.len() { object.put(data.columns[i],text(row[i])) }
+        }
+        records.push(vm.instance("stdClass",object))
+    }
+    vm.cells[slot].put("num_rows",uint(records.items.len()))
+    vm.cells[slot].put("last_result",records)
+    uint(data.rows.len())
+}
+
+pub fn Machine.database_method(mut vm: Machine, receiver: Val, key: str, args: Val) -> Val needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+    if !(receiver.kind is .Handle) { fail vm.error("Database method needs an instance") }
+    let slot=number(receiver.data)
+    let input=args.at(0)
+    match key {
+        "prepare" => text(sql_prepare(input.php_string(),args.tail(1)) ?? "")
+        "esc_like" => text(input.php_string().replace("\\","\\\\").replace("%","\\%").replace("_","\\_"))
+        "_real_escape" | "escape" => text(sql_escape(input.php_string()))
+        "__get" => vm.cells[slot].get(input.data)
+        "get_blog_prefix" => text(Db.prefix())
+        "get_charset_collate" => if Db.sqlite() { text("") } else { text("DEFAULT CHARACTER SET utf8mb4") }
+        "hide_errors" | "show_errors" | "suppress_errors" => {
+            let field=if key=="suppress_errors" { key.clone() } else { "show_errors" }
+            let before=vm.cells[slot].get(field).truth()
+            vm.cells[slot].put(field,boolean(key!="hide_errors" && (args.items.is_empty() || input.truth())))
+            boolean(before)
+        }
+        "flush" => { vm.db_reset(slot); null() }
+        "insert" | "replace" | "update" | "delete" => {
+            let sql=plugin_write_statement(key,args) ?? return boolean(false)
+            vm.db_statement(slot,sql)?
+        }
+        "query" => vm.db_statement(slot,input.php_string())?
+        "get_var" | "get_col" | "get_results" | "get_row" => {
+            if input.truth() { let _=vm.db_statement(slot,input.php_string())? }
+            let records=vm.cells[slot].get("last_result")
+            let row=number(args.at(2).data)
+            if key=="get_var" || key=="get_col" {
+                let col=number(args.at(1).data)
+                if key=="get_var" {
+                    let value=vm.deref(records.at(row)).at(col)
+                    if value.kind is .Text && value.data.is_empty() { return null() }
+                    return value
+                }
+                let values=array()
+                for record in records.items { values.push(vm.deref(record).at(col)) }
+                return values
+            }
+            vm.plugin_results(records,args.at(1).data,key=="get_row",row)
+        }
+        _ => fail vm.error("Unknown database method $key")
+    }
+}
+
+test "wpdb preserves formatted writes, per-query state, pagination totals and read-only policy" {
+    provide { std.sys.Host } {
+        let tmp=std.r#test.TempDir.with_prefix("bp-wpdb")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let cfg=Config {sqlite:"${tmp.path()}/site.sqlite",prefix:"journal_",writable:true,demo_password:"example for tests",url:"http://journal.test"}
+        prepare_demo(cfg)?
+        provide { SQLite(cfg) } {
+            let vm=Machine.for_site(Site.load(cfg)?,Request {},cfg)
+            let state=vm.run_source(r#"<?php
+                global $wpdb;
+                $table=$wpdb->prefix.'notes';
+                $wpdb->query("CREATE TABLE $table (id INTEGER PRIMARY KEY, label TEXT, qty INTEGER)");
+                $s="Baker's ?; street\\east";
+                $n=$wpdb->insert($table,['label'=>$s,'qty'=>4],['%s','%d']);
+                $id=$wpdb->insert_id;
+                $wpdb->insert($table,['label'=>'River','qty'=>5]);
+                $row=$wpdb->get_row($wpdb->prepare("SELECT * FROM %i WHERE label=%s",$table,$s));
+                $rows=$wpdb->get_results("SELECT SQL_CALC_FOUND_ROWS * FROM $table ORDER BY id LIMIT 1",ARRAY_A);
+                $total=$wpdb->get_var('SELECT FOUND_ROWS()');
+                $updated=$wpdb->update($table,['qty'=>7],['id'=>$id],'%d',['%d']);
+                $labels=$wpdb->get_col("SELECT id,label FROM $table ORDER BY id",1);
+                $second=$wpdb->get_var(null,1,1);
+                $values=$wpdb->get_results("SELECT id,qty FROM $table ORDER BY id",ARRAY_N);
+                $wpdb->delete($table,['id'=>$id],'%d');
+                return [$n,$row->label===$s,$rows[0]['label']===$s,$total,$updated,$second,$labels[0]===$s,$values,$wpdb->rows_affected];
+            "#,"db.php")?
+            assert state.json()==r#"[1,true,true,"2",1,"River",true,[["1","7"],["2","5"]],1]"#
+        }
+        cfg.writable=false
+        provide { SQLite(cfg) } {
+            let vm=Machine.for_site(Site.load(cfg)?,Request {},cfg)
+            let state=vm.run_source(r#"<?php
+                global $wpdb;
+                $ok=$wpdb->query('DELETE FROM journal_notes');
+                return [$ok,!!$wpdb->last_error,$wpdb->get_var("select count(*) from journal_notes")];
+            "#,"read.php")?
+            assert state.json()==r#"[false,true,"1"]"#
+        }
+    }
+}

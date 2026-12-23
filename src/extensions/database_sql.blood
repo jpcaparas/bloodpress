@@ -1,0 +1,223 @@
+namespace bloodpress
+
+/// Return SQL text to PHP so prepared expressions can be composed. String
+/// literals are separated into bindings before a statement reaches Db.
+pub fn sql_escape(value: str) -> str {
+    value.replace("\\","\\\\").replace("'","''").replace("\u{0}","\\0")
+}
+
+pub fn sql_prepare(pattern: str, arguments: Val) -> Option<str> {
+    let args=if arguments.items.len()==1 && arguments.at(0).kind is .Array { arguments.at(0) } else { arguments.clone() }
+    let format=pattern.replace("'%s'","%s").replace("\"%s\"","%s")
+    let position: u64=0
+    let next: u64=0
+    let out=""
+    while position<format.len() {
+        let start=format.find_from("%",position) ?? format.len()
+        out.push(format[position..start])
+        if start==format.len() { break }
+        position=start+1
+        if position==format.len() { out.push("%"); break }
+        if format.byte(position)==37 { out.push("%"); position+=1; continue }
+        let i=position
+        while i<format.len() && std.text.is_ascii_digit(format.byte(i)) { i+=1 }
+        let index=next
+        let numbered=i>position && i<format.len() && format.byte(i)==36
+        if numbered {
+            let n=number(format[position..i])
+            if n==0 { return .None }
+            index=n-1
+            position=i+1
+        }
+        let flags=position
+        while position<format.len() && (std.text.is_ascii_digit(format.byte(position)) || format.byte(position)==46 || format.byte(position)==43 || format.byte(position)==45) { position+=1 }
+        let spec=if position<format.len() { format.byte(position) } else { 0u8 }
+        if spec!=115 && spec!=100 && spec!=102 && spec!=70 && spec!=105 {
+            out.push("%")
+            position=start+1
+            continue
+        }
+        if index>=args.items.len() { return .None }
+        if !numbered { next+=1 }
+        let item=args.at(index)
+        if item.kind is .Array | .Object | .Handle { return .None }
+        if spec==105 {
+            let key=item.php_string()
+            if key.is_empty() || key.len()>128 || key.contains("\u{0}") { return .None }
+            out.push("`${key.replace("`","``")}`")
+        } else {
+            let code=format[flags..position+1]
+            let value=php_format("%$code",arr([item])) ?? return .None
+            if spec==115 { out.push("'${sql_escape(value)}'") } else { out.push(value) }
+        }
+        if out.len()>16777216 { return .None }
+        position+=1
+    }
+    .Some(out)
+}
+
+pub struct PluginSQL {
+    command: str = ""
+    statement: str = ""
+    bindings: Vec<str> = []
+    count_query: str = ""
+    count_params: u64 = 0
+    calculate: bool = false
+}
+
+/// Decode quotes in the PHP-facing MySQL dialect, independent of the
+/// backend's quote rules. Preserve escaped wildcard characters for LIKE.
+priv fn literal_value(sql: str, start: u64) -> Option<(str,u64)> {
+    let delim=sql.byte(start)
+    let i=start+1
+    let part=i
+    let out=""
+    while i<sql.len() {
+        let c=sql.byte(i)
+        if c==delim {
+            out.push(sql[part..i])
+            i+=1
+            if i==sql.len() || sql.byte(i)!=delim { return .Some((out,i)) }
+            out.push(sql[i..i+1])
+            i+=1
+            part=i
+        } else if c==92 && delim!=96 {
+            out.push(sql[part..i])
+            i+=1
+            if i==sql.len() { return .None }
+            match sql.byte(i) {
+                48 => out.push("\u{0}")
+                110 => out.push("\n")
+                114 => out.push("\r")
+                116 => out.push("\t")
+                37 | 95 => out.push(sql[i-1..i+1])
+                34 | 39 | 92 => out.push(sql[i..i+1])
+                _ => { part=i; continue }
+            }
+            i+=1
+            part=i
+        } else { i+=1 }
+    }
+    .None
+}
+
+priv fn sql_name(c: u8) -> bool { c==95 || c==36 || std.text.is_ascii_alnum(c) || c>=128 }
+
+pub fn plugin_sql(source: str, sqlite: bool) -> Option<PluginSQL> {
+    let sql=source.trim()
+    if sql.is_empty() || sql.len()>16777216 || sql.contains("\u{0}") { return .None }
+    let result=PluginSQL {}
+    let i: u64=0
+    let depth: u64=0
+    let gap=false
+    while i<sql.len() {
+        let c=sql.byte(i)
+        if std.text.is_ascii_space(c) { gap=true; i+=1; continue }
+        if c==35 || (c==45 && i+2<sql.len() && sql.byte(i+1)==45 && std.text.is_ascii_space(sql.byte(i+2))) {
+            i=sql.find_from("\n",i) ?? sql.len()
+            gap=true
+            continue
+        }
+        if c==47 && i+1<sql.len() && sql.byte(i+1)==42 {
+            let end=sql.find_from("*/",i+2) ?? return .None
+            i=end+2
+            gap=true
+            continue
+        }
+        if c==59 {
+            if !sql[i+1..sql.len()].trim().is_empty() { return .None }
+            break
+        }
+        if gap && !result.statement.is_empty() { result.statement.push(" ") }
+        gap=false
+        if c==39 || c==34 || c==96 {
+            let (literal,end)=literal_value(sql,i) ?? return .None
+            if c==96 {
+                if literal.contains("?") { return .None }
+                result.statement.push(sql[i..end])
+            } else {
+                result.statement.push("?")
+                result.bindings.push(literal)
+            }
+            i=end
+            continue
+        }
+        if c==63 { return .None }
+        if sql_name(c) {
+            let first=i
+            while i<sql.len() && sql_name(sql.byte(i)) { i+=1 }
+            let word=sql[first..i]
+            if result.command.is_empty() {
+                result.command=std.text.upper(word)
+                result.statement.push(result.command)
+            } else if depth==0 && word.eq_ignore_ascii_case("SQL_CALC_FOUND_ROWS") && result.command=="SELECT" {
+                result.calculate=true
+            } else {
+                if depth==0 && result.calculate && word.eq_ignore_ascii_case("LIMIT") {
+                    result.count_query=result.statement.trim().clone()
+                    result.count_params=result.bindings.len()
+                }
+                if sqlite && word.eq_ignore_ascii_case("RAND") && i<sql.len() && sql.byte(i)==40 { result.statement.push("RANDOM") }
+                else { result.statement.push(word) }
+            }
+            continue
+        }
+        if c==40 { depth+=1 }
+        if c==41 { if depth==0 { return .None }; depth-=1 }
+        result.statement.push(sql[i..i+1])
+        i+=1
+    }
+    if result.command.is_empty() || depth!=0 { return .None }
+    .Some(result)
+}
+
+test "prepared plugin expressions separate bound text from identifiers, operators and pagination" {
+    let tpl="SELECT SQL_CALC_FOUND_ROWS name FROM %i WHERE label='%s' AND score>=%.2f LIMIT %d"
+    let prepared=sql_prepare(tpl,arr([text("journal_notes"),text("Anne's ?; \\ data"),real(4.25),uint(3)])) ?? fail DbError.Parameters
+    let compiled=plugin_sql(prepared,true) ?? fail DbError.Parameters
+    assert compiled.command=="SELECT" && compiled.calculate
+    assert compiled.bindings==["Anne's ?; \\ data"]
+    assert compiled.statement.ends_with("WHERE label=? AND score>=4.25 LIMIT 3")
+    assert compiled.count_query.ends_with("score>=4.25")
+    assert plugin_sql("SELECT 1; SELECT 2",false).is_none()
+    assert sql_prepare("%s %d",arr([uint(3)])).is_none()
+}
+
+priv fn write_columns(data: Val, format: Val, condition: bool) -> Option<(Vec<str>,Vec<str>)> {
+    let columns: Vec<str>=[]
+    let values: Vec<str>=[]
+    let specs=format.php_array()
+    for i in 0..data.keys.len() {
+        let key=data.keys[i]
+        if !identifier(key) { return .None }
+        let v=data.at(i)
+        let code=if specs.items.is_empty() { "%s" } else if i<specs.items.len() { specs.at(i).data } else { specs.at(0).data }
+        if code!="%s" && code!="%d" && code!="%f" { return .None }
+        let quoted=if v.kind is .Null { "NULL" } else { sql_prepare(code,arr([v.clone()])) ?? return .None }
+        let op=if v.kind is .Null && condition { " IS " } else { "=" }
+        columns.push("`$key`")
+        values.push(if condition { "`$key`$op$quoted" } else { quoted.clone() })
+    }
+    if columns.is_empty() { return .None }
+    .Some((columns,values))
+}
+
+pub fn plugin_write_statement(command: str, args: Val) -> Option<str> needs { Db } {
+    let table=args.at(0).php_string()
+    if !identifier(table) || !table.starts_with(Db.prefix()) { return .None }
+    let data=args.at(1)
+    if command=="insert" || command=="replace" {
+        let (columns,values)=write_columns(data,args.at(2),false) ?? return .None
+        return .Some("${std.text.upper(command)} INTO `$table` (${std.text.join(columns,",")}) VALUES (${std.text.join(values,",")})")
+    }
+    let update=command=="update"
+    let where_data=if update { args.at(2) } else { data.clone() }
+    let where_format=args.at(if update { 4 } else { 2 })
+    let (_,conditions)=write_columns(where_data,where_format,true) ?? return .None
+    let clause=std.text.join(conditions," AND ")
+    if !update { return .Some("DELETE FROM `$table` WHERE $clause") }
+    let (cols,values)=write_columns(data,args.at(3),false) ?? return .None
+    let changes: Vec<str>=[]
+    for i in 0..cols.len() { changes.push("${cols[i]}=${values[i]}") }
+    .Some("UPDATE `$table` SET ${std.text.join(changes,",")} WHERE $clause")
+}
