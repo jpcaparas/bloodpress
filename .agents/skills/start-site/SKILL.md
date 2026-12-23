@@ -12,8 +12,9 @@ If that port is occupied, `BP_PORT=8090 make demo` uses port 8090.
 
 Open a journal entry and a page, then search for a word from the entry.
 Follow the Bloodpress footer link to the desk. Sign in as `editor` using
-the password printed on first start. Check recent edits, open the drafts
-filter and sign out.
+the password printed on first start. Start a new post, add a heading and a
+paragraph, then save a draft. Open the drafts filter to find it again.
+Publish it, use the view link to check the result and sign out.
 
 Ctrl+C stops the server. The next launch reuses `data/demo.sqlite`. Set
 BP_DEMO_DB to a different, unused file to start another journal without

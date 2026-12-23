@@ -134,6 +134,7 @@ pub fn admin_page(site: Site, req: Request) -> http.Response needs { Db } fails 
     match req.path {
         "/wp-admin" | "/wp-admin/" | "/wp-admin/index.php" => dashboard(site,req)?
         "/wp-admin/edit.php" => admin_entries(site,req)?
+        "/wp-admin/post.php" | "/wp-admin/post-new.php" => editor_page(site,req)?
         _ => html(404,"This admin page is unavailable.")
     }
 }

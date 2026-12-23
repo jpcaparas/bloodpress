@@ -48,9 +48,16 @@ is still unverified.
   and search. Logout revokes the stored session. REST cookie requests use
   `X-WP-Nonce`. Other login methods and account recovery are pending.
 - REST posts, pages, navigation, comments, users, terms and search support public reads, field selection, filtering,
-  paging, headers and common input errors. Basic embedding works. Schema
-  discovery and authenticated writes are still in progress. The route registry
+  paging, headers and common input errors. Basic embedding works. Posts and
+  pages have authenticated create, edit, trash, restore and permanent deletion,
+  revisions, autosaves and edit-context fields. Schema discovery, validation
+  and authenticated responses still have gaps. The route registry
   advertises methods separately from which handlers are complete.
+- The block editor saves drafts and publishes posts and pages through REST.
+  It edits paragraphs, headings, quotes, simple lists, images by URL, code,
+  dividers and HTML. Source view preserves unfamiliar blocks for manual
+  editing. Simple formatting, ordering, version loading, status, excerpt and
+  taxonomy selection are available. Scheduled publication still needs cron.
 - Site settings, published posts and pages, simple search, dated permalinks,
   ID redirects, basic nested blocks and excerpts render through Folio.
 - `make test` includes a SQLite restart and read-only test. `make parity`
@@ -61,7 +68,7 @@ is still unverified.
 
 ## Next
 
-Authenticated content writes, the editor, more REST resources and schemas,
-then interpreted PHP plugins and themes. Public rewrites, block rendering,
+Interpreted PHP plugins and themes, more admin screens, REST resources,
+authenticated mutations, validation and schema parity. Public rewrites, block rendering,
 feeds, XML-RPC, imports, multisite and site operations remain incomplete.
 Use local development data. The toolchain's crypto and TLS are pre-alpha.

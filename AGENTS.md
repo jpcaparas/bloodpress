@@ -36,7 +36,8 @@ control, and run the binary from the repository root so it can find assets.
 - `src/rest/` holds route definitions, input validation and resource handlers.
   Check permissions on every action. The registry alone only advertises a route.
 - `src/admin/` serves the desk using `assets/desk.css` and `assets/desk.js`.
-  The original logo, marks and tab icon live under `assets/brand/`.
+  The editor keeps its block codec in `assets/block-codec.js` and its controls
+  in `assets/editor.js`. The logo, marks and tab icon live under `assets/brand/`.
 - `parity/` is an independent Blood package. Keep its HTTP client, cases and
   comparison logic out of the server package. `parity/PARITY.md` is run output.
 - `package.blood`, `workspace.blood` and `package.lock` describe dependencies.

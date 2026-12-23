@@ -1,0 +1,88 @@
+namespace bloodpress
+
+priv fn select_terms(post: Post, selected: Val, site: Site, taxonomy: str) -> str needs { Db } fails { DbError } {
+    let t = Db.prefix()
+    let rows = query("SELECT tm.term_id,tm.name FROM ${t}terms tm JOIN ${t}term_taxonomy tt ON tt.term_id=tm.term_id WHERE tt.taxonomy=? ORDER BY tm.name LIMIT 500", [taxonomy.clone()])?
+    if rows.is_empty() { return "" }
+    let categories = taxonomy == "category"
+    let label = if categories { "Categories" } else { "Tags" }
+    let name = if categories { "categories" } else { "tags" }
+    let out = "<fieldset><legend>$label</legend><div class=\"term-choices\">"
+    for row in rows {
+        let id = number(row[0])
+        let on = selected.has_id(id) || (post.id == 0 && categories && id == number(site.option("default_category")))
+        let attr = if on { " checked" } else { "" }
+        out.push("<label><input type=\"checkbox\" name=\"$name\" value=\"$id\"$attr>${esc(row[1])}</label>")
+    }
+    out.push("</div></fieldset>")
+    out
+}
+
+priv fn properties(p: Post, info: PostInfo, site: Site, req: Request) -> str needs { Db } fails { DbError } {
+    let out = "<aside class=\"inspector\" id=\"properties\"><h2>Details</h2>"
+    out.push("<label>URL slug<input name=\"slug\" placeholder=\"From the title\" value=\"${esc(p.slug)}\"></label>")
+    out.push("<label>Excerpt<textarea name=\"excerpt\" rows=\"4\" placeholder=\"A short introduction\">${esc(p.excerpt)}</textarea></label>")
+    if p.kind == "post" {
+        out.push(select_terms(p,info.categories,site,"category")?)
+        out.push(select_terms(p,info.tags,site,"post_tag")?)
+        if req.can("edit_others_posts") {
+            let active = (unserialize(site.option("sticky_posts")) ?? array()).has_id(p.id)
+            let attr = if active { " checked" } else { "" }
+            out.push("<label class=\"choice\"><input type=\"checkbox\" name=\"sticky\"$attr>Pin to the front page</label>")
+        }
+    } else {
+        let pages = Selection { where_sql: "p.post_type='page' AND p.post_status='publish' AND p.ID!=${p.id}", limit: 500, order: "p.post_title" }
+        out.push("<label>Parent page<select name=\"parent\"><option value=\"0\">No parent</option>")
+        for page in pages.posts()? {
+            let attr = if page.id == p.parent { " selected" } else { "" }
+            out.push("<option value=\"${page.id}\"$attr>${esc(page.title)}</option>")
+        }
+        out.push("</select></label><label>Order<input type=\"number\" name=\"menu_order\" value=\"${p.menu_order}\"></label>")
+    }
+    let attr = if p.comments == "open" { " checked" } else { "" }
+    out.push("<label class=\"choice\"><input type=\"checkbox\" name=\"comments\"$attr>Accept comments</label>")
+    out.push("<details><summary>Visibility and timing</summary><label>Visibility<select name=\"visibility\">")
+    for (value,label) in [("publish","Public"),("private","Private"),("pending","Send for review"),("future","Schedule")] {
+        let selected = if p.status == value { " selected" } else { "" }
+        out.push("<option value=\"$value\"$selected>$label</option>")
+    }
+    out.push("</select></label><label>Publish date<input name=\"date\" type=\"datetime-local\" value=\"${esc(p.date.replace(" ","T"))}\" step=\"1\"></label>")
+    out.push("<label>Reader password<input type=\"password\" autocomplete=\"off\" name=\"password\" value=\"${esc(p.password)}\"></label></details>")
+    out.push("<details data-history><summary>Version history</summary><div id=\"revisions\"></div></details>")
+    if req.can_post("delete",p) {
+        let label = if p.status == "trash" { "Delete permanently" } else { "Move to trash" }
+        out.push("<button class=\"text-action danger\" id=\"trash\" type=\"button\">$label</button>")
+    }
+    out.push("</aside>")
+    out
+}
+
+pub fn editor_page(site: Site, req: Request) -> http.Response needs { Db } fails { DbError } {
+    let creating = req.path == "/wp-admin/post-new.php"
+    let kind = if req.get("post_type") == "page" { "page" } else { "post" }
+    let p = if creating { new_post(site,kind,req.user_id,req.now) }
+        else { get_post(number(req.get("post")))? ?? return html(404,"That entry is missing.") }
+    if !(p.kind == "post" || p.kind == "page") { return html(404,"This editor cannot open that content type.") }
+    if !req.can_post("edit",p) { return html(403,"You can’t change this entry.") }
+    let noun = "${p.kind}s"
+    let label = if creating { "New ${p.kind}" } else { "Edit ${p.kind}" }
+    let out = desk_start(site,req,noun,label)?
+    let info = if creating { PostInfo {} } else { post_info([p.clone()])?[0].clone() }
+    let state = obj([("id",uint(p.id)),("type",text(p.kind)),("status",text(p.status)),("source",text(p.content)),
+        ("link",text(p.link(site))),("base",text("${site.base}/wp-admin")),("canPublish",boolean(req.can("publish_$noun")))])
+    out.push("<link rel=\"stylesheet\" href=\"/bp-assets/editor.css\"><script src=\"/bp-assets/block-codec.js\" defer></script><script src=\"/bp-assets/editor.js\" defer></script>")
+    out.push("<form id=\"editor\"><textarea id=\"initial\" hidden>${esc(state.json())}</textarea><div class=\"editbar\">")
+    out.push("<a href=\"${esc(site.base)}/wp-admin/edit.php?post_type=${p.kind}\" class=\"back\">${icon("left")} ${if p.kind == "page" { "Pages" } else { "Posts" }}</a>")
+    out.push("<span id=\"save-state\" role=\"status\" aria-live=\"polite\"></span><div class=\"controls\">")
+    out.push("<a class=\"link\" id=\"view-entry\" target=\"_blank\" rel=\"noopener\" hidden>View ${icon("open")}</a>")
+    out.push("<button type=\"button\" id=\"toggle-mode\" class=\"button\">Source</button><button type=\"button\" id=\"toggle-details\" class=\"button\" aria-label=\"Show details\" aria-controls=\"properties\">${icon("settings")}</button>")
+    out.push("<button type=\"button\" class=\"button\" id=\"draft\">Save draft</button><button type=\"submit\" id=\"publish\" class=\"button primary\">Publish</button></div></div>")
+    out.push("<p class=\"alert\" id=\"error\" role=\"alert\" hidden></p><div class=\"editor-layout\"><article class=\"sheet\"><span class=\"kicker\">$label</span>")
+    out.push("<textarea id=\"title\" aria-label=\"Title\" rows=\"1\" placeholder=\"Title\">${esc(p.title)}</textarea><div id=\"blocks\"></div>")
+    out.push("<textarea id=\"source\" aria-label=\"Block source\" spellcheck=\"false\" hidden></textarea>")
+    out.push("<div id=\"inserter\"><button class=\"button\" type=\"button\" id=\"insert\" aria-expanded=\"false\" aria-controls=\"block-types\">${icon("plus")} Add block</button>")
+    out.push("<div id=\"block-types\" hidden></div></div><p id=\"word-count\"></p></article>")
+    out.push(properties(p,info,site,req)?)
+    out.push("</div><noscript>Enable JavaScript to use the block editor.</noscript></form>")
+    desk_finish(out)
+}

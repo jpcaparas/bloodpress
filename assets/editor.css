@@ -1,0 +1,102 @@
+.desk:has(#editor) .work {background:white; min-height:100vh}
+.desk:has(#editor) .workspace {max-width:none; margin:0; padding:0}
+.desk:has(#editor) .bar {min-height:58px}
+.editbar,.controls {display:flex; align-items:center; gap:10px}
+.editbar {
+  position:sticky; top:0; padding:14px clamp(18px,3vw,52px); z-index:3;
+  border-bottom:1px solid var(--rule); background:var(--paper);
+}
+.editbar .back {margin-right:auto}
+#save-state {font-size:.84rem; color:var(--muted); margin-right:12px}
+.controls .button {font-size:.89rem; padding:8px 14px; min-height:38px}
+.controls .link {margin-right:12px; font-size:.88rem}
+.controls #toggle-details {padding:8px}
+#toggle-details[aria-expanded=true] {color:var(--red); background:var(--blush); border-color:#edc4bf}
+.editor-layout {display:grid; grid-template-columns:minmax(0,1fr); min-height:calc(100svh - 126px)}
+.show-details .editor-layout {grid-template-columns:minmax(0,1fr) clamp(260px,23vw,340px)}
+.inspector {
+  display:none; background:var(--paper); border-left:1px solid var(--rule); padding:30px 25px;
+  font-size:.91rem; overflow-wrap:anywhere;
+}
+.show-details .inspector {display:block}
+.inspector h2 {font-size:1.12rem}
+.inspector > label,.inspector fieldset,.inspector details,.inspector details label {display:block; margin:22px 0; font-weight:600}
+.inspector textarea,.inspector select,.inspector input:not([type=checkbox]) {margin-top:7px; font-weight:400; font-size:.94rem; padding:.56em .7em}
+.inspector textarea {resize:vertical}
+.inspector fieldset {border:none; padding:0; min-width:0}
+.inspector legend {padding:0; margin-bottom:7px}
+.term-choices {max-height:200px; overflow:auto}
+.term-choices label,.inspector .choice {display:flex; align-items:center; gap:9px; font-weight:450}
+.term-choices label {padding:4px 0}
+.inspector input[type=checkbox] {flex:none}
+.inspector details {border-top:1px solid var(--rule); padding-top:16px}
+.inspector summary {cursor:pointer}
+.danger {color:var(--red); font-weight:580}
+.danger:hover {text-decoration:underline}
+#revisions {font-weight:400; margin-top:12px; font-size:.85rem}
+#revisions button {display:block; padding:9px 0; text-align:left; color:var(--muted)}
+#revisions strong {display:block; color:var(--ink)}
+#revisions button:hover strong {color:var(--red)}
+.sheet {align-self:start; width:min(100%,810px); margin:0 auto; padding:clamp(40px,5vw,84px) clamp(28px,5vw,85px) 140px}
+.sheet .kicker {display:block}
+.sheet #title {
+  min-height:66px; padding:0; border:none; box-shadow:none; resize:none; overflow:hidden;
+  font:normal clamp(2.5rem,3.5vw,3.6rem)/1.13 Georgia,serif; letter-spacing:-.035em;
+}
+.sheet #title::placeholder,.prose:empty::before {color:#a3908e}
+#blocks {margin-top:25px}
+.block {position:relative; padding:10px 0; margin:5px 0; outline:1px solid transparent; outline-offset:10px; border-radius:2px}
+.block:focus-within {outline-color:#ebd0cb; z-index:2}
+.block-tools {
+  position:absolute; left:-11px; bottom:calc(100% + 9px); max-width:calc(100% + 22px); padding:3px;
+  visibility:hidden; display:flex; align-items:center; gap:1px; background:white; color:var(--ink);
+  border:1px solid #e2cac3; box-shadow:0 3px 10px #3811140b; border-radius:7px;
+  font:550 13px/1 system-ui,sans-serif;
+}
+.block:focus-within .block-tools,.block-tools:hover {visibility:visible}
+.block-tools select {border:none; font-weight:550; width:105px; padding:6px; font-size:13px}
+.block-tools span {padding:4px 8px}
+.block-tools button {width:33px; min-width:26px; height:32px; padding:4px; border-radius:4px; font-size:16px}
+.block-tools button:hover {background:var(--blush); color:var(--red)}
+.block-tools button:disabled {cursor:default; opacity:.3}
+.inline-strong {font-weight:740}
+.inline-em {font:italic 600 19px Georgia,serif!important}
+.block .prose {font:normal 1.28rem/1.65 Georgia,serif; white-space:pre-wrap; overflow-wrap:anywhere; min-height:1.65em; outline:none; cursor:text}
+.prose:empty::before {content:attr(data-placeholder); pointer-events:none}
+.prose a {color:var(--red); text-decoration:underline}
+.block.heading .prose {font-size:1.95rem; letter-spacing:-.025em; line-height:1.25; min-height:1.2em}
+.block.quote {padding-left:21px; border-left:3px solid var(--red)}
+.quote .prose {font-size:1.53rem; font-style:italic; line-height:1.4}
+.sheet textarea:not(#title),.sheet input {font:14px/1.6 ui-monospace,monospace}
+.block textarea,.sheet #source {resize:vertical; min-height:90px; background:var(--paper); border-color:var(--rule)}
+.sheet #source {margin-top:22px; min-height:280px}
+.block.list textarea {font:1.2rem/1.6 Georgia,serif; min-height:75px}
+.block hr {border:0; border-top:2px solid var(--ink); max-width:120px; padding:8px; cursor:pointer}
+.image-entry {display:grid; gap:9px}
+.image-entry img {display:block; max-width:100%; max-height:480px; object-fit:contain; margin:auto}
+#inserter {margin-top:28px}
+#insert {display:inline-flex; border-style:dashed; border-color:#cbb7b6; color:var(--muted); font-size:.88rem}
+#insert:hover {background:var(--bone); color:var(--red)}
+#block-types {display:grid; grid-template-columns:repeat(auto-fit,minmax(100px,1fr)); margin-top:10px; padding:9px; border:1px solid var(--rule); border-radius:8px}
+#block-types button {padding:11px 5px; font-size:.93rem; border-radius:5px}
+#block-types button:hover {background:var(--blush)}
+#word-count {font-size:.84rem; color:var(--muted); margin-top:38px; border-top:1px solid var(--rule); padding-top:16px}
+#error {margin-inline:22px}
+@media(max-width:1060px) {
+  .show-details .editor-layout {grid-template-columns:minmax(0,1fr)}
+  .show-details .inspector {position:fixed; z-index:3; top:126px; right:0; bottom:0; width:min(350px,95vw); overflow-y:auto; box-shadow:-10px 10px 25px #26050e14}
+  .editbar {position:relative}
+}
+@media(max-width:650px) {
+  .editbar {flex-wrap:wrap; padding:12px 17px; gap:8px}
+  .controls {width:100%; gap:6px; flex-wrap:wrap}
+  .controls .button {font-size:.84rem; padding:8px 9px}
+  .controls .link {margin-right:0}
+  .show-details .inspector {top:154px}
+  .sheet {padding:38px 22px 100px}
+  .sheet #title {min-height:50px}
+  .block-tools button {width:31px}
+  .block-tools select {width:98px}
+  .block .prose {font-size:1.2rem}
+  .block.heading .prose {font-size:1.6rem}
+}
