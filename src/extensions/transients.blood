@@ -1,0 +1,119 @@
+namespace bloodpress
+
+pub fn Machine.network_option(mut vm: Machine, name: str, args: Val) -> Val needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+    let network=name.contains("network")
+    let start=if network { 1u64 } else { 0u64 }
+    let id=if network && args.at(0).truth() { args.at(0) } else { uint(1) }
+    let key=args.at(start)
+    let supplied=args.at(start+1)
+    let base=name.split("_")[0].clone()
+    let target="${base}_option"
+    if base=="get" {
+        let fallback=if args.items.len()>start+1 { supplied.clone() } else { boolean(false) }
+        let pre=vm.apply("pre_site_option_${key.data}",arr([boolean(false),key.clone(),id.clone(),fallback.clone()]),true)?
+        if !(pre.kind is .Bool) || pre.truth() { return pre }
+        let value=vm.options_api(target,arr([key.clone(),fallback]))?
+        return vm.apply("site_option_${key.data}",arr([value,key,id]),true)?
+    }
+    let old=vm.options_api("get_option",arr([key.clone()]))?
+    let value=if base=="update" { vm.apply("pre_update_site_option_${key.data}",arr([supplied,old.clone(),key.clone(),id.clone()]),true)? }
+        else if base=="add" { vm.apply("pre_add_site_option_${key.data}",arr([supplied,key.clone(),id.clone()]),true)? } else { null() }
+    let changed=vm.options_api(target,arr([key.clone(),value.clone()]))?
+    if changed.truth() {
+        let event="${base}_site_option"
+        let fields=arr([key.clone()])
+        if base=="update" { fields.push(old) }
+        if base!="delete" { fields.push(value) }
+        fields.push(id)
+        let _=vm.apply("${event}_${key.data}",fields,false)?
+        let _=vm.apply(event,fields,false)?
+    }
+    changed
+}
+
+pub fn Machine.transient_api(mut vm: Machine, name: str, args: Val) -> Option<Val> needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+    match name {
+        "get_site_option" | "update_site_option" | "add_site_option" | "delete_site_option" |
+        "get_network_option" | "update_network_option" | "add_network_option" | "delete_network_option" =>
+            return .Some(vm.network_option(name,args)?)
+        "get_transient" | "set_transient" | "delete_transient" | "get_site_transient" | "set_site_transient" | "delete_site_transient" => ()
+        "wp_load_alloptions" => {
+            let records=query("SELECT option_name,option_value FROM ${Db.prefix()}options WHERE autoload IN ('yes','on','auto','auto-on')",[]) ?? fail vm.error("Could not load site options")
+            let all=array()
+            for row in records { all.put(row[0],text(row[1])) }
+            return .Some(vm.apply("alloptions",arr([all]),true)?)
+        }
+        _ => return .None
+    }
+    let key=args.at(0).php_string()
+    let site=name.contains("site")
+    let group=if site { "site_transient" } else { "transient" }
+    let field=text("_${group}_$key")
+    let timeout=text("_${group}_timeout_$key")
+    let now=unix_now()
+    if key.is_empty() { return .Some(boolean(false)) }
+    if name.starts_with("get") {
+        let pre=vm.apply("pre_${group}_$key",arr([boolean(false),text(key)]),true)?
+        if !(pre.kind is .Bool) || pre.truth() { return .Some(pre) }
+        let until=vm.options_api("get_option",arr([timeout.clone()]))?
+        let value=if until.truth() && number(until.data)<now {
+            let _=vm.options_api("delete_option",arr([field]))?
+            let _=vm.options_api("delete_option",arr([timeout]))?
+            boolean(false)
+        } else { vm.options_api("get_option",arr([field]))? }
+        return .Some(vm.apply("${group}_$key",arr([value,text(key)]),true)?)
+    }
+    if name.starts_with("delete") {
+        let _=vm.apply("delete_${group}_$key",arr([text(key)]),false)?
+        let deleted=vm.options_api("delete_option",arr([field]))?
+        let _=vm.options_api("delete_option",arr([timeout]))?
+        if deleted.truth() { let _=vm.apply("deleted_$group",arr([text(key)]),false)? }
+        return .Some(deleted)
+    }
+    let ttl=integer(args.at(2).int())
+    let value=vm.apply("pre_set_${group}_$key",arr([args.at(1),ttl.clone(),text(key)]),true)?
+    ttl=vm.apply("expiration_of_${group}_$key",arr([ttl,value.clone(),text(key)]),true)?
+    let extended=if ttl.int()!=0 {
+        let expires=now.to_i64().checked_add(ttl.int()) ?? return .Some(boolean(false))
+        vm.options_api("update_option",arr([timeout,integer(expires),boolean(false)]))?
+    } else {
+        vm.options_api("delete_option",arr([timeout]))?
+    }
+    let stored=vm.options_api("update_option",arr([field,value.clone(),boolean(ttl.int()==0)]))?
+    if stored.truth() || extended.truth() {
+        let _=vm.apply("set_${group}_$key",arr([value.clone(),ttl.clone(),text(key)]),false)?
+        let _=vm.apply("set_$group",arr([text(key),value,ttl]),false)?
+        return .Some(boolean(true))
+    }
+    .Some(boolean(false))
+}
+
+test "Site options and expiring values use independent serialized database records" {
+    provide { std.sys.Host } {
+        let tmp=std.r#test.TempDir.with_prefix("bp-transient")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let cfg=Config {sqlite:"${tmp.path()}/site.sqlite",writable:true,demo_password:"fixture",url:"http://options.test"}
+        prepare_demo(cfg)?
+        provide { SQLite(cfg) } {
+            let vm=Machine.for_site(Site.load(cfg)?,Request {},cfg)
+            let result=vm.run_source(r#"<?php
+                add_site_option('items',['a']);
+                update_network_option(1,'items',['b']);
+                set_site_transient('items',['c'],180);
+                set_transient('items','past',-5);
+                return [get_site_option('items'),get_transient('items'),get_site_transient('items')];
+            "#,"options.php")?
+            assert result.json()==r#"[["b"],false,["c"]]"#
+            assert scalar("SELECT autoload FROM wp_options WHERE option_name='_site_transient_items'",[])?=="off"
+            assert scalar("SELECT COUNT(*) FROM wp_options WHERE option_name IN ('_transient_timeout_items','_transient_items')",[])?=="0"
+        }
+        provide { SQLite(cfg) } {
+            let vm=Machine.for_site(Site.load(cfg)?,Request {},cfg)
+            let result=vm.run_source(r#"<?php
+                $before=get_site_transient('items');
+                return [$before,delete_site_transient('items'),get_site_transient('items'),delete_site_option('items'),get_option('items')];
+            "#,"next.php")?
+            assert result.json()==r#"[["c"],true,false,true,false]"#
+        }
+    }
+}

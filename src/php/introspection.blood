@@ -10,6 +10,10 @@ pub fn native_class(name: str) -> bool {
 /// Keep in sync with the native PHP and site dispatchers.
 pub fn intrinsic(name: str) -> bool {
     match name {
+        "update_site_option" | "add_site_option" | "delete_site_option" | "get_network_option" => true
+        "update_network_option" | "add_network_option" | "delete_network_option" | "get_transient" => true
+        "set_transient" | "delete_transient" | "get_site_transient" | "set_site_transient" => true
+        "delete_site_transient" | "wp_load_alloptions" => true
         "get_role" | "wp_roles" | "get_editable_roles" | "add_role" => true
         "remove_role" | "user_can" | "translate_user_role" => true
         "add_menu_page" | "add_submenu_page" | "add_dashboard_page" | "add_options_page" => true

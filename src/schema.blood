@@ -38,11 +38,19 @@ pub fn create_tables() needs { Db } fails { DbError } {
 }
 
 pub fn put_option(key: str, value: str) needs { Db } fails { DbError } {
+    store_option(key,value,"")?
+}
+
+pub fn store_option(key: str, value: str, autoload: str) needs { Db } fails { DbError } {
     let table = "${Db.prefix()}options"
-    let insert = "INSERT INTO $table (option_name,option_value,autoload) VALUES (?,?,'yes')"
+    let insert = "INSERT INTO $table (option_name,option_value,autoload) VALUES (?,?,?)"
     let conflict = if Db.sqlite() { " ON CONFLICT(option_name) DO UPDATE SET option_value=excluded.option_value" }
         else { " ON DUPLICATE KEY UPDATE option_value=VALUES(option_value)" }
-    let _ = Db.query("$insert$conflict", [key.clone(),value.clone()])?
+    if !autoload.is_empty() {
+        conflict.push(if Db.sqlite() { ",autoload=excluded.autoload" } else { ",autoload=VALUES(autoload)" })
+    }
+    let flag=if autoload.is_empty() { "yes" } else { autoload.clone() }
+    let _ = Db.query("$insert$conflict", [key.clone(),value.clone(),flag])?
 }
 
 pub fn sql_date(ns: i64) -> str {

@@ -55,7 +55,9 @@ pub fn Machine.options_api(mut vm: Machine, name: str, args: Val) -> Val needs {
     let args_for_hook = if add { arr([text(key),value.clone()]) } else { arr([text(key),old.clone(),value.clone()]) }
     let _ = vm.apply(hook,args_for_hook,false)?
     let raw = maybe_encode(value)
-    put_option(key,raw) ?? fail vm.error("Could not save option")
+    let autoload=args.at(if name=="add_option" { 3 } else { 2 })
+    let automatic=if autoload.kind is .Null { "" } else if !autoload.truth() || autoload.data=="no" || autoload.data=="off" { "off" } else { "on" }
+    store_option(key,raw,automatic) ?? fail vm.error("Could not save option")
     vm.site.options.insert(key.clone(),raw.clone())
     if key == "blogname" { vm.site.name = raw.clone() }
     let after = if add { args_for_hook.clone() } else { arr([old.clone(),value,text(key)]) }
