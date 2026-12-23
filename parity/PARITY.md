@@ -1,6 +1,6 @@
 # Bloodpress parity
 
-**438 passed, 7 failed** across 445 paired requests.
+**459 passed, 2 failed** across 461 paired requests.
 
 Both servers receive the same method, path, query, supplied headers and body. Redirects stay visible. Each row compares status, Content-Type and Location. Transport ends there. Title compares the HTML title, with a content marker when indicated. Exact compares the UTF-8 body. Feed headers include Last-Modified, ETag and Link. Conditional requests reuse the reference validators. REST checks Allow, pagination, robots, nosniff, Link, Vary and CORS headers. JSON compares the entire decoded body, including error messages, ignoring object order. HEAD checks for empty bodies. Differences show reference first and the first divergent JSON path where applicable.
 
@@ -152,9 +152,9 @@ These rows are a sample. They do not certify complete route or schema coverage, 
 | pass | `GET /?rest_route=/oembed/1.0/embed&format=xml` | exact |  |
 | pass | `GET /?rest_route=/oembed/1.0/embed&format=xml&url=not-an-entry` | exact |  |
 | pass | `GET /?rest_route=/oembed/1.0` | REST JSON |  |
-| FAIL | `GET /wp-json/` | REST JSON | body.routes./wp/v2/posts.endpoints[0].args.context.description missing |
+| FAIL | `GET /wp-json/` | REST JSON | body.routes./wp/v2/posts/(?P<parent>[\d]+)/revisions.endpoints[0].args.parent.description missing |
 | pass | `GET /?rest_route=/wp/v2/posts` | REST JSON |  |
-| FAIL | `GET /wp-json/wp/v2` | REST JSON | body.routes./wp/v2/posts.endpoints[0].args.context.description missing |
+| FAIL | `GET /wp-json/wp/v2` | REST JSON | body.routes./wp/v2/posts/(?P<parent>[\d]+)/revisions.endpoints[0].args.parent.description missing |
 | pass | `GET /wp-json/missing/v1/route` | REST JSON |  |
 | pass | `GET /wp-json/oembed/1.0/embed` | REST JSON |  |
 | pass | `GET /wp-json/wp-abilities/v1` | REST JSON |  |
@@ -382,11 +382,27 @@ These rows are a sample. They do not certify complete route or schema coverage, 
 | pass | `POST /wp-json/batch/v1 {"requests":[{"path":"/wp/v2/posts/1?force=nothing","method":"DELETE"},{"path":"/wp/v2/posts/1","method":"PATCH","body":{"status":"bad"}},{"path":"/wp/v2/posts/1","method":"DELETE"},{"path":"/wp/v2/categories/1","method":"DELETE"}]}` | REST JSON |  |
 | pass | `POST /wp-json/batch/v1 {"requests":null}` | REST JSON |  |
 | pass | `POST /wp-json/batch/v1 {"requests":[],"validation":false}` | REST JSON |  |
-| FAIL | `OPTIONS /wp-json/wp/v2/posts` | REST JSON | body.endpoints[0].args.context.description missing |
-| FAIL | `OPTIONS /wp-json/wp/v2/posts/1` | REST JSON | body.endpoints[0].args.id.description missing |
-| FAIL | `OPTIONS /wp-json/wp/v2/pages` | REST JSON | body.endpoints[0].args.context.description missing |
-| FAIL | `OPTIONS /wp-json/wp/v2/comments` | REST JSON | body.endpoints[0].args.context.description missing |
-| FAIL | `OPTIONS /wp-json/wp/v2/users` | REST JSON | body.endpoints[0].args.context.description missing |
+| pass | `OPTIONS /wp-json/wp/v2/posts` | REST JSON |  |
+| pass | `OPTIONS /wp-json/wp/v2/posts/1` | REST JSON |  |
+| pass | `OPTIONS /wp-json/wp/v2/pages` | REST JSON |  |
+| pass | `OPTIONS /wp-json/wp/v2/pages/2` | REST JSON |  |
+| pass | `OPTIONS /wp-json/wp/v2/media` | REST JSON |  |
+| pass | `OPTIONS /wp-json/wp/v2/media/999` | REST JSON |  |
+| pass | `OPTIONS /wp-json/wp/v2/blocks` | REST JSON |  |
+| pass | `OPTIONS /wp-json/wp/v2/navigation` | REST JSON |  |
+| pass | `OPTIONS /wp-json/wp/v2/menu-items` | REST JSON |  |
+| pass | `OPTIONS /wp-json/wp/v2/users` | REST JSON |  |
+| pass | `OPTIONS /wp-json/wp/v2/users/me` | REST JSON |  |
+| pass | `OPTIONS /wp-json/wp/v2/users/1` | REST JSON |  |
+| pass | `OPTIONS /wp-json/wp/v2/comments` | REST JSON |  |
+| pass | `OPTIONS /wp-json/wp/v2/comments/1` | REST JSON |  |
+| pass | `OPTIONS /wp-json/wp/v2/categories` | REST JSON |  |
+| pass | `OPTIONS /wp-json/wp/v2/categories/1` | REST JSON |  |
+| pass | `OPTIONS /wp-json/wp/v2/tags` | REST JSON |  |
+| pass | `OPTIONS /wp-json/wp/v2/tags/1` | REST JSON |  |
+| pass | `OPTIONS /wp-json/wp/v2/wp_pattern_category` | REST JSON |  |
+| pass | `OPTIONS /wp-json/wp/v2/menus` | REST JSON |  |
+| pass | `OPTIONS /wp-json/wp/v2/search` | REST JSON |  |
 | pass | `OPTIONS /wp-json/wp/v2/settings` | REST JSON |  |
 | pass | `POST /wp-json/wp/v2/posts {}` | REST JSON |  |
 | pass | `POST /wp-json/wp/v2/pages {}` | REST JSON |  |
