@@ -5,7 +5,7 @@ pub fn maybe_decode(raw: str) -> Val {
 }
 
 pub fn maybe_encode(v: Val) -> str {
-    if v.kind is .Array | .Object || v.kind is .Text && unserialize(v.data).is_some() { return v.serialized() }
+    if v.kind is .Array | .Object | .Bytes || v.kind is .Text && unserialize(v.data).is_some() { return v.serialized() }
     v.php_string()
 }
 

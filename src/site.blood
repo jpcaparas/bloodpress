@@ -54,6 +54,10 @@ pub fn Site.local(site: Site, path: str) -> str {
 pub struct Request {
     path: str = "/"
     original_path: str = ""
+    accept: str = ""
+    content_type: str = ""
+    user_agent: str = ""
+    referer: str = ""
     query_string: str = ""
     params: Vec<(str, str)> = []
     method: http.Method = .Get
@@ -88,7 +92,9 @@ pub fn request(raw: http.Request, site: Site) -> Request fails { std.Malformed }
     let path = std.text.from_utf8_slice(raw.path())?
     let query_string = std.text.from_utf8_slice(raw.query())?
     let params = http.Form.parse(query_string)
-    let req = Request { path: site.local(path), original_path:path, query_string, params, method: raw.method(), origin: raw.header("Origin") ?? "" }
+    let req = Request { path: site.local(path), original_path:path, query_string, params, method: raw.method(),
+        origin: raw.header("Origin") ?? "", accept:raw.header("Accept") ?? "", content_type:raw.header("Content-Type") ?? "",
+        user_agent:raw.header("User-Agent") ?? "", referer:raw.header("Referer") ?? "" }
     if !raw.body_bytes().is_empty() {
         let header = raw.header("Content-Type") ?? ""
         let content = std.text.lower(header)

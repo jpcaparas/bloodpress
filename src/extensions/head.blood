@@ -22,6 +22,10 @@ priv fn Machine.print_asset(mut vm: Machine, group: str, handle: str, footer: bo
     if group == "scripts" && deferred && !footer && depth == 0 { return }
     vm.register_item("printed_$group",handle,boolean(true))
     for dep in item.at(1).items { vm.print_asset(group,dep.data,footer,depth+1)? }
+    if group=="scripts" && vm.data.has("translations") {
+        let messages=vm.script_messages(handle,item.at(0).data)
+        if !messages.is_empty() { vm.write(messages)? }
+    }
     vm.print_inline(group,handle,"before")?
     let url = item.at(0).data
     if url.is_empty() { vm.print_inline(group,handle,"after")?; return }

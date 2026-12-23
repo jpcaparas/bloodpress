@@ -1,0 +1,184 @@
+namespace bloodpress
+
+pub fn sanitize_key(input: str) -> str {
+    let out=""
+    for i in 0..input.len() {
+        let ch=std.text.ascii_lower(input.byte(i))
+        if ch>=97 && ch<=122 || std.text.is_ascii_digit(ch) || ch==45 || ch==95 { out.push(std.text.from_scalar(ch.to_u32())) }
+    }
+    out
+}
+
+pub fn normalized_path(input: str) -> str {
+    let path=input.replace("\\","/")
+    let start: u64=if path.starts_with("//") { 2 } else { 0 }
+    if (try path.find("://")) is .Ok(i) && !path[0..i].contains("/") { start=i+3 }
+    let out=path[0..start].clone()
+    if start==0 && path.len()>=2 && path.byte(1)==58 && path.byte(0)<128 {
+        out.push(std.text.from_scalar(std.text.ascii_upper(path.byte(0)).to_u32()))
+        start=1
+    }
+    let slash=false
+    for c in path[start..path.len()].chars() {
+        if c!=47 || !slash { out.push(std.text.from_scalar(c)) }
+        slash=c==47
+    }
+    out
+}
+
+priv fn absolute_path(input: str) -> bool {
+    let path=input.replace("\\","/")
+    if path.starts_with("/") { return true }
+    if path.len()>2 && path.byte(1)==58 && path.byte(2)==47 && std.text.is_ascii_alpha(path.byte(0)) { return true }
+    if (try path.find("://")) is .Ok(i) { return i>0 && !path[0..i].contains("/") }
+    false
+}
+
+pub fn Machine.environment_api(mut vm: Machine, name: str, args: Val) -> Option<Val> needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+    let result=match name {
+        "_doing_it_wrong" | "_deprecated_function" | "_deprecated_argument" | "_deprecated_file" | "_deprecated_hook" => {
+            let tag=std.text.strip_prefix(name,"_") ?? name.clone()
+            let fields=if name=="_doing_it_wrong" { args.clone() } else {
+                let data=arr([args.at(0),args.at(2),args.at(1)])
+                if args.items.len()>3 { data.push(args.at(3)) }
+                data
+            }
+            let _=vm.apply("${tag}_run",fields,false)?
+            if vm.constants.get("WP_DEBUG").truth() {
+                let notices=vm.data.get("diagnostics").php_array()
+                notices.push(arr([text(tag),fields]))
+                vm.data.put("diagnostics",notices)
+            }
+            null()
+        }
+        "wp_installing" => {
+            let previous=vm.data.get("installing").truth()
+            if !(args.at(0).kind is .Null) { vm.data.put("installing",boolean(args.at(0).truth())) }
+            boolean(previous)
+        }
+        "wp_get_environment_type" => {
+            let value=vm.constants.str_at("WP_ENVIRONMENT_TYPE")
+            text(match value {
+                "development" | "local" | "staging" | "production" => value.clone()
+                _ => "production"
+            })
+        }
+        "wp_get_development_mode" => text(vm.constants.str_at("WP_DEVELOPMENT_MODE"))
+        "wp_is_development_mode" => {
+            let mode=vm.constants.str_at("WP_DEVELOPMENT_MODE")
+            boolean(!mode.is_empty() && (mode=="all" || mode==args.at(0).data))
+        }
+        "get_current_blog_id" => {
+            let id=vm.get_var("blog_id")
+            uint(if id.truth() { number(id.data) } else { 1 })
+        }
+        "get_current_network_id" => uint(1)
+        "is_network_admin" => boolean(vm.req.admin() && vm.req.path.starts_with("/wp-admin/network/"))
+        "is_user_admin" => boolean(vm.req.admin() && vm.req.path.starts_with("/wp-admin/user/"))
+        "is_blog_admin" => boolean(vm.req.admin() && !vm.req.path.starts_with("/wp-admin/network/") && !vm.req.path.starts_with("/wp-admin/user/"))
+        "is_plugin_active_for_network" => boolean(vm.constants.get("MULTISITE").truth() && vm.site.option("active_sitewide_plugins").contains(args.at(0).data))
+        "wp_is_json_request" => boolean(vm.req.route().is_some() || vm.req.accept.contains("application/json") || vm.req.content_type.contains("application/json"))
+        "is_wp_version_compatible" | "is_php_version_compatible" => {
+            let current=if name=="is_wp_version_compatible" { text(vm.bloginfo("version")) } else { vm.constants.get("PHP_VERSION") }
+            boolean(!args.at(0).truth() || version_compare(arr([current,args.at(0),text(">=")])).truth())
+        }
+        "wp_validate_boolean" => {
+            let v=args.at(0)
+            boolean(v.truth() && !(v.kind is .Text && v.data.eq_ignore_ascii_case("false")))
+        }
+        "sanitize_key" => {
+            let v=args.at(0)
+            let key=if v.kind is .Bool | .Int | .Real | .Text { sanitize_key(v.php_string()) } else { "" }
+            vm.apply("sanitize_key",arr([text(key),v]),true)?
+        }
+        "wp_normalize_path" => text(normalized_path(args.at(0).php_string()))
+        "path_is_absolute" => boolean(absolute_path(args.at(0).php_string()))
+        "path_join" => {
+            let path=args.at(1).php_string()
+            if absolute_path(path) { text(path) }
+            else { text("${php_trim(args.at(0).php_string(),"/\\",false,true)}/${php_trim(path,"/\\",true,false)}") }
+        }
+        "maybe_serialize" => {
+            let a=vm.deref(args.at(0))
+            if a.kind is .Array | .Object | .Bytes || a.kind is .Text && unserialize(a.data).is_some() { text(a.serialized()) }
+            else { a }
+        }
+        "maybe_unserialize" => {
+            let a=args.at(0)
+            if a.kind is .Text { unserialize(a.data.trim()) ?? a.clone() } else { a }
+        }
+        "is_serialized" => boolean(args.at(0).kind is .Text && unserialize(args.at(0).data.trim()).is_some())
+        "is_serialized_string" => boolean(args.at(0).kind is .Text && args.at(0).data.trim().starts_with("s:") && unserialize(args.at(0).data.trim()).is_some())
+        "wp_set_script_translations" => {
+            let handle=args.at(0).php_string()
+            let scripts=vm.data.get("scripts")
+            if !scripts.has(handle) { return .Some(boolean(false)) }
+            let item=scripts.get(handle)
+            let deps=item.at(1).php_array()
+            if !deps.items.any({ v => v.data=="wp-i18n" }) { deps.push(text("wp-i18n")) }
+            item.put("1",deps)
+            vm.register_item("scripts",handle,item)
+            let domain=if args.items.len()>1 { args.at(1).php_string() } else { "default" }
+            vm.register_item("translations",handle,arr([text(domain),args.at(2)]))
+            boolean(true)
+        }
+        _ => return .None
+    }
+    .Some(result)
+}
+
+pub fn Machine.script_messages(vm: Machine, handle: str, source: str) -> str needs { std.sys.Fs } {
+    let entry=vm.data.get("translations").get(handle)
+    let domain=entry.at(0).data
+    if domain.is_empty() || domain!=sanitize_key(domain) || handle.contains("/") { return "" }
+    let locale=vm.bloginfo("language").replace("-","_")
+    let base=if domain=="default" { locale.clone() } else { "$domain-$locale" }
+    let dir=entry.at(1).data
+    let group=if source.contains("/themes/") { "themes" } else { "plugins" }
+    let files: Vec<str>=[]
+    if !dir.is_empty() { files.push("$dir/$base-$handle.json") }
+    let location=source.split("?")[0].clone()
+    let pieces=location.split("/$group/")
+    if pieces.len()==2 {
+        if (try pieces[1].find("/")) is .Ok(pos) {
+            let name=pieces[1][pos+1..pieces[1].len()].clone().replace(".min.js",".js")
+            let hash=std.enc.hex_str(std.crypto.md5(name))
+            if !dir.is_empty() { files.push("$dir/$base-$hash.json") }
+            files.push("${vm.content}/languages/$group/$base-$hash.json")
+        }
+    }
+    for file in files {
+        let path=vm.local_path(file) ?? continue
+        let bytes=std.sys.Fs.read_regular_bounded_nofollow(path,4194304) ?? continue
+        let source=std.text.from_utf8_slice(bytes.view_of()) ?? continue
+        let catalog=parse_json(source) ?? continue
+        let langs=catalog.get("locale_data")
+        let messages=if langs.has(domain) { langs.get(domain) } else { langs.get("messages") }
+        if !(messages.kind is .Object) { continue }
+        let payload=messages.json().replace("<","\\u003c")
+        return "<script id=\"${esc(handle)}-js-translations\">wp.i18n.setLocaleData($payload,${std.json.encode(domain)});</script>\n"
+    }
+    ""
+}
+
+test "Environment state, path handling and script dependencies are local to a request" {
+    provide { std.sys.Host, NoSite } {
+        let vm=Machine.for_site(Site {},Request {},Config {})
+        let result=vm.run_source(r#"<?php
+            add_action('doing_it_wrong_run',function($name){echo $name;});
+            _doing_it_wrong('sample','test','1');
+            wp_register_script('example','/example.js');
+            $ok = wp_set_script_translations('example','local');
+            wp_enqueue_script('example');
+            return [wp_installing(),wp_installing(true),wp_installing(),wp_installing(false),
+              wp_validate_boolean('false'),wp_validate_boolean('y'),sanitize_key('Join-Me_1!'),
+              path_join('folder/','child'),path_join('folder','/etc'),wp_normalize_path('c:\\a//b'),$ok,
+              wp_set_script_translations('absent','local'),get_current_blog_id()];
+        "#,"environment.php")?
+        assert result.json()==r#"[false,false,true,true,false,true,"join-me_1","folder/child","/etc","C:/a/b",true,false,1]"#
+        assert vm.output=="sample"
+        vm.print_assets("scripts",false)?
+        assert vm.output.contains("i18n.js")
+        assert vm.output.contains("example.js")
+    }
+}

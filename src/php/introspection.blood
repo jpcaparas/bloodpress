@@ -10,6 +10,13 @@ pub fn native_class(name: str) -> bool {
 /// Keep in sync with the native PHP and site dispatchers.
 pub fn intrinsic(name: str) -> bool {
     match name {
+        "_doing_it_wrong" | "_deprecated_function" | "_deprecated_argument" | "_deprecated_file" => true
+        "_deprecated_hook" | "wp_installing" | "wp_get_environment_type" | "wp_get_development_mode" => true
+        "wp_is_development_mode" | "get_current_blog_id" | "get_current_network_id" | "is_network_admin" => true
+        "is_user_admin" | "is_blog_admin" | "is_plugin_active_for_network" | "wp_is_json_request" => true
+        "is_wp_version_compatible" | "is_php_version_compatible" | "wp_validate_boolean" | "sanitize_key" => true
+        "wp_normalize_path" | "path_is_absolute" | "path_join" | "maybe_serialize" => true
+        "maybe_unserialize" | "is_serialized" | "is_serialized_string" | "wp_set_script_translations" => true
         "is_scalar" | "is_float" | "is_double" | "is_long" => true
         "floatval" | "doubleval" | "get_debug_type" | "gettype" => true
         "get_object_vars" | "get_class_vars" | "get_class_methods" | "is_a" => true

@@ -31,6 +31,8 @@ pub fn Machine.for_site(site: Site, req: Request, cfg: Config) -> Machine {
     let page = std.path.file_name(req.path) ?? ""
     if req.admin() && (req.path=="/wp-admin" || req.path=="/wp-admin/") { page="index.php" }
     vm.store_global("pagenow",text(page))
+    vm.store_global("blog_id",uint(1))
+    vm.register_item("scripts","wp-i18n",arr([text("/bp-assets/i18n.js"),array(),null()]))
     vm.register_item("scripts","jquery",arr([text("/bp-assets/extension-dom.js"),array(),null()]))
     vm.add_hook("enqueue_block_assets",text("wp_enqueue_registered_block_scripts_and_styles"),10,0)
     vm.store_global("wp_version",text("7.2"))
@@ -44,7 +46,13 @@ pub fn Machine.for_site(site: Site, req: Request, cfg: Config) -> Machine {
     vm.store_global("_COOKIE",array())
     vm.store_global("_FILES",array())
     let server = array()
-    server.put("REQUEST_URI",text(req.path))
+    let uri=if req.original_path.is_empty() { req.path.clone() } else { req.original_path.clone() }
+    if !req.query_string.is_empty() { uri.push("?${req.query_string}") }
+    server.put("REQUEST_URI",text(uri))
+    server.put("QUERY_STRING",text(req.query_string))
+    for (header,value) in [("CONTENT_TYPE",req.content_type.clone()),("HTTP_ACCEPT",req.accept.clone()),("HTTP_USER_AGENT",req.user_agent.clone()),("HTTP_REFERER",req.referer.clone())] {
+        if !value.is_empty() { server.put(header,text(value)) }
+    }
     server.put("REQUEST_METHOD",text(method_name(req.method)))
     server.put("HTTP_HOST",text(std.text.strip_prefix(site.origin(),"http://") ?? (std.text.strip_prefix(site.origin(),"https://") ?? "")))
     server.put("HTTPS",text(if site.secure() { "on" } else { "" }))
