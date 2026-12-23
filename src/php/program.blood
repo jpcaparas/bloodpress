@@ -6,7 +6,7 @@ namespace bloodpress
 pub enum Op {
     Noop, Sequence, Html, Echo, Literal, Number, Interpolate, Variable, Name,
     Unary, Binary, Assign, Postfix, Ternary, Array, Pair, Spread, Subscript,
-    Member, StaticMember, SafeMember, Call, Named, New, Include, Isset, Empty,
+    Member, StaticMember, SafeMember, Call, Named, New, Yield, Include, Isset, Empty,
     Func, Arrow, Param, Capture, ClassDef, ClassInfo, Property, Constant, Namespace, Import,
     Branch, While, DoWhile, For, Foreach, Switch, Case, Match, Arm, Break,
     Continue, Return, Global, StaticLocal, Unset, Throw, Try, Catch, Exit
@@ -14,6 +14,7 @@ pub enum Op {
 
 pub struct Instruction {
     op: Op = .Noop
+    suspends: bool = false
     data: str = ""
     kids: Vec<u64> = []
     file: u64 = 0
@@ -78,7 +79,13 @@ pub fn Reader.variable(mut r: Reader) -> str fails { PhpError } {
 
 pub fn Reader.emit(mut r: Reader, op: Op, line: u64, data: str, move kids: Vec<u64>) -> u64 {
     let id = r.base + r.code.len()
-    r.code.push(Instruction { op, data:data.clone(), kids, file:r.index, line })
+    let suspends = op is .Yield
+    if !(op is .Func | .Arrow | .ClassDef) {
+        for child in kids {
+            if child>=r.base && r.code[child-r.base].suspends { suspends=true; break }
+        }
+    }
+    r.code.push(Instruction { op, data:data.clone(), kids, file:r.index, line, suspends })
     id
 }
 

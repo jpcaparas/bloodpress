@@ -103,6 +103,10 @@ pub fn Machine.call_function(mut vm: Machine, callback: PhpFunction, args: Argum
             vm.cells[number(receiver.data)].put(name,value)
         }
     }
+    if vm.program.code[ins.kids[2]].suspends {
+        let saved = vm.frames.pop() ?? fail vm.error("No frame to suspend")
+        return vm.new_generator(ins.kids[2],saved)
+    }
     let value = vm.eval(ins.kids[2])?
     let _ = vm.frames.pop() ?? fail vm.error("Invalid PHP stack")
     if vm.flow is .Return {
@@ -147,6 +151,7 @@ pub fn Machine.dispatch_call(mut vm: Machine, cb: Val, args: Arguments) -> Val n
         if vm.functions.lookup(fallback) is .Some(f) {
             return vm.call_function(f,Arguments {items:arr([text(method),args.items.clone()])},receiver)?
         }
+        if class_name.eq_ignore_ascii_case("Generator") { return vm.generator_method(receiver,method,args.items)? }
         return vm.native_method(receiver,class_name,method,args.items)?
     }
     let key = std.text.lower(std.text.strip_prefix(name,"\\") ?? name.clone())

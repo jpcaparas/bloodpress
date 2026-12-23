@@ -47,6 +47,8 @@ pub struct PhpRoute {
 pub struct Machine {
     program: Program = Program {}
     frames: Vec<PhpFrame> = []
+    generators: Vec<PhpGenerator> = []
+    generator_ids: Map<u64,u64> = Map.new<u64,u64>()
     cells: Vec<Val> = []
     statics: Map<str,u64> = Map.new<str,u64>()
     constants: Val = array()

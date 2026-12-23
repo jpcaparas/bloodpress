@@ -22,6 +22,7 @@ pub fn Machine.resolve_class(mut vm: Machine, id: u64) -> str needs { Db, std.sy
 pub fn Machine.is_a(vm: Machine, object: Val, name: str) -> bool {
     let class_name = vm.class_name(object)
     let target = std.text.strip_prefix(name,"\\") ?? name.clone()
+    if class_name=="Generator" && (target.eq_ignore_ascii_case("Iterator") || target.eq_ignore_ascii_case("Traversable")) { return true }
     for _ in 0..64 {
         if class_name.is_empty() { return false }
         if class_name.eq_ignore_ascii_case(target) { return true }

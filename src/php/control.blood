@@ -86,7 +86,7 @@ pub fn Machine.interrupt(mut vm: Machine, ins: Instruction) -> Val needs { Db, s
     null()
 }
 
-priv fn Machine.next_iteration(mut vm: Machine) -> bool {
+pub fn Machine.next_iteration(mut vm: Machine) -> bool {
     let proceed = vm.flow is .Continue || vm.flow is .Normal
     if vm.flow is .Break | .Continue {
         if vm.levels > 1 { vm.levels -= 1; return false }
@@ -99,6 +99,16 @@ priv fn Machine.next_iteration(mut vm: Machine) -> bool {
 pub fn Machine.iterate(mut vm: Machine, ins: Instruction) -> Val needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
     if ins.op is .Foreach {
         let source = vm.eval(ins.kids[0])?
+        if vm.is_iterator(source) {
+            let cursor = PhpIterator {source:source}
+            while vm.step_iterator(mut cursor)? {
+                vm.assign_id(ins.kids[1],cursor.key)?
+                vm.assign_id(ins.kids[2],cursor.value)?
+                let _ = vm.eval(ins.kids[3])?
+                if !vm.next_iteration() { break }
+            }
+            return null()
+        }
         let items = vm.deref(source)
         let value_node = vm.program.code[ins.kids[2]].clone()
         let by_ref = value_node.op is .Unary && value_node.data == "&"
@@ -137,7 +147,7 @@ pub fn Machine.iterate(mut vm: Machine, ins: Instruction) -> Val needs { Db, std
     null()
 }
 
-priv fn Machine.switch_value(mut vm: Machine, ins: Instruction) -> Val needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+pub fn Machine.switch_start(mut vm: Machine, ins: Instruction) -> u64 needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
     let subject = vm.eval(ins.kids[0])?
     let start = ins.kids.len()
     let strict = ins.op is .Match
@@ -151,6 +161,12 @@ priv fn Machine.switch_value(mut vm: Machine, ins: Instruction) -> Val needs { D
         }
         if found { start = i; break }
     }
+    start
+}
+
+priv fn Machine.switch_value(mut vm: Machine, ins: Instruction) -> Val needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+    let strict = ins.op is .Match
+    let start = vm.switch_start(ins)?
     if strict && start == ins.kids.len() { fail vm.error("Unhandled match expression") }
     for i in start..ins.kids.len() {
         let arm = vm.program.code[ins.kids[i]].clone()
@@ -161,8 +177,7 @@ priv fn Machine.switch_value(mut vm: Machine, ins: Instruction) -> Val needs { D
     null()
 }
 
-priv fn Machine.try_statement(mut vm: Machine, ins: Instruction) -> Val needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
-    let _ = vm.eval(ins.kids[0])?
+pub fn Machine.catch_block(mut vm: Machine, ins: Instruction) -> Option<u64> fails { PhpError } {
     if vm.flow is .Throw {
         for i in 1..ins.kids.len()-1 {
             let handler = vm.program.code[ins.kids[i]].clone()
@@ -178,10 +193,15 @@ priv fn Machine.try_statement(mut vm: Machine, ins: Instruction) -> Val needs { 
                 let loc = vm.local(name)
                 vm.cells[loc] = error
             }
-            let _ = vm.eval(handler.kids[1])?
-            break
+            return .Some(handler.kids[1])
         }
     }
+    .None
+}
+
+priv fn Machine.try_statement(mut vm: Machine, ins: Instruction) -> Val needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+    let _ = vm.eval(ins.kids[0])?
+    if vm.catch_block(ins)? is .Some(body) { let _=vm.eval(body)? }
     let last = ins.kids[ins.kids.len()-1]
     if last != 0 && !(vm.flow is .Exit) {
         let saved = vm.flow

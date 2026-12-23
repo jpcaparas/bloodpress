@@ -1,0 +1,67 @@
+namespace bloodpress
+
+pub struct PhpIterator {
+    source: Val = null()
+    position: u64 = 0
+    key: Val = null()
+    value: Val = null()
+    returned: Val = null()
+}
+
+pub fn Machine.is_iterator(vm: Machine, source: Val) -> bool {
+    source.kind is .Handle && (vm.is_a(source,"Generator") || vm.is_a(source,"Iterator") || vm.is_a(source,"IteratorAggregate"))
+}
+
+pub fn php_index(key: str) -> Val {
+    let n = std.num.parse_i64(key) ?? return text(key)
+    if key=="$n" { integer(n) } else { text(key) }
+}
+
+pub fn Machine.step_iterator(mut vm: Machine, mut cursor: PhpIterator) -> bool needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+    vm.spend()?
+    if cursor.source.kind is .Handle {
+        if vm.is_a(cursor.source,"IteratorAggregate") {
+            let next = vm.invoke(arr([cursor.source.clone(),text("getIterator")]),array())?
+            if !vm.is_iterator(next) || vm.is_a(next,"IteratorAggregate") { fail vm.error("Expected an iterator from getIterator") }
+            cursor.source=next
+        }
+        let object = cursor.source.clone()
+        if vm.is_a(object,"Generator") {
+            let index = vm.generator_ids.lookup(number(object.data)) ?? fail vm.error("Missing generator")
+            if cursor.position>0 || !vm.generators[index].started { vm.resume_generator(index,null(),false)? }
+            if vm.generators[index].done {
+                cursor.returned=vm.generators[index].returned.clone()
+                return false
+            }
+            cursor.key=vm.generators[index].key.clone()
+            cursor.value=vm.generators[index].value.clone()
+        } else if vm.is_a(object,"Iterator") {
+            let advance = if cursor.position==0 { "rewind" } else { "next" }
+            let _ = vm.invoke(arr([object.clone(),text(advance)]),array())?
+            if !vm.invoke(arr([object.clone(),text("valid")]),array())?.truth() { return false }
+            cursor.value=vm.invoke(arr([object.clone(),text("current")]),array())?
+            cursor.key=vm.invoke(arr([object,text("key")]),array())?
+        } else {
+            cursor.source=vm.deref(object)
+            return vm.step_iterator(mut cursor)?
+        }
+    } else {
+        let i = cursor.position
+        if i>=cursor.source.items.len() { return false }
+        cursor.key=php_index(cursor.source.keys[i])
+        cursor.value=cursor.source.at(i)
+    }
+    cursor.position+=1
+    vm.flow is .Normal
+}
+
+pub fn Machine.iterator_array(mut vm: Machine, source: Val, preserve: bool, count: bool) -> Val needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+    let cursor = PhpIterator {source:source.clone()}
+    let out = array()
+    while vm.step_iterator(mut cursor)? {
+        if count { continue }
+        if preserve { out.put(cursor.key.php_key(),cursor.value.clone()) }
+        else { out.push(cursor.value.clone()) }
+    }
+    if count { uint(cursor.position) } else { out }
+}

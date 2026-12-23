@@ -80,6 +80,9 @@ pub fn Machine.builtin(mut vm: Machine, name: str, args: Arguments) -> Val needs
         "html_entity_decode" | "htmlspecialchars" | "htmlspecialchars_decode" => html_string(name,args.items)
         "extension_loaded" => boolean(match std.text.lower(a.data) { "core" | "standard" | "date" | "json" => true, _ => false })
         "get_loaded_extensions" => if a.truth() { array() } else { strings(["Core","standard","date","json"]) }
+        "iterator_to_array" | "iterator_count" => vm.iterator_array(a,args.items.items.len()<2 || b.truth(),name=="iterator_count")?
+        "is_iterable" => boolean(a.kind is .Array || vm.is_iterator(a))
+        "is_countable" => boolean(a.kind is .Array || vm.is_a(a,"Countable"))
         "version_compare" => version_compare(args.items)
         "function_exists" => {
             let fn_name = std.text.lower(std.text.strip_prefix(a.data,"\\") ?? a.data.clone())
