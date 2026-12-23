@@ -119,6 +119,7 @@ pub fn intrinsic(name: str) -> bool {
         "wp_generate_attachment_metadata" | "wp_update_attachment_metadata" | "wp_update_image_subsizes" | "wp_create_image_subsizes" => true
         "wp_delete_file" => true
         "wp_basename" | "wp_get_mime_types" | "get_allowed_mime_types" | "wp_check_filetype" => true
+        "wp_editor" | "wp_enqueue_editor" | "user_can_richedit" => true
         "wp_image_editor_supports" | "wp_get_image_editor" | "file_is_displayable_image" | "wp_getimagesize" => true
         "_wp_relative_upload_path" | "_wp_get_attachment_relative_path" | "get_post_mime_type" | "wp_attachment_is_image" => true
         "wp_attachment_is" | "wp_get_attachment_metadata" | "get_attached_file" | "wp_get_original_image_path" => true

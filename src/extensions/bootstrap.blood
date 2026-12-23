@@ -101,6 +101,8 @@ pub fn Machine.for_site(site: Site, req: Request, cfg: Config) -> Machine {
         vm.register_item("scripts",name,arr([text(""),strings(["bp-component-api"]),null()]))
     }
     vm.register_item("scripts","bp-blocks",arr([text("/bp-assets/block-codec.js"),array(),null()]))
+    vm.register_item("scripts","bp-classic",arr([text("/bp-assets/classic-editor.js"),strings(["bp-blocks"]),null()]))
+    vm.register_item("scripts","editor",arr([text("/bp-assets/field-editor.js"),strings(["bp-classic"]),null()]))
     vm.register_item("scripts","media-editor",arr([text("/bp-assets/media-picker.js"),strings(["bp-blocks","wp-api-fetch"]),null()]))
     for name in ["media-views","media-models","media-upload"] {
         vm.register_item("scripts",name,arr([text(""),strings(["media-editor"]),null()]))

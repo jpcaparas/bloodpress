@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Bloodpress extension editor checks</title>
+<output>Checking editor fields</output>
+<form>
+  <div class="field-editor" data-mode="visual">
+    <textarea id="summary" name="details[summary]" aria-label="Summary">&lt;p&gt;Tea&lt;/p&gt;</textarea>
+  </div>
+  <textarea id="endnote" name="endnote" aria-label="Endnote">One</textarea>
+</form>
+<script src="../../assets/block-codec.js"></script>
+<script src="../../assets/classic-editor.js"></script>
+<script src="../../assets/field-editor.js"></script>
+<script>
+"use strict";
+document.addEventListener("DOMContentLoaded", () => {
+  function check(ok, description) { if (!ok) throw new Error(description); }
+  const form = document.forms[0];
+  const area = form.querySelector("#summary");
+  const box = form.querySelector(".classic-text");
+  check(box.textContent === "Tea" && area.hidden, "Initial source");
+  let events = 0;
+  area.addEventListener("input", () => events++);
+  box.textContent = "Tea & coffee";
+  box.dispatchEvent(new Event("input", {bubbles:true}));
+  check(events === 1 && new FormData(form).get(area.name) === "Tea &amp; coffee", "Saved visual edits");
+  wp.editor.initialize("endnote");
+  wp.editor.initialize("endnote");
+  check(form.querySelectorAll(".classic-text").length === 2, "Independent fields");
+  form.querySelector("[data-editor-mode]").click();
+  area.value = "<p>New source</p>";
+  form.querySelector("[data-editor-mode]").click();
+  check(area.hidden && box.textContent === "New source", "Updated source");
+  wp.editor.remove("summary");
+  check(!area.hidden && wp.editor.getContent(area.id) === area.value, "Removed visual controls");
+  check(wp.editor.getContent("endnote") === "One", "Other fields unchanged");
+  document.querySelector("output").textContent = "Editor checks passed";
+  document.documentElement.dataset.complete = "true";
+});
+</script>
+</html>

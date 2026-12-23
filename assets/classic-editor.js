@@ -1,7 +1,7 @@
 "use strict";
 
 window.BloodpressClassic = function ({form, state, source, codec, button, element, grow}) {
-  const mode = form.querySelector("#toggle-mode");
+  const mode = form.querySelector("#toggle-mode,[data-editor-mode]");
   const bar = element("div","classic-tools");
   bar.setAttribute("role","group");
   bar.setAttribute("aria-label","Format selection");

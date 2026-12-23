@@ -103,6 +103,9 @@ pub fn Machine.decorate_desk(mut vm: Machine, move response: http.Response) -> h
 pub fn Machine.admin_api(mut vm: Machine, name: str, args: Val) -> Option<Val> needs { PhpHost } fails { PhpError } {
     let result=match name {
         "settings_errors" | "add_settings_error" | "get_settings_errors" => vm.settings_feedback(name,args)?
+        "wp_editor" => vm.editor_widget(args)?
+        "wp_enqueue_editor" => { vm.register_item("enqueue_scripts","editor",boolean(true)); null() }
+        "user_can_richedit" => vm.apply("user_can_richedit",arr([boolean(vm.req.user_id>0)]),true)?
         "wp_enqueue_media" => {
             if !vm.data.has("media_enqueued") {
                 vm.data.put("media_enqueued",boolean(true))

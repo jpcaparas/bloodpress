@@ -376,3 +376,11 @@ tbody tr:hover {background:#fff7f2}
   .extension-page .form-table :is(th,td) {display:block; width:100%; padding-left:0}
   .extension-page :is(input,select,textarea) {max-width:100%}
 }
+
+.field-editor {max-width:100%; margin-block:.6rem}
+.field-editor .wp-editor-area {width:100%; box-sizing:border-box; font-family:ui-monospace,monospace}
+.field-editor .classic-tools {display:flex; flex-wrap:wrap; gap:.3rem; margin-block:.5rem}
+.field-editor .classic-text {background:var(--paper,#fff); min-height:9rem; padding:1rem; border:1px solid var(--rule); overflow-wrap:anywhere}
+.field-editor .classic-text img {max-width:100%; height:auto}
+.field-editor .classic-note:empty {display:none}
+.field-editor [hidden] {display:none}

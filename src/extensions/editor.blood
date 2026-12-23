@@ -1,0 +1,41 @@
+namespace bloodpress
+
+/// An editor owns one named textarea. It remains a usable HTML input if
+/// scripting is disabled. Visual controls synchronize this same form field.
+pub fn Machine.editor_widget(mut vm: Machine, args: Val) -> Val needs { PhpHost } fails { PhpError } {
+    let id=args.at(1).php_string()
+    if id.is_empty() || id.contains("[") || id.contains("]") { return null() }
+    let defaults=obj([("textarea_name",text(id)),("textarea_rows",uint(10)),("tinymce",boolean(true)),
+        ("quicktags",boolean(true)),("media_buttons",boolean(true)),("editor_class",text(""))]).php_array()
+    let config=parse_args(args.at(2),defaults)
+    let settings=vm.apply("wp_editor_settings",arr([config,text(id)]),true)?
+    let content=vm.apply("the_editor_content",arr([args.at(0),text(id)]),true)?
+    let label=if settings.get("textarea_label").truth() { settings.str_at("textarea_label") } else { "Content" }
+    let rows=std.num.clamp(number(settings.str_at("textarea_rows")),2,200)
+    let field=esc(id)
+    let mode=if settings.get("tinymce").truth() || settings.get("tinymce").kind is .Array { "visual" } else { "source" }
+    let media=settings.get("media_buttons").truth() && vm.req.can("upload_files")
+    vm.register_item("enqueue_scripts","editor",boolean(true))
+    if media { vm.register_item("enqueue_scripts","media-editor",boolean(true)) }
+    let out="<div id=\"wp-$field-wrap\" class=\"wp-editor-wrap field-editor\" data-mode=\"$mode\" data-upload=\"$media\">"
+    out.push("<div class=\"wp-editor-container\" id=\"wp-$field-editor-container\">")
+    out.push("<textarea id=\"$field\" name=\"${esc(settings.str_at("textarea_name"))}\" class=\"wp-editor-area ${esc(settings.str_at("editor_class"))}\" aria-label=\"${esc(label)}\" rows=\"$rows\">")
+    out.push(esc(content.php_string()))
+    out.push("</textarea></div></div>")
+    let html=vm.apply("the_editor",arr([text(out),text(id)]),true)?
+    vm.echo_text(html.php_string())?
+}
+
+test "extension editors keep a named textarea and escaped source" {
+    provide { std.sys.Host, NoSite } {
+        let vm=Machine.new()
+        let _=vm.run_source(r#"<?php
+            add_filter("the_editor_content",function($html,$id){return $html." ".$id;},10,2);
+            wp_editor("<p>Fish & chips</p>",'menu_text',['textarea_name'=>'details[menu]','textarea_rows'=>4,'media_buttons'=>false]);
+        "#,"editor.php")?
+        let markup=vm.drain()
+        assert markup.contains("name=\"details[menu]\"")
+        assert markup.contains("rows=\"4\"")
+        assert markup.contains("&lt;p&gt;Fish &amp; chips&lt;/p&gt; menu_text</textarea>")
+    }
+}
