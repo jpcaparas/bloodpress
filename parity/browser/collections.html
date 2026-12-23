@@ -4,10 +4,13 @@
 <title>Bloodpress collection checks</title>
 <output>Running collection checks</output>
 <script src="../../assets/collections.js"></script>
+<script src="../../assets/i18n.js"></script>
 <script>
 "use strict";
 (()=>{
   const same=(value,expected)=>{ if (JSON.stringify(value)!==JSON.stringify(expected)) throw new Error(JSON.stringify({value,expected})); };
+  same(wp.i18n.sprintf("%(name)s v%(release[0].major)d",{name:"Notes",release:[{major:2}]}),"Notes v2");
+  same(wp.i18n.sprintf("%2$s %1$02d%%",5,"Done"),"Done 05%");
   const items=[{id:1,group:"a"},{id:3,group:"a"},{id:2,group:"b"}];
   same(_.map(_.orderBy(items,["group","id"],["asc","desc"]),"id"),[3,1,2]);
   same(_.uniqBy(items,"group"),[items[0],items[2]]);

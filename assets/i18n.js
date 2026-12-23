@@ -8,10 +8,14 @@
 
   function sprintf(pattern, ...values) {
     let next = 0;
-    return String(pattern).replace(/%%|%(?:(\d+)\$)?([+0-]*)(\d+)?(?:\.(\d+))?([sdfiu])/g,
-      (token, index, flags, width, precision, type) => {
+    return String(pattern).replace(/%%|%(?:(\d+)\$|\(([\w.[\]-]+)\))?([+0-]*)(\d+)?(?:\.(\d+))?([sdfiu])/g,
+      (token, index, path, flags, width, precision, type) => {
         if (token === "%%") return "%";
-        const value = values[index ? Number(index) - 1 : next++];
+        let value = values[path ? 0 : index ? Number(index) - 1 : next++];
+        if (path) for (const key of path.match(/[\w-]+/g) ?? []) {
+          if (value==null || !Object.hasOwn(value,key)) return token;
+          value = value[key];
+        }
         let text = String(value);
         if (type === "s" && precision != null) text = text.slice(0, Number(precision));
         if (type === "d" || type === "i") text = String(Math.trunc(Number(value)));
