@@ -12,7 +12,7 @@ own check against the running site.
 | Akismet | 5.7.2 | Pass | Fails | Widget registration is missing |
 | Contact Form 7 | 6.2.6 | Fails | — | Custom post type registration is missing |
 | Duplicate Post | 4.7 | Pass | Fails | Post status registration is missing |
-| Hello Dolly | 1.7.2 | Pass | Pass | Admin notice rendering unchecked |
+| Hello Dolly | 1.7.2 | Pass | Pass | Six signed-in views of the overview and post list each showed a single styled, visible notice. Text varied. No notice on the public home page. |
 | Query Monitor | 4.2.0 | Pass | Pass | Web collectors and output unchecked |
 | Redirection | 5.10.1 | Pass | Pass | Redirect rule storage and response unchecked |
 | Regenerate Thumbnails | 3.1.6 | Pass | Pass | Thumbnail regeneration unchecked |

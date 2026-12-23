@@ -69,7 +69,7 @@ pub fn Machine.environment_api(mut vm: Machine, name: str, args: Val) -> Option<
             boolean(!mode.is_empty() && (mode=="all" || mode==args.at(0).data))
         }
         "get_current_blog_id" => {
-            let id=vm.get_var("blog_id")
+            let id=vm.get_global("blog_id")
             uint(if id.truth() { number(id.data) } else { 1 })
         }
         "get_current_network_id" => uint(1)

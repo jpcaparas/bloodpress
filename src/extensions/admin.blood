@@ -1,0 +1,136 @@
+namespace bloodpress
+
+priv fn Machine.current_screen(mut vm: Machine, hook: str) -> Val {
+    let file=std.text.strip_suffix(hook,".php") ?? hook.clone()
+    let base=match file {
+        "index" => "dashboard"
+        "post-new" => "post"
+        "term" => "edit-tags"
+        _ => file.clone()
+    }
+    let id=base.clone()
+    let kind=""
+    let tax=""
+    if base=="edit" || base=="post" {
+        kind=vm.req.param("post_type","post")
+        id=if base=="edit" { "edit-$kind" } else { kind.clone() }
+    } else if base=="edit-tags" {
+        tax=vm.req.param("taxonomy","post_tag")
+        id="edit-$tax"
+    }
+    let props=obj([("id",text(id)),("base",text(base)),("post_type",text(kind)),("taxonomy",text(tax)),
+        ("in_admin",text("site")),("action",text(if file.ends_with("-new") { "add" } else { "" })),
+        ("is_network",boolean(false)),("is_user",boolean(false)),("is_block_editor",boolean(false))])
+    vm.instance("WP_Screen",props)
+}
+
+pub fn Machine.start_admin(mut vm: Machine) needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+    let hook=vm.get_global("pagenow").data
+    vm.store_global("hook_suffix",text(hook))
+    vm.store_global("plugin_page",text(vm.req.get("page")))
+    vm.store_global("typenow",text(vm.req.get("post_type")))
+    vm.store_global("taxnow",text(vm.req.get("taxonomy")))
+    vm.action("admin_menu")?
+    vm.action("admin_init")?
+    let screen=vm.current_screen(hook)
+    vm.store_global("current_screen",screen.clone())
+    let _=vm.apply("current_screen",arr([screen]),false)?
+    vm.action("load-$hook")?
+    let action=vm.req.get("action")
+    if !action.is_empty() && action!="-1" && action==sanitize_key(action) { vm.action("admin_action_$action")? }
+}
+
+priv fn insert_at_marker(document: str, marker: str, addition: str, after: bool) -> str {
+    if addition.is_empty() { return document.clone() }
+    let at=document.find(marker) ?? return document.clone()
+    if after { at+=marker.len() }
+    let result=document[0..at].clone()
+    result.push(addition)
+    result.push(document[at..document.len()])
+    result
+}
+
+/// Only successful desk documents receive page hooks. A redirect or an
+/// API response cannot absorb notices or script tags.
+pub fn Machine.decorate_desk(mut vm: Machine, move response: http.Response) -> http.Response needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+    if vm.content.is_empty() || response.status!=200 || !response.content_type.starts_with("text/html") { return response }
+    if !(response.body is .Text(_)) { return response }
+    let document=match std.mem.replace(mut response.body,.Empty) {
+        .Text(body) => body
+        _ => return response
+    }
+    let hook=vm.get_global("hook_suffix").data
+    let _=vm.apply("admin_enqueue_scripts",arr([text(hook)]),false)?
+    for tag in ["admin_print_styles","admin_print_scripts","admin_head"] {
+        vm.action("$tag-$hook")?
+        vm.action(tag)?
+        if tag=="admin_print_styles" { vm.print_assets("styles",false)? }
+        if tag=="admin_print_scripts" { vm.print_assets("scripts",false)? }
+    }
+    let head=vm.drain()
+    if !head.is_empty() { document=insert_at_marker(document,"</head>",head,false) }
+    vm.action("admin_notices")?
+    vm.action("all_admin_notices")?
+    let notices=vm.drain()
+    if !notices.is_empty() { document=insert_at_marker(document,"<main class=\"workspace\">",notices,true) }
+    vm.action("admin_footer")?
+    vm.action("admin_print_footer_scripts-$hook")?
+    vm.action("admin_print_footer_scripts")?
+    vm.print_assets("scripts",true)?
+    vm.action("admin_footer-$hook")?
+    let foot=vm.drain()
+    if !foot.is_empty() { document=insert_at_marker(document,"</body>",foot,false) }
+    if vm.flow is .Exit { return vm.web_response() }
+    response.body=.Text(document)
+    response
+}
+
+pub fn Machine.admin_api(mut vm: Machine, name: str, args: Val) -> Option<Val> needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+    let result=match name {
+        "get_current_screen" => vm.get_global("current_screen")
+        "set_current_screen" => {
+            let screen=vm.current_screen(args.at(0).php_string())
+            vm.store_global("current_screen",screen.clone())
+            let _=vm.apply("current_screen",arr([screen]),false)?
+            null()
+        }
+        "get_user_locale" => {
+            let user=vm.deref(args.at(0))
+            let id=if user.kind is .Object { number(user.str_at("ID")) } else if user.truth() { number(user.data) } else { vm.req.user_id }
+            let locale=if id>0 { user_meta(id,"locale") ?? fail vm.error("Unable to load user language") } else { "" }
+            text(if locale.is_empty() { vm.bloginfo("language").replace("-","_") } else { locale })
+        }
+        "wptexturize" => text(texturize(args.at(0).php_string()))
+        "wpautop" => text(paragraphs(args.at(0).php_string()))
+        "get_admin_url" => text(url_join("${vm.site.base}/wp-admin/",args.at(1).data))
+        "network_admin_url" | "self_admin_url" | "user_admin_url" => text(url_join("${vm.site.base}/wp-admin/",args.at(0).data))
+        "is_admin_bar_showing" => {
+            let shown=vm.data.get("show_admin_bar")
+            let default=if shown.kind is .Null { vm.req.user_id!=0 } else { shown.truth() }
+            vm.apply("show_admin_bar",arr([boolean(default)]),true)?
+        }
+        "show_admin_bar" => { vm.data.put("show_admin_bar",boolean(args.at(0).truth())); null() }
+        _ => return .None
+    }
+    .Some(result)
+}
+
+test "Desk hooks run in the selected screen and leave redirects clean" {
+    provide { std.sys.Host, NoSite } {
+        let req=Request {path:"/wp-admin/edit.php",params:[("post_type","page")]}
+        let vm=Machine.for_site(Site {},req,Config {content:"content"})
+        let _=vm.run_source(r#"<?php
+            add_action('current_screen', function($screen){ $GLOBALS['current_name']=$screen->id; });
+            add_action('admin_head-edit.php', function(){echo '<style>.aside{display:none}</style>';});
+            add_action('admin_notices',function(){echo '<aside>'.get_current_screen()->id.'</aside>';});
+            add_action('admin_footer',function(){echo '<script>ready()</script>';});
+        "#,"desk.php")?
+        vm.start_admin()?
+        let moved=vm.decorate_desk(redirect(303,"/"))?
+        assert moved.status==303 && !vm.actions.contains("action:admin_notices")
+        let page=vm.decorate_desk(html(200,"<head></head><body><main class=\"workspace\">Page</main></body>"))?
+        if page.body is .Text(body) {
+            assert body=="<head><style>.aside{display:none}</style></head><body><main class=\"workspace\"><aside>edit-page</aside>Page</main><script>ready()</script></body>"
+        } else { assert false }
+    }
+}

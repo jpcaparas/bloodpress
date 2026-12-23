@@ -92,7 +92,7 @@ pub fn Machine.load_extensions(mut vm: Machine) needs { Db, std.sys.Fs, std.sys.
     vm.action("widgets_init")?
     vm.action("init")?
     vm.action("wp_loaded")?
-    if vm.req.admin() { vm.action("admin_init")? }
+    if vm.req.admin() && vm.req.user_id!=0 && vm.req.can("read") { vm.start_admin()? }
     if vm.flow is .Throw { fail vm.error("Uncaught extension exception") }
 }
 

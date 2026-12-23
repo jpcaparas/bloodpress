@@ -160,6 +160,12 @@ pub fn Machine.slot(mut vm: Machine, frame: u64, name: str) -> u64 {
     id
 }
 
+pub fn Machine.get_global(vm: Machine, name: str) -> Val {
+    if vm.frames.is_empty() { return null() }
+    let id=vm.frames[0].slots.lookup(name) ?? return null()
+    vm.cells[id].clone()
+}
+
 pub fn Machine.store_global(mut vm: Machine, name: str, move value: Val) {
     let i = vm.slot(0,name)
     vm.cells[i] = value

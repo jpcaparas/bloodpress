@@ -46,10 +46,10 @@ priv fn dispatch(raw: http.Request, cfg: Config, reg: Registry, keys: SigningKey
     if req.admin() {
         if req.user_id == 0 { return private_page(sign_in_redirect(raw,site)) }
         if req.path == "/wp-admin/authorize-application.php" { return private_page(authorize_app(site,req,keys)?) }
-        if req.path == "/wp-admin/plugins.php" || req.path == "/wp-admin/themes.php" {
-            return private_page(vm.manage_extensions(keys)?)
-        }
-        return private_page(admin_page(site,req,keys,mut vm)?)
+        let response=if req.path == "/wp-admin/plugins.php" || req.path == "/wp-admin/themes.php" {
+            vm.manage_extensions(keys)?
+        } else { admin_page(site,req,keys,mut vm)? }
+        return private_page(vm.decorate_desk(response)?)
     }
     let page = front(req, site, mut vm)?
     if site.option("blog_public") == "0" { return page.with_header("X-Robots-Tag","noindex, nofollow") }

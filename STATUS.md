@@ -125,6 +125,8 @@ is still unverified.
 The Blood interpreter executes PHP directly. It handles mixed templates,
 functions, closures, classes, SPL autoloading, hooks, options, theme setup
 and the main loop. Plugins can register settings and enqueue block assets.
+The desk fires screen, enqueue, head, notice and footer actions. Unmodified
+Hello Dolly 1.7.2 displayed a changing notice with its own styling.
 The runtime also handles anonymous classes, trait methods, object cloning,
 simple generators, PCRE matching, input filters, array callbacks, byte
 strings and file reads under the content directory. `WP_CLI` is undefined.
