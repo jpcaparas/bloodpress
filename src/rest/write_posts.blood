@@ -5,7 +5,7 @@ pub fn write_forbidden(req: Request, action: str) -> Rest {
     rest_error(req.auth_status(),"rest_cannot_$action","Sorry, you are not allowed to $action this post.")
 }
 
-priv fn set_post_date(mut p: Post, args: Val, req: Request, site: Site, creating: bool) {
+pub fn set_post_date(mut p: Post, args: Val, req: Request, site: Site, creating: bool) {
     let key = if args.has("date_gmt") { "date_gmt" } else { "date" }
     let supplied = args.str_at(key)
     let normalized = sql_instant(supplied)
@@ -31,7 +31,7 @@ priv fn set_post_date(mut p: Post, args: Val, req: Request, site: Site, creating
     p.modified_gmt = sql_date(req.now)
 }
 
-priv fn valid_parent(p: Post, id: u64) -> bool needs { Db } fails { DbError } {
+pub fn valid_parent(p: Post, id: u64) -> bool needs { Db } fails { DbError } {
     let next = id
     for _ in 0..100 {
         if next == 0 { return true }

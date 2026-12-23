@@ -1,0 +1,161 @@
+namespace bloodpress
+
+priv fn Machine.post_write_error(mut vm: Machine, errors: bool, code: str, message: str) -> Val {
+    if errors { vm.registration_error(code,message) } else { uint(0) }
+}
+
+priv fn post_from_fields(mut p: Post, data: Val) {
+    p.author=number(data.str_at("post_author"))
+    p.title=data.str_at("post_title")
+    p.content=data.str_at("post_content")
+    p.excerpt=data.str_at("post_excerpt")
+    p.status=data.str_at("post_status")
+    p.parent=number(data.str_at("post_parent"))
+    p.comments=data.str_at("comment_status")
+    p.pings=data.str_at("ping_status")
+    p.slug=slugify(data.str_at("post_name"))
+    p.menu_order=data.get("menu_order").int()
+    p.password=data.str_at("post_password")
+    p.mime=data.str_at("post_mime_type")
+    if p.id==0 { p.guid=data.str_at("guid") }
+}
+
+pub fn Machine.post_transition(mut vm: Machine, post: Val, current: str, previous: str) needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+    let fields=vm.deref(post)
+    let kind=fields.str_at("post_type")
+    let _=vm.apply("transition_post_status",arr([text(current),text(previous),post.clone()]),false)?
+    let _=vm.apply("${previous}_to_$current",arr([post.clone()]),false)?
+    let _=vm.apply("${current}_$kind",arr([fields.get("ID"),post.clone(),text(previous)]),false)?
+}
+
+pub fn Machine.post_saved(mut vm: Machine, p: Post, before: Post, fire_after: bool) needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+    let update=before.id>0
+    let previous=if update { vm.instance("WP_Post",before.php_fields()) } else { null() }
+    let post=vm.instance("WP_Post",p.php_fields())
+    let status=if update { before.status.clone() } else { "new" }
+    if vm.post.id==p.id { vm.post=p.clone() }
+    if p.kind=="attachment" {
+        let _=vm.apply(if update { "edit_attachment" } else { "add_attachment" },arr([uint(p.id)]),false)?
+        if update { let _=vm.apply("attachment_updated",arr([uint(p.id),post,previous]),false)? }
+        return
+    }
+    vm.post_transition(post,p.status,status)?
+    if update {
+        for hook in ["edit_post_${p.kind}","edit_post"] { let _=vm.apply(hook,arr([uint(p.id),post.clone()]),false)? }
+        let _=vm.apply("post_updated",arr([uint(p.id),post.clone(),previous.clone()]),false)?
+    }
+    for tag in ["save_post_${p.kind}","save_post","wp_insert_post"] {
+        let _=vm.apply(tag,arr([uint(p.id),post.clone(),boolean(update)]),false)?
+    }
+    if fire_after { let _=vm.apply("wp_after_insert_post",arr([uint(p.id),post,boolean(update),previous]),false)? }
+}
+
+/// The PHP insert API receives slashed fields. Merge updates over a fresh
+/// database record and expose the original input to insert filters. Storage
+/// uses unslashed values, just as the REST and desk writers do.
+priv fn Machine.write_php_post(mut vm: Machine, args: Val, require_id: bool) -> Val needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+    let errors=args.at(1).truth()
+    if !Db.writable() { return vm.post_write_error(errors,"db_insert_error","This site is read-only.") }
+    let original=vm.deref(args.at(0)).php_array()
+    if require_id && args.at(0).kind is .Handle | .Object { original=slash_fields(original,false,0) }
+    let id=number(original.str_at("ID"))
+    let before=Post {}
+    if id>0 {
+        let record=get_post(id) ?? fail vm.error("Unable to load the post")
+        before=record ?? return vm.post_write_error(errors,"invalid_post","The post does not exist.")
+    } else if require_id { return vm.post_write_error(errors,"invalid_post","A post ID is required.") }
+    let kind=if original.has("post_type") { sanitize_key(original.str_at("post_type")) } else if id>0 { before.kind.clone() } else { "post" }
+    if kind.is_empty() || kind.len()>20 || (id>0 && kind!=before.kind) {
+        return vm.post_write_error(errors,"invalid_post_type","Choose a valid post type.")
+    }
+    let p=if id>0 { before.clone() } else { new_post(vm.site,kind,vm.req.user_id,vm.req.now) }
+    let defaults=slash_fields(p.php_fields().php_array(),false,0)
+    let fields=merge_arrays(arr([defaults,original.clone()]),true)
+    let empty=kind!="attachment" && fields.str_at("post_title").is_empty() && fields.str_at("post_content").is_empty() && fields.str_at("post_excerpt").is_empty()
+    if vm.apply("wp_insert_post_empty_content",arr([boolean(empty),fields.clone()]),true)?.truth() {
+        return vm.post_write_error(errors,"empty_content","A title, excerpt or content is required.")
+    }
+    let columns=array()
+    for key in p.php_fields().keys {
+        if key!="filter" && key!="ID" && key!="comment_count" { columns.put(key,fields.get(key)) }
+    }
+    let hook=if kind=="attachment" { "wp_insert_attachment_data" } else { "wp_insert_post_data" }
+    let filtered=vm.apply(hook,arr([columns,fields.clone(),original.clone(),boolean(id>0)]),true)?
+    if vm.flow is .Exit { return uint(0) }
+    let data=slash_fields(filtered,true,0)
+    post_from_fields(mut p,data)
+    if p.status.is_empty() { p.status="draft" }
+    if p.status.len()>20 || sanitize_key(p.status)!=p.status { return vm.post_write_error(errors,"invalid_post_status","Choose a valid post status.") }
+    if p.id>0 && p.id==p.parent { p.parent=0 }
+    if p.parent>0 && !(valid_parent(p,p.parent) ?? false) { p.parent=0 }
+    let extras=array()
+    for key in ["date","date_gmt"] {
+        let k="post_$key"
+        let value=data.str_at(k)
+        if !value.is_empty() && !value.starts_with("0000-") && original.has(k) {
+            if sql_instant(value.replace(" ","T")).is_none() { return vm.post_write_error(errors,"invalid_date","Invalid post date.") }
+            extras.put(key,text(value.replace(" ","T")))
+        }
+    }
+    set_post_date(mut p,extras,vm.req,vm.site,id==0)
+    if original.has("post_category") { extras.put("categories",original.get("post_category").php_array()) }
+    if original.has("page_template") { extras.put("template",original.get("page_template")) }
+    if original.has("_thumbnail_id") { extras.put("featured_media",original.get("_thumbnail_id")) }
+    if id>0 { let _=vm.apply("pre_post_update",arr([uint(id),data]),false)? }
+    if vm.flow is .Exit { return uint(0) }
+    let saved=save_post(move p,vm.site,extras,vm.req.user_id) ?? return vm.post_write_error(errors,if id==0 { "db_insert_error" } else { "db_update_error" },"Unable to store the post.")
+    let meta=original.get("meta_input")
+    for key in meta.keys { let _=vm.metadata_api("update_post_meta",arr([uint(saved.id),text(key),meta.get(key)]))? }
+    vm.post_saved(saved,before,args.items.len()<3 || args.at(2).truth())?
+    uint(saved.id)
+}
+
+pub fn Machine.post_write_api(mut vm: Machine, name: str, args: Val) -> Option<Val> needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+    let result=match name {
+        "wp_insert_post" | "wp_update_post" => vm.write_php_post(args,name=="wp_update_post")?
+        "wp_transition_post_status" => {
+            vm.post_transition(args.at(2),args.at(0).data,args.at(1).data)?
+            null()
+        }
+        "wp_after_insert_post" => {
+            let p=vm.post_arg(args.at(0))?
+            if p.id>0 {
+                let item=vm.instance("WP_Post",p.php_fields())
+                let _=vm.apply(name,arr([uint(p.id),item,args.at(1),args.at(2)]),false)?
+            }
+            null()
+        }
+        _ => return .None
+    }
+    .Some(result)
+}
+
+test "plugin post writes persist unslashed content and dispatch insert and update hooks" {
+    provide { std.sys.Host } {
+        let tmp=std.r#test.TempDir.with_prefix("bp-save")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let cfg=Config {sqlite:"${tmp.path()}/site.sqlite",prefix:"journal_",writable:true,demo_password:"example for tests",url:"http://journal.test"}
+        prepare_demo(cfg)?
+        provide { SQLite(cfg) } {
+            let req=Request {user_id:1,now:std.sys.Clock.wall().ns}
+            let vm=Machine.for_site(Site.load(cfg)?,req,cfg)
+            let saved=vm.run_source(r#"<?php
+                $events=[];
+                add_filter('wp_insert_post_data',function($data,$input,$raw,$editing){
+                    if (!$editing) $data['post_excerpt']='Brief';
+                    return $data;
+                },10,4);
+                add_action('save_post_post',function($id,$post,$updating){
+                    global $events;
+                    $events[]=[$post->post_status,$updating,get_post_meta($id,'credit',true)];
+                },10,3);
+                $id=wp_insert_post(wp_slash(['post_title'=>"Pat's note",'post_content'=>'A\\B','meta_input'=>['credit'=>'A\\B']]),true);
+                $updated=wp_update_post(['ID'=>$id,'post_status'=>'publish'],true,false);
+                $p=get_post($id);
+                return [$id===$updated,$p->post_title,$p->post_content,$p->post_excerpt,$events,did_action('wp_after_insert_post'),
+                    is_wp_error(wp_update_post(['ID'=>0],true)),wp_insert_post([])];
+            "#,"save.php")?
+            assert saved.json()==r#"[true,"Pat's note","A\\B","Brief",[["draft",false,"A\\B"],["publish",true,"A\\B"]],1,true,0]"#
+        }
+    }
+}

@@ -67,7 +67,7 @@ priv fn Machine.metadata_write(mut vm: Machine, operation: str, kind: str, id: u
     if !metadata_source(kind) || key.is_empty() || id==0 || !Db.writable() { return boolean(false) }
     let table = "${Db.prefix()}${kind}meta"
     let id_field = if kind=="user" { "umeta_id" } else { "meta_id" }
-    let value = vm.deref(input)
+    let value = slash_fields(vm.deref(input),true,0)
     if operation!="delete" {
         value = vm.apply("sanitize_${kind}_meta_$key",arr([value,text(key),text(kind),text("")]),true)?
     }
@@ -117,6 +117,14 @@ priv fn Machine.metadata_write(mut vm: Machine, operation: str, kind: str, id: u
 }
 
 pub fn Machine.metadata_api(mut vm: Machine, name: str, args: Val) -> Option<Val> needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+    if name=="get_post_custom" || name=="get_post_custom_keys" || name=="get_post_custom_values" {
+        let values=name=="get_post_custom_values"
+        let id=vm.post_id(args.at(if values { 1 } else { 0 }))
+        let meta=vm.metadata_read("post",id,"",false,false)?
+        if values { return .Some(meta.get(args.at(0).php_string())) }
+        if name=="get_post_custom_keys" { return .Some(if meta.keys.is_empty() { null() } else { strings(meta.keys) }) }
+        return .Some(meta)
+    }
     if name=="get_user_option" || name=="update_user_option" || name=="delete_user_option" {
         return .Some(vm.user_option(name,args)?)
     }

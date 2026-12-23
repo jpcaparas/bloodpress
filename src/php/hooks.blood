@@ -127,6 +127,13 @@ pub fn Machine.hook_api(mut vm: Machine, name: str, args: Val) -> Option<Val> ne
             vm.hooks.retain({ h => h.tag != tag || !keep_all && h.priority != only })
             boolean(true)
         }
+        "apply_filters_deprecated" | "do_action_deprecated" => {
+            let filter=name.starts_with("apply")
+            if vm.has_hook(tag,null()).truth() {
+                let _=vm.apply("deprecated_hook_run",arr([text(tag),args.at(3),args.at(2),args.at(4)]),false)?
+                vm.apply(tag,cb,filter)?
+            } else if filter { cb.at(0) } else { null() }
+        }
         "apply_filters" | "do_action" | "apply_filters_ref_array" | "do_action_ref_array" => {
             let filter = name.starts_with("apply")
             let supplied = if name.ends_with("_array") { cb.clone() } else { args.tail(1) }
