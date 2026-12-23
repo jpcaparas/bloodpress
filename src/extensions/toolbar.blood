@@ -1,0 +1,115 @@
+namespace bloodpress
+
+/// Nodes are stored by ID and attached to their parents at render time.
+pub fn Machine.bar_method(mut vm: Machine, receiver: Val, key: str, args: Val) -> Val needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+    if !(receiver.kind is .Handle) { fail vm.error("A toolbar object is required") }
+    let slot=number(receiver.data)
+    let nodes=vm.cells[slot].get("nodes").php_array()
+    let a=args.at(0)
+    match key {
+        "add_node" | "add_menu" | "add_group" => {
+            let fields=vm.deref(a)
+            let id=fields.str_at("id")
+            if id.is_empty() { id=slugify(strip_tags(fields.str_at("title"))) }
+            if id.is_empty() || id==fields.str_at("parent") { return null() }
+            let props=merge_arrays(arr([vm.deref(nodes.get(id)),fields]),true)
+            props.put("id",text(id))
+            if key=="add_group" { props.put("group",boolean(true)) }
+            let node=vm.instance("stdClass",props)
+            nodes.put(id,node)
+            vm.cells[slot].put("nodes",nodes)
+            null()
+        }
+        "remove_node" | "remove_menu" => {
+            nodes.drop_key(a.php_string())
+            vm.cells[slot].put("nodes",nodes)
+            null()
+        }
+        "get_node" => nodes.get(a.php_string())
+        "get_nodes" => nodes
+        "render" => { vm.write(vm.toolbar_markup(nodes))?; null() }
+        _ => fail vm.error("Unknown toolbar method $key")
+    }
+}
+
+priv fn Machine.toolbar_children(vm: Machine, nodes: Val, parent: str, depth: u64) -> str {
+    if depth>=12 { return "" }
+    let items=""
+    for i in 0..nodes.items.len() {
+        let node=vm.deref(nodes.items[i])
+        let above=node.str_at("parent")
+        if above!=parent && !(parent.is_empty() && (above=="root" || !nodes.has(above))) { continue }
+        let id=nodes.keys[i].clone()
+        let meta=node.get("meta")
+        let href=clean_link(node.str_at("href"))
+        let children=vm.toolbar_children(nodes,id,depth+1)
+        let classes=esc(meta.str_at("class"))
+        if !children.is_empty() { classes.push(" menupop") }
+        items.push("<li id=\"wp-admin-bar-${esc(id)}\" class=\"$classes\">")
+        if !node.get("group").truth() {
+            let tag=if href.is_empty() { "span" } else { "a" }
+            items.push("<$tag class=\"ab-item\"")
+            if !href.is_empty() { items.push(" href=\"${esc(href)}\"") }
+            if !children.is_empty() { items.push(" aria-haspopup=\"true\"") }
+            for field in ["title","target","rel","tabindex","lang","dir"] {
+                if meta.has(field) { items.push(" $field=\"${esc(meta.str_at(field))}\"") }
+            }
+            items.push(">${node.str_at("title")}</$tag>")
+        }
+        if !children.is_empty() {
+            items.push("<div class=\"ab-sub-wrapper\"><ul class=\"ab-submenu\" id=\"wp-admin-bar-${esc(id)}-default\">$children</ul></div>")
+        }
+        items.push(meta.str_at("html"))
+        items.push("</li>")
+    }
+    items
+}
+
+priv fn Machine.toolbar_markup(vm: Machine, nodes: Val) -> str {
+    if nodes.items.is_empty() { return "" }
+    let items=vm.toolbar_children(nodes,"",0)
+    if items.is_empty() { return "" }
+    let output="<link rel=\"stylesheet\" href=\"/bp-assets/toolbar.css\"><div id=\"wpadminbar\" role=\"navigation\" aria-label=\"Site tools\">"
+    output.push("<div id=\"wp-toolbar\"><ul id=\"wp-admin-bar-root-default\" class=\"ab-top-menu\">$items</ul></div></div>")
+    output
+}
+
+pub fn Machine.show_toolbar(mut vm: Machine) needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+    if vm.data.has("toolbar_rendered") { return }
+    vm.data.put("toolbar_rendered",boolean(true))
+    let bar=vm.get_global("wp_admin_bar")
+    if !(bar.kind is .Handle) && !vm.has_hook("admin_bar_menu",null()).truth() { return }
+    if !(vm.admin_api("is_admin_bar_showing",array())? ?? boolean(false)).truth() { return }
+    if !(bar.kind is .Handle) {
+        bar=vm.instance("WP_Admin_Bar",obj([("nodes",array())]))
+        vm.store_global("wp_admin_bar",bar.clone())
+        vm.action("admin_bar_init")?
+    }
+    let _=vm.apply("admin_bar_menu",arr([bar.clone()]),false)?
+    vm.action("wp_before_admin_bar_render")?
+    let _=vm.bar_method(bar,"render",array())?
+    vm.action("wp_after_admin_bar_render")?
+}
+
+test "toolbar builds extension items once after later parent registrations" {
+    provide { std.sys.Host, NoSite } {
+        let vm=Machine.new()
+        vm.req.user_id=9
+        let _=vm.run_source(r#"<?php
+            add_action('admin_bar_menu', function ($bar) {
+                $bar->add_node(['parent'=>'reading','id'=>'open','title'=>'Chapter','href'=>'#chapter']);
+                $bar->add_menu(['id'=>'reading','title'=>'Journal','href'=>'/index']);
+                $bar->add_node(['id'=>'reading','title'=>'Notes']);
+                $bar->add_node(['id'=>'old','title'=>'Old']);
+                $bar->remove_node('old');
+            });
+        "#,"bar.php")?
+        vm.show_toolbar()?
+        let page=vm.drain()
+        assert page.contains("wp-admin-bar-reading") && page.contains("href=\"/index\">Notes")
+        assert page.contains("wp-admin-bar-open") && page.contains("href=\"#chapter\"")
+        assert !page.contains("Old")
+        vm.show_toolbar()?
+        assert vm.output.is_empty()
+    }
+}

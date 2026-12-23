@@ -79,6 +79,9 @@ pub fn Machine.decorate_desk(mut vm: Machine, move response: http.Response) -> h
     if !menu.is_empty() { document=insert_at_marker(document,"</nav><div class=\"session\">",menu,false) }
     let head=vm.drain()
     if !head.is_empty() { document=insert_at_marker(document,"</head>",head,false) }
+    vm.show_toolbar()?
+    let bar=vm.drain()
+    if !bar.is_empty() { document=insert_at_marker(document,"</header><main class=\"workspace\">",bar,false) }
     vm.action("admin_notices")?
     vm.action("all_admin_notices")?
     let notices=vm.drain()
@@ -119,6 +122,7 @@ pub fn Machine.admin_api(mut vm: Machine, name: str, args: Val) -> Option<Val> n
         "wpautop" => text(paragraphs(args.at(0).php_string()))
         "get_admin_url" => text(url_join("${vm.site.base}/wp-admin/",args.at(1).data))
         "network_admin_url" | "self_admin_url" | "user_admin_url" => text(url_join("${vm.site.base}/wp-admin/",args.at(0).data))
+        "wp_admin_bar_render" => { vm.show_toolbar()?; null() }
         "is_admin_bar_showing" => {
             let shown=vm.data.get("show_admin_bar")
             let default=if shown.kind is .Null { vm.req.user_id!=0 } else { shown.truth() }

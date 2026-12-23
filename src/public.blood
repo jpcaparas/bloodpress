@@ -47,6 +47,7 @@ pub fn front(req: Request, site: Site, mut vm: Machine) -> http.Response needs {
         vm.theme_head()?
         head = vm.drain()
         vm.action("wp_body_open")?
+        vm.show_toolbar()?
         opening = vm.drain()
     }
     let out = masthead(site,title,head,opening)?

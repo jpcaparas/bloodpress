@@ -131,8 +131,8 @@ pub fn Machine.template_api(mut vm: Machine, name: str, args: Val) -> Option<Val
         }
         "is_child_theme" => boolean(vm.theme != vm.template)
         "wp_head" => { vm.theme_head()?; null() }
-        "wp_body_open" => { vm.action("wp_body_open")?; null() }
-        "wp_footer" => { vm.action("wp_footer")?; vm.print_assets("scripts",true)?; null() }
+        "wp_body_open" => { vm.action("wp_body_open")?; vm.show_toolbar()?; null() }
+        "wp_footer" => { vm.show_toolbar()?; vm.action("wp_footer")?; vm.print_assets("scripts",true)?; null() }
         "is_rtl" => {
             let locale = vm.site.option("WPLANG").split("_")[0]
             let rtl: Vec<str> = ["ar","fa","he","ur","ps","ug","yi","ckb","dv"]
