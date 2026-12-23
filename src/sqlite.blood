@@ -1,0 +1,61 @@
+namespace bloodpress
+
+priv fn open_file(cfg: Config) -> Mutex<bsqlite.Database> needs { std.sys.Fs, std.sys.Random } fails { DbError } {
+    let key = std.crypto.SipKey.random() ?? fail DbError.Configuration
+    let db = try {
+        if cfg.writable { bsqlite.Database.open_rw_with_key(cfg.sqlite, key)? }
+        else { bsqlite.Database.open_with_key(cfg.sqlite, key)? }
+    } catch { e => fail DbError.Sqlite(e) }
+    Mutex.new(move db)
+}
+
+priv fn close_file(move db: Mutex<bsqlite.Database>) needs { std.sys.Fs } {
+    bsqlite.Database.close(Mutex.into_inner(move db))
+}
+
+priv fn sqlite_text(val: bsqlite.OwnedVal) -> str fails { DbError } {
+    match val {
+        .Null => ""
+        .Int(n) => "$n"
+        .Real(n) => "$n"
+        .Text(data) | .Blob(data) => std.text.from_utf8_slice(data) ?? fail DbError.Encoding
+    }
+}
+
+priv fn sqlite_query(mut db: bsqlite.Database, sql: str, params: Vec<str>, writable: bool) -> Table needs { std.sys.Fs, std.sys.Clock } fails { DbError } {
+    db.set_clock_wall_ns(std.sys.Clock.wall().ns)
+    let bindings: Vec<bsqlite.OwnedVal> = []
+    for value in params { bindings.push(.Text(std.bytes.of_str(value))) }
+    if sql.starts_with("SELECT ") || sql.starts_with("PRAGMA ") {
+        let data = db.query_params(sql, bindings) catch { e => fail DbError.Sqlite(e) }
+        let result = Table {}
+        for col in data.columns { result.columns.push(col.name.clone()) }
+        for r in data.rows {
+            let row: Vec<str> = []
+            for val in r.vals { row.push(sqlite_text(val)?) }
+            result.rows.push(row)
+        }
+        return result
+    }
+    if !writable { fail .ReadOnly }
+    if params.is_empty() {
+        let _ = db.exec(sql) catch { e => fail DbError.Sqlite(e) }
+    } else {
+        let _ = db.exec_params(sql, bindings) catch { e => fail DbError.Sqlite(e) }
+    }
+    Table { affected: std.num.max(db.changes(), 0).to_u64(), inserted: std.num.max(db.last_insert_rowid(), 0).to_u64() }
+}
+
+/// One file handle per request. A transaction and its generated row IDs stay
+/// on that handle, including when a hook calls back into the database.
+pub layer SQLite(cfg: Config): Db needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { DbError } {
+    let file: Mutex<bsqlite.Database> = open_file(cfg)?
+    defer close_file(move file)
+    fn query(sql: str, params: Vec<str>) -> Table fails { DbError } {
+        let result = Mutex.with(file, { mut db => try sqlite_query(mut db, sql, params, cfg.writable) })
+        match result { .Ok(data) => data, .Err(e) => fail e }
+    }
+    fn prefix() -> str { cfg.prefix.clone() }
+    fn writable() -> bool { cfg.writable }
+    fn sqlite() -> bool { true }
+}

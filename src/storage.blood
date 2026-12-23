@@ -51,6 +51,7 @@ pub enum DbError {
     Transport
     Protocol
     Server(u16)
+    Sqlite(bsqlite.Error)
     ReadOnly
     TooLarge
     Parameters
