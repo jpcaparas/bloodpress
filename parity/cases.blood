@@ -37,6 +37,19 @@ pub fn cases_for(base: str) -> Vec<Case> needs { http.Client } {
         "/wp-admin/edit-comments.php"] {
         cases.push(Case {path:path.clone(),check:.Transport})
     }
+    cases.push(Case {path:"/xmlrpc.php?rsd",check:.Transport})
+    for (name,params,label) in [
+        ("demo.sayHello","","hello"),
+        ("demo.addTwoNumbers","<param><value><i4>-11</i4></value></param><param><value><int>30</int></value></param>","signed addition"),
+        ("demo.addTwoNumbers","<param><value><string>4</string></value></param><param><value><int>1</int></value></param>","wrong type"),
+        ("system.getCapabilities","","specifications"),
+        ("system.multicall","<param><value><array><data><value><struct><member><name>methodName</name><value>demo.sayHello</value></member><member><name>params</name><value><array><data/></array></value></member></struct></value><value><struct><member><name>methodName</name><value>system.multicall</value></member><member><name>params</name><value><array><data/></array></value></member></struct></value></data></array></value></param>","nested multicall"),
+        ("wp.noSuchMethod","","unknown method")
+    ] {
+        let body = "<methodCall><methodName>$name</methodName><params>$params</params></methodCall>"
+        cases.push(Case {path:"/xmlrpc.php",method:.Post,check:.Exact,body,xml:label.clone()})
+    }
+    cases.push(Case {path:"/xmlrpc.php",method:.Post,check:.Exact,body:"<methodCall>",xml:"truncated XML"})
     for path in ["/robots.txt", "/feed/", "/comments/feed/", "/wp-sitemap.xml", "/wp-sitemap-posts-post-1.xml"] {
         cases.push(Case { path: path.clone(), check: .Exact })
     }

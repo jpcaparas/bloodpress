@@ -1,6 +1,6 @@
 # Bloodpress parity
 
-**229 passed, 17 failed** across 246 paired requests.
+**238 passed, 16 failed** across 254 paired requests.
 
 Both servers receive the same method, path, query, supplied headers and body. Redirects stay visible. Each row compares status, Content-Type and Location. Transport ends there. Title compares the HTML title, with a content marker when indicated. Exact compares the UTF-8 body. REST checks Allow, pagination, robots, nosniff, Link, Vary and CORS headers. JSON compares the entire decoded body, including error messages, ignoring object order. HEAD checks for empty bodies. Differences show reference first and the first divergent JSON path where applicable.
 
@@ -42,7 +42,7 @@ These rows are a sample. They do not certify complete route or schema coverage, 
 | pass | `GET /wp-admin/edit.php?post_type=page` | transport |  |
 | pass | `GET /wp-admin/post-new.php` | transport |  |
 | pass | `GET /wp-login.php` | transport |  |
-| FAIL | `GET /xmlrpc.php` | transport | HTTP 405 vs 404, Content-Type |
+| pass | `GET /xmlrpc.php` | transport |  |
 | pass | `GET /?cat=1` | transport |  |
 | pass | `GET /?cat=99999999` | transport |  |
 | pass | `GET /?category_name=uncategorized` | transport |  |
@@ -66,6 +66,14 @@ These rows are a sample. They do not certify complete route or schema coverage, 
 | pass | `GET /wp-admin/themes.php` | transport |  |
 | pass | `GET /wp-admin/plugins.php` | transport |  |
 | pass | `GET /wp-admin/edit-comments.php` | transport |  |
+| pass | `GET /xmlrpc.php?rsd` | transport |  |
+| pass | `POST /xmlrpc.php (hello)` | exact |  |
+| pass | `POST /xmlrpc.php (signed addition)` | exact |  |
+| pass | `POST /xmlrpc.php (wrong type)` | exact |  |
+| pass | `POST /xmlrpc.php (specifications)` | exact |  |
+| pass | `POST /xmlrpc.php (nested multicall)` | exact |  |
+| pass | `POST /xmlrpc.php (unknown method)` | exact |  |
+| pass | `POST /xmlrpc.php (truncated XML)` | exact |  |
 | FAIL | `GET /robots.txt` | exact | body |
 | FAIL | `GET /feed/` | exact | HTTP 200 vs 404, Content-Type, body |
 | FAIL | `GET /comments/feed/` | exact | HTTP 200 vs 404, Content-Type, body |

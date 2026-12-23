@@ -15,6 +15,7 @@ pub struct Case {
     contains: str = ""
     body: str = ""
     origin: str = ""
+    xml: str = ""
 }
 
 pub struct Results {
@@ -26,7 +27,10 @@ pub struct Results {
 
 priv fn request_case(base: str, c: Case) -> http.ClientResponse needs { http.Client } fails { http.ClientError } {
     let req = http.ClientRequest.new(c.method, "$base${c.path}").with_timeout(http.ClientTimeout { total_ms: 12000 })
-    if !c.body.is_empty() { req = req.with_json_body(c.body) }
+    if !c.xml.is_empty() {
+        req = req.with_text_body(c.body)
+        req = req.clone().with_header("Content-Type","text/xml") ?? req.clone()
+    } else if !c.body.is_empty() { req = req.with_json_body(c.body) }
     if !c.origin.is_empty() { req = req.clone().with_header("Origin", c.origin) ?? req.clone() }
     http.Client.execute(req)?
 }
@@ -135,7 +139,7 @@ priv fn row(mut results: Results, c: Case, diff: str) {
     let status = if diff.is_empty() { "pass" } else { "FAIL" }
     if diff.is_empty() { results.passed += 1 } else { results.failed += 1 }
     let path = c.path.replace("|", "%7C").replace("${backtick()}", "%60")
-    let note = if !c.origin.is_empty() { " (with Origin)" } else if c.body == "{" { " (malformed JSON)" } else if !c.body.is_empty() { " ${c.body.replace("|","%7C").replace(backtick(),"%60")}" } else { "" }
+    let note = if !c.xml.is_empty() { " (${c.xml})" } else if !c.origin.is_empty() { " (with Origin)" } else if c.body == "{" { " (malformed JSON)" } else if !c.body.is_empty() { " ${c.body.replace("|","%7C").replace(backtick(),"%60")}" } else { "" }
     let request = "${label(c)} $path$note"
     results.rows.push("| $status | ${backtick()}$request${backtick()} | ${check_name(c)} | ${diff.replace("|", "\\|")} |\n")
 }
