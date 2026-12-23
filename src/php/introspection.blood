@@ -2,7 +2,7 @@ namespace bloodpress
 
 pub fn native_class(name: str) -> bool {
     match std.text.lower(name) {
-        "stdclass" | "exception" | "runtimeexception" | "wp_error" | "wp_user" | "wp_post" | "wp_term" | "wp_comment" | "wp_rest_response" | "wp_rest_server" | "wp_rest_request" | "wp_http_response" => true
+        "closure" | "stdclass" | "exception" | "runtimeexception" | "wp_error" | "wp_user" | "wp_post" | "wp_term" | "wp_comment" | "wp_rest_response" | "wp_rest_server" | "wp_rest_request" | "wp_http_response" => true
         _ => false
     }
 }
@@ -10,6 +10,11 @@ pub fn native_class(name: str) -> bool {
 /// Keep in sync with the native PHP and site dispatchers.
 pub fn intrinsic(name: str) -> bool {
     match name {
+        "extension_loaded" | "get_loaded_extensions" | "is_customize_preview" => true
+        "add_allowed_options" | "add_option_whitelist" | "remove_allowed_options" | "remove_option_whitelist" => true
+        "wp_parse_args" | "array_merge" | "array_replace" | "use_block_editor_for_post" | "use_block_editor_for_post_type" => true
+        "register_setting" | "unregister_setting" | "get_registered_settings" | "add_settings_field" | "add_settings_section" => true
+        "checked" | "selected" | "disabled" | "readonly" | "wp_readonly" => true
         "is_rtl" | "version_compare" | "enum_exists" | "interface_exists" | "trait_exists" => true
         "method_exists" | "property_exists" | "get_parent_class" | "is_callable" => true
         "spl_autoload_register" | "spl_autoload_unregister" | "spl_autoload_functions" | "spl_autoload_call" => true

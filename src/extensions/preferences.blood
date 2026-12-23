@@ -1,0 +1,135 @@
+namespace bloodpress
+
+pub fn merge_arrays(lists: Val, preserve: bool) -> Val {
+    let out = array()
+    for list in lists.items {
+        for i in 0..list.items.len() {
+            let key = list.keys[i]
+            if !preserve && is_integer(key) { out.push(list.at(i)) }
+            else { out.put(key,list.at(i)) }
+        }
+    }
+    out
+}
+
+pub fn parse_args(input: Val, defaults: Val) -> Val {
+    let parsed = array()
+    if input.kind is .Object | .Array { parsed = input.php_array() }
+    else {
+        for (k,v) in http.Form.parse(input.php_string()) {
+            if k.ends_with("[]") {
+                let key = k[0..k.len()-2].clone()
+                let values = parsed.get(key)
+                if !(values.kind is .Array) { values = array() }
+                values.push(text(v))
+                parsed.put(key,values)
+            } else { parsed.put(k,text(v)) }
+        }
+    }
+    if !(defaults.kind is .Array) { return parsed }
+    merge_arrays(arr([defaults.clone(),parsed]),false)
+}
+
+pub fn Machine.block_editor(mut vm: Machine, kind: str) -> bool needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+    let supported = kind=="post" || kind=="page" || kind=="wp_block" || kind=="wp_template" || kind=="wp_template_part"
+    if !supported { return false }
+    vm.apply("use_block_editor_for_post_type",arr([boolean(true),text(kind)]),true)?.truth()
+}
+
+pub fn Machine.block_editor_for(mut vm: Machine, p: Post) -> bool needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+    let supported = vm.block_editor(p.kind)?
+    let post = vm.instance("WP_Post",p.php_fields())
+    vm.apply("use_block_editor_for_post",arr([boolean(supported),post]),true)?.truth()
+}
+
+pub fn Machine.allow_options(mut vm: Machine, input: Val, current: Val, remove: bool) -> Val {
+    let result = if current.kind is .Array { current.clone() } else { vm.data.get("allowed_options").php_array() }
+    for i in 0..input.items.len() {
+        let page = input.keys[i]
+        let names = input.at(i)
+        let group = result.get(page).php_array()
+        let next = array()
+        for option in group.items {
+            if !remove || !names.items.any({ value => value.data==option.data }) { next.push(option.clone()) }
+        }
+        if !remove {
+            for option in names.items {
+                if !next.items.any({ value => value.data==option.data }) { next.push(option.clone()) }
+            }
+        }
+        result.put(page,next)
+    }
+    if !(current.kind is .Array) { vm.data.put("allowed_options",result.clone()) }
+    result
+}
+
+pub fn Machine.preference_api(mut vm: Machine, name: str, args: Val) -> Option<Val> needs { Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { PhpError } {
+    let a = args.at(0)
+    let b = args.at(1)
+    let c = args.at(2)
+    let value = match name {
+        "add_allowed_options" | "add_option_whitelist" => vm.allow_options(a,b,false)
+        "remove_allowed_options" | "remove_option_whitelist" => vm.allow_options(a,b,true)
+        "wp_parse_args" => parse_args(vm.deref(a),b)
+        "use_block_editor_for_post_type" => boolean(vm.block_editor(a.data)?)
+        "use_block_editor_for_post" => {
+            let post = vm.post_arg(a)?
+            boolean(vm.block_editor_for(post)?)
+        }
+        "register_setting" => {
+            let attrs = if c.kind is .Array && !c.is_list() { c.php_array() } else { array() }
+            if c.truth() && !attrs.truth() { attrs.put("sanitize_callback",c) }
+            if !attrs.has("type") { attrs.put("type",text("string")) }
+            attrs.put("group",a.clone())
+            if attrs.get("sanitize_callback").truth() { vm.add_hook("sanitize_option_${b.data}",attrs.get("sanitize_callback"),10,1) }
+            vm.register_item("settings",b.data,attrs)
+            let _ = vm.allow_options(obj([(a.data.clone(),arr([b.clone()]))]),null(),false)
+            let _ = vm.apply("registered_setting",arr([a,b]),false)?
+            null()
+        }
+        "unregister_setting" => {
+            let item = vm.data.get("settings").get(b.data)
+            if item.get("sanitize_callback").truth() { let _ = vm.remove_hook("sanitize_option_${b.data}",item.get("sanitize_callback"),10) }
+            let _ = vm.unregister_item("settings",b.data)
+            let _ = vm.allow_options(obj([(a.data.clone(),arr([b.clone()]))]),null(),true)
+            let _ = vm.apply("unregistered_setting",arr([a,b]),false)?
+            null()
+        }
+        "get_registered_settings" => vm.data.get("settings").php_array()
+        "add_settings_section" => {
+            let section = obj([("id",a.clone()),("title",b),("callback",c),("args",args.at(4))])
+            vm.register_item("sections:${args.at(3).data}",a.data,section)
+            null()
+        }
+        "add_settings_field" => {
+            let section = if args.items.len()>4 { args.at(4).php_string() } else { "default" }
+            let page = args.at(3).data
+            let field = obj([("id",a.clone()),("title",b),("callback",c),("args",args.at(5).php_array()),("section",text(section))])
+            vm.register_item("fields:$page","$section:${a.data}",field)
+            null()
+        }
+        "checked" | "selected" | "disabled" | "readonly" | "wp_readonly" => {
+            let attr = if name=="wp_readonly" { "readonly" } else { name.clone() }
+            let wanted = if args.items.len()>1 { b.php_string() } else { "1" }
+            let markup = if a.php_string()==wanted { " $attr='$attr'" } else { "" }
+            if args.items.len()<3 || c.truth() { vm.write(markup)? }
+            text(markup)
+        }
+        _ => return .None
+    }
+    .Some(value)
+}
+
+test "registered settings provide defaults, sanitizer callbacks and page fields" {
+    provide { std.sys.Host, NoSite } {
+        let vm = Machine.new()
+        let values = vm.run_source(r#"<?php
+            register_setting('reading', 'favorite', ['default'=>'moss', 'sanitize_callback'=>'strtolower']);
+            add_settings_field('palette', 'Palette', function () { echo 'Field'; }, 'reading');
+            $options = wp_parse_args('n=5&color=blue', ['color'=>'black','size'=>'M']);
+            return [get_option('favorite'),apply_filters('sanitize_option_favorite','ROSE'),$options['color'],$options['size']];
+        "#,"settings.php")?
+        assert values.json()==r#"["moss","rose","blue","M"]"#
+        assert vm.data.get("fields:reading").has("default:palette")
+    }
+}

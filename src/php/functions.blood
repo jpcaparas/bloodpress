@@ -125,7 +125,8 @@ pub fn Machine.dispatch_call(mut vm: Machine, cb: Val, args: Arguments) -> Val n
     if cb.kind is .Array {
         let target = cb.at(0)
         method = cb.at(1).data
-        if target.kind is .Handle {
+        if target.kind is .Callback { class_name = "Closure"; receiver = target }
+        else if target.kind is .Handle {
             class_name = vm.class_name(target)
             receiver = target
         } else { class_name = target.data.clone() }

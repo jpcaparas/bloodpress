@@ -27,6 +27,11 @@ pub fn Machine.construct_native(mut vm: Machine, name: str, args: Val) -> Option
 pub fn Machine.native_method(mut vm: Machine, receiver: Val, class: str, method: str, args: Val) -> Val fails { PhpError } {
     let object = vm.deref(receiver)
     let key = std.text.lower(method)
+    if class.eq_ignore_ascii_case("Closure") {
+        if key=="bind" { return vm.bind_closure(args.at(0),args.at(1),if args.items.len()>2 { args.at(2) } else { text("static") })? }
+        if key=="bindto" { return vm.bind_closure(receiver,args.at(0),if args.items.len()>1 { args.at(1) } else { text("static") })? }
+        if key=="fromcallable" { return args.at(0) }
+    }
     match key {
         "getmessage" | "get_error_message" => object.get("message")
         "getcode" | "get_error_code" => object.get("code")
@@ -72,6 +77,8 @@ pub fn Machine.builtin(mut vm: Machine, name: str, args: Arguments) -> Val needs
     let a = args.items.at(0)
     let b = args.items.at(1)
     match name {
+        "extension_loaded" => boolean(match std.text.lower(a.data) { "core" | "standard" | "date" | "json" => true, _ => false })
+        "get_loaded_extensions" => if a.truth() { array() } else { strings(["Core","standard","date","json"]) }
         "version_compare" => version_compare(args.items)
         "function_exists" => {
             let fn_name = std.text.lower(std.text.strip_prefix(a.data,"\\") ?? a.data.clone())
@@ -126,6 +133,7 @@ pub fn Machine.builtin(mut vm: Machine, name: str, args: Arguments) -> Val needs
             text(std.text.join(strings,separator))
         }
         "explode" => strings(b.php_string().split(a.php_string()))
+        "array_merge" | "array_replace" => merge_arrays(args.items,name=="array_replace")
         "array_values" => arr(a.items.clone())
         "array_keys" => strings(a.keys)
         "array_diff" | "array_intersect" | "in_array" => {

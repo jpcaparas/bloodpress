@@ -92,6 +92,7 @@ pub fn Machine.cms_api(mut vm: Machine, name: str, args: Val) -> Val needs { Db,
         "untrailingslashit" => text(no_slash(key))
         "get_current_user_id" => uint(vm.req.user_id)
         "is_user_logged_in" => boolean(vm.req.user_id != 0)
+        "is_customize_preview" => boolean(vm.constants.get("WP_CUSTOMIZE").truth())
         "is_admin" => boolean(vm.req.admin())
         "is_ssl" => boolean(vm.site.secure())
         "wp_doing_ajax" => boolean(vm.req.path == "/wp-admin/admin-ajax.php")
@@ -120,6 +121,7 @@ pub fn Machine.cms_api(mut vm: Machine, name: str, args: Val) -> Val needs { Db,
         "is_wp_error" => boolean(vm.class_name(a) == "WP_Error")
         "absint" => uint(number(std.text.strip_prefix(key,"-") ?? key.clone()))
         _ => {
+            if vm.preference_api(name,args)? is .Some(value) { return value }
             if vm.theme_setup_api(name,args) is .Some(value) { return value }
             if vm.template_api(name,args)? is .Some(value) { return value }
             if vm.loop_api(name,args)? is .Some(value) { return value }

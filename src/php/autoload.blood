@@ -81,3 +81,35 @@ test "grouped imports and autoloaders retain order and avoid recursive callbacks
         assert result.json()==r#"[false,"pen","Paper\\Label",1,"Shop\\Order"]"#
     }
 }
+
+pub fn Machine.bind_closure(mut vm: Machine, closure: Val, target: Val, scope: Val) -> Val fails { PhpError } {
+    if !(closure.kind is .Callback) { fail vm.error("Expected a closure to bind") }
+    let f = vm.functions.lookup(closure.data) ?? fail vm.error("Closure is not defined")
+    let _ = f.captured.remove("this")
+    if target.kind is .Handle { f.captured.insert("this",vm.cell(target.clone())) }
+    if scope.kind is .Handle { f.owner=vm.class_name(scope) }
+    else if scope.kind is .Text && scope.data!="static" { f.owner=scope.data.clone() }
+    else if scope.kind is .Null { f.owner="" }
+    vm.sequence+=1
+    let name = "@closure${vm.sequence}"
+    f.name = name.clone()
+    vm.functions.insert(name.clone(),f)
+    Val {kind:.Callback,data:name}
+}
+
+test "binding a closure preserves captured variables and creates independent receivers" {
+    provide { std.sys.Host, NoSite } {
+        let vm = Machine.new()
+        let result = vm.run_source(r#"<?php
+            class Box { public $label; }
+            $a = new Box(); $b = new Box();
+            $a->label = "first"; $b->label = "second";
+            $suffix = "!";
+            $get = function () use ($suffix) { return $this->label . $suffix; };
+            $one = Closure::bind($get, $a);
+            $two = $one->bindTo($b);
+            return [$one(), $two(), extension_loaded('JSON'), extension_loaded('imagick')];
+        "#,"binding.php")?
+        assert result.json()==r#"["first!","second!",true,false]"#
+    }
+}
