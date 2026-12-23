@@ -94,6 +94,9 @@ single post, page, search and 404 on SQLite and MariaDB with both plugins
 enabled. The browser check included a comment submitted through the theme.
 These checks cover specific paths. PHP syntax, standard functions, CMS
 callbacks, bundled script dependencies and template selection are partial.
+[Plugin REST routes](.agents/skills/add-rest-route/SKILL.md) support named
+captures, method groups, permission callbacks, basic validation, custom
+responses, errors and namespace discovery.
 Missing calls can end a request with a server-side diagnostic. Use trusted
 local code only.
 

@@ -48,6 +48,8 @@ from loading, set `BP_SKIP_PLUGINS=1` or `BP_SKIP_THEMES=1` while recovering.
   Public forms, the desk and REST share the same persisted records.
 - `src/rest/` holds route definitions, input validation and resource handlers.
   Check permissions on every action. The registry alone only advertises a route.
+  See the [route guide](.agents/skills/add-rest-route/SKILL.md) for a plugin
+  endpoint and the native dispatch checklist.
 - `src/admin/` serves the desk using `assets/desk.css` and `assets/desk.js`.
   Small forms use the authenticated REST helper in `desk.js`.
   The editor keeps its block codec in `assets/block-codec.js` and its controls
