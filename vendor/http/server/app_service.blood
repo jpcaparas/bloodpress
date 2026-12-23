@@ -726,7 +726,7 @@ priv fn dispatch_service_core<T: Transport>(mut r: Reactor, mut t: T, router: Ro
             detach_on_event(mut r, mut t, slot, ev, now.ms)
             continue
         }
-        let id: ConnId = ConnId { slot: slot.to_u32(), gen }
+        let id: ConnId = ConnId { slot: slot.to_u32(), gen, peer_ipv4: r.slots[slot].peer_ipv4 }
         if ready_before(mut r, mut t, slot, ev.error, now) is .Some((before, got)) {
             let draining: bool = r.phase is ReactorPhase.Draining
             if got {

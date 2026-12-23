@@ -40,7 +40,7 @@ library’s `std.os.Libc` for `std.os.peer_addr`. It adds no foreign symbols.
 
 The released package identified connections by slot and generation. The
 application needed the peer address to trust a reverse proxy. The changes
-in `server/server.blood`, `server/reactor.blood` and
+in `server/server.blood`, `server/reactor.blood`, `server/app_service.blood` and
 `server/reactor_stream.blood` add `PeerAddress`, `BoundServer.run_with_peers`
 and an IPv4 value on the connection ID. The reactor captures that value
 at accept and replaces it with each slot reuse. The worker receives no
