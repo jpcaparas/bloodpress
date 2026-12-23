@@ -1,0 +1,119 @@
+namespace bloodpress
+
+priv fn user_roles(site: Site, selected: str, keep: bool) -> str needs { Db } {
+    let roles = unserialize(site.option("${Db.prefix()}user_roles")) ?? array()
+    let out = ""
+    if keep { out.push(option_html("","Keep current roles",selected)) }
+    for i in 0..roles.keys.len() {
+        let label = roles.items[i].str_at("name")
+        out.push(option_html(roles.keys[i],label,selected))
+    }
+    out
+}
+
+pub fn admin_users(site: Site, req: Request) -> http.Response needs { Db } fails { DbError } {
+    if !req.can("list_users") { return html(403,"You can’t list accounts.") }
+    let out = desk_start(site,req,"users","Users")?
+    let base = "${esc(site.base)}/wp-admin"
+    let search = req.get("s")
+    let role = req.get("role")
+    let page = std.num.clamp(number(req.get("paged")),1,1000000)
+    let filter = Request {user_id:req.user_id,caps:req.caps.clone(),params:[("per_page","20"),("page","$page")]}
+    if !search.is_empty() { filter.params.push(("search",search.clone())) }
+    if !role.is_empty() { filter.params.push(("roles",role.clone())) }
+    let results = find_users(filter,site)?
+    out.push("<div class=\"row\"><h1>Users</h1>")
+    if req.can("create_users") { out.push("<a class=\"button primary\" href=\"$base/user-new.php\">${icon("plus")} Add user</a>") }
+    out.push("</div>")
+    if req.get("saved") == "1" { out.push("<p class=\"notice\" role=\"status\">Account saved.</p>") }
+    out.push("<form class=\"account-find\"><select name=\"role\" aria-label=\"Filter by role\"><option value=\"\">All roles</option>${user_roles(site,role,false)}</select>")
+    out.push("<input type=\"search\" name=\"s\" aria-label=\"Search users\" placeholder=\"Name or address\" value=\"${esc(search)}\"><button class=\"button\">Search</button></form>")
+    out.push("<ul class=\"term-list accounts\">")
+    for row in results.rows {
+        let user = User.from_row(row)?
+        let member = user_membership(site,user.id)?
+        let url = "$base/user-edit.php?user_id=${user.id}"
+        let label = esc(user.name)
+        let entry = if req.can_edit_user(user.id) { "<a href=\"$url\">$label</a>" } else { label }
+        out.push("<li><div><strong>$entry</strong><p class=\"source\">${esc(user.login)} · ${esc(user.email)}</p></div>")
+        out.push("<div class=\"actions\"><span class=\"source\">${esc(std.text.join(member.roles,", "))}</span>")
+        if req.can_edit_user(user.id) { out.push("<a href=\"$url\">Edit</a>") }
+        out.push("</div></li>")
+    }
+    if results.rows.is_empty() { out.push("<li>No accounts match this filter.</li>") }
+    out.push("</ul>")
+    let pages = (results.total+19)/20
+    if pages > 1 {
+        let link = "$base/users.php?role=${encode(role)}&amp;s=${encode(search)}&amp;paged="
+        out.push("<nav class=\"row\">")
+        if page>1 { out.push("<a href=\"$link${page-1}\">Previous</a>") }
+        out.push("<span>Page $page of $pages</span>")
+        if page<pages { out.push("<a href=\"$link${page+1}\">Next</a>") }
+        out.push("</nav>")
+    }
+    desk_finish(out)
+}
+
+priv fn user_input(key: str, label: str, kind: str, value: str, attrs: str) -> str {
+    "<label>${esc(label)}<input type=\"$kind\" name=\"$key\" value=\"${esc(value)}\" $attrs></label>"
+}
+
+pub fn admin_profile(site: Site, req: Request) -> http.Response needs { Db } fails { DbError } {
+    let creating = req.path.ends_with("/user-new.php")
+    let profile = req.path.ends_with("/profile.php")
+    let id = if profile { req.user_id } else { number(req.get("user_id")) }
+    if creating && !req.can("create_users") { return html(403,"You can’t create accounts.") }
+    if !creating && !req.can_edit_user(id) { return html(403,"You can’t edit this account.") }
+    let user = User {}
+    let meta = object()
+    if !creating {
+        user = get_user(id)? ?? return html(404,"This account is no longer available.")
+        meta = user_properties(id)?
+    }
+    let base = "${esc(site.base)}/wp-admin"
+    let back = if profile { "$base/profile.php" } else { "$base/users.php" }
+    let endpoint = if creating { "users" } else if profile { "users/me" } else { "users/$id" }
+    let title = if creating { "Add user" } else if profile { "My profile" } else { "Edit user" }
+    let out = desk_start(site,req,"users",title)?
+    out.push("<div class=\"row\"><h1>$title</h1>")
+    if req.can("list_users") { out.push("<a class=\"link\" href=\"$base/users.php\">All users</a>") }
+    out.push("</div>")
+    if req.get("saved")=="1" { out.push("<p class=\"notice\" role=\"status\">Profile saved.</p>") }
+    out.push("<form class=\"stack profile\" method=\"post\" data-rest=\"$endpoint\" data-return=\"$back?saved=1\">")
+    let login_attrs = if creating { "required autocomplete=\"off\" maxlength=\"60\"" } else { "disabled" }
+    out.push(user_input("username","Username","text",user.login,login_attrs))
+    out.push(user_input("email","Email address","email",user.email,"required maxlength=\"100\""))
+    out.push(user_input("name","Display name","text",user.name,"maxlength=\"250\""))
+    if !creating {
+        out.push("<div class=\"name-pair\">")
+        out.push(user_input("first_name","First name","text",meta.str_at("first_name"),""))
+        out.push(user_input("last_name","Last name","text",meta.str_at("last_name"),""))
+        out.push("</div>")
+        out.push(user_input("nickname","Nickname","text",meta.str_at("nickname"),""))
+        out.push(user_input("url","Website","url",user.url,"maxlength=\"100\""))
+        out.push("<label>About<textarea name=\"description\" rows=\"4\">${esc(user.bio)}</textarea></label>")
+    }
+    if req.can("promote_users") && id != req.user_id {
+        let selected = if creating { site.option("default_role") } else { "" }
+        let roles = user_roles(site,selected,!creating)
+        out.push("<label>Role<select name=\"roles\" data-omit-empty>$roles</select></label>")
+        if !creating {
+            let member = user_membership(site,id)?
+            out.push("<p class=\"source\">Current roles · ${esc(std.text.join(member.roles,", "))}</p>")
+        }
+    }
+    let password = if creating { "Password" } else { "New password" }
+    let attrs = if creating { "required" } else { "data-omit-empty placeholder=\"Leave empty to keep the current password\"" }
+    out.push("<label for=\"user_pass\">$password</label><div class=\"password-field\"><input id=\"user_pass\" type=\"password\" name=\"password\" autocomplete=\"new-password\" $attrs><button type=\"button\" data-reveal hidden>Show</button></div>")
+    if !creating { out.push("<p class=\"source\">Changing the password signs this account out on all devices.</p>") }
+    let save = if creating { "Create user" } else { "Save changes" }
+    out.push("<div><button class=\"button primary\" type=\"submit\">$save</button></div></form>")
+    if !creating && id != req.user_id && req.can("delete_users") {
+        out.push("<details class=\"retire\"><summary>Remove account</summary>")
+        out.push("<form class=\"stack\" method=\"post\" data-method=\"DELETE\" data-rest=\"users/$id?force=true\" data-return=\"$base/users.php\"><label>Transfer posts and pages to<select name=\"reassign\" required>")
+        let rows = query("SELECT ID,display_name FROM ${Db.prefix()}users WHERE ID!=$id ORDER BY display_name",[])?
+        for row in rows { out.push(option_html(row[0],row[1],"${req.user_id}")) }
+        out.push("</select></label><div><button class=\"button\" data-confirm=\"Transfer the content and permanently remove this account?\">Transfer and remove</button></div></form></details>")
+    }
+    desk_finish(out)
+}

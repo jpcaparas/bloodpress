@@ -235,3 +235,19 @@ tbody tr:hover {background:#fff7f2}
 @media(max-width:950px) {
   .taxonomy {grid-template-columns:minmax(0,1fr)}
 }
+
+/* Accounts */
+.session .profile-link {color:var(--bone); font-size:.9rem}
+.account-find {display:grid; grid-template-columns:1fr 2fr auto; gap:12px; max-width:680px; margin:2rem 0}
+.account-find > * {min-width:0}
+.profile,.retire {max-width:610px}
+.profile input:disabled {color:var(--muted); background:var(--bone)!important}
+.profile .password-field {margin-top:-.85rem}
+.name-pair {display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:18px}
+.retire {margin-top:2.75rem; padding-top:1.5rem; border-top:1px solid var(--rule)}
+.retire summary {cursor:pointer; color:var(--red); font-weight:600}
+@media (max-width:590px) {
+  .account-find {grid-template-columns:minmax(0,1fr) auto}
+  .account-find select {grid-column:1 / -1}
+  .name-pair {grid-template-columns:minmax(0,1fr)}
+}

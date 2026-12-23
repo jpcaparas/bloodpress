@@ -38,6 +38,9 @@ document.addEventListener("submit", async event => {
   const token = document.querySelector('meta[name="bp-nonce"]');
   const api = document.querySelector('meta[name="bp-api"]');
   const data = new FormData(form);
+  for (const control of form.querySelectorAll("[data-omit-empty]")) {
+    if (!control.value) data.delete(control.name);
+  }
   if (button?.name) data.set(button.name, button.value);
   const buttons = Array.from(form.querySelectorAll("button:not(:disabled)"));
   const method = button?.dataset.method || form.dataset.method || "POST";

@@ -16,15 +16,18 @@ pub fn desk_start(site: Site, req: Request, section: str, title: str) -> str nee
         ("comments","Comments","edit-comments.php","moderate_comments"),
         ("themes","Themes","themes.php","switch_themes"),
         ("plugins","Plugins","plugins.php","activate_plugins"),
+        ("users","Users","users.php","list_users"),
         ("settings","Settings","options-general.php","manage_options")
     ] {
         if !req.can(cap) { continue }
         let attr = if name == section { " aria-current=\"page\"" } else { "" }
         out.push("<a href=\"$base/$href\"$attr>${icon(name)}$label</a>")
     }
-    out.push("</nav><div class=\"session\"><span class=\"avatar\"><img src=\"/bp-assets/brand/bloodpress-mark-dark.svg\" width=\"24\" height=\"25\" alt=\"\"></span><div><strong>${esc(who.name)}</strong><a href=\"${esc(site.base)}/wp-login.php?action=logout&amp;_wpnonce=${req.logout_nonce}\">Sign out</a></div></div></aside>")
+    out.push("</nav><div class=\"session\"><span class=\"avatar\"><img src=\"/bp-assets/brand/bloodpress-mark-dark.svg\" width=\"24\" height=\"25\" alt=\"\"></span><div><strong><a class=\"profile-link\" href=\"$base/profile.php\">${esc(who.name)}</a></strong><a href=\"${esc(site.base)}/wp-login.php?action=logout&amp;_wpnonce=${req.logout_nonce}\">Sign out</a></div></div></aside>")
     out.push("<div class=\"work\"><header class=\"bar\"><button type=\"button\" data-menu aria-label=\"Toggle navigation\" aria-controls=\"sidebar\" aria-expanded=\"false\">${icon("menu")}</button>")
-    out.push("<a href=\"${esc(site.home)}/\" class=\"visit\"><img src=\"/bp-assets/brand/bloodpress-mark-light.svg\" width=\"22\" height=\"23\" alt=\"\">${esc(site.name)} ${icon("open")}</a><a class=\"new\" href=\"$base/post-new.php\">${icon("plus")} New post</a></header><main class=\"workspace\">")
+    out.push("<a href=\"${esc(site.home)}/\" class=\"visit\"><img src=\"/bp-assets/brand/bloodpress-mark-light.svg\" width=\"22\" height=\"23\" alt=\"\">${esc(site.name)} ${icon("open")}</a>")
+    if req.can("edit_posts") { out.push("<a class=\"new\" href=\"$base/post-new.php\">${icon("plus")} New post</a>") }
+    out.push("</header><main class=\"workspace\">")
     out
 }
 
@@ -140,6 +143,8 @@ pub fn admin_page(site: Site, req: Request) -> http.Response needs { Db } fails 
         "/wp-admin" | "/wp-admin/" | "/wp-admin/index.php" => dashboard(site,req)?
         "/wp-admin/options-general.php" | "/wp-admin/options-reading.php" | "/wp-admin/options-writing.php" |
         "/wp-admin/options-discussion.php" | "/wp-admin/options-privacy.php" => admin_settings(site,req)?
+        "/wp-admin/users.php" => admin_users(site,req)?
+        "/wp-admin/user-new.php" | "/wp-admin/profile.php" | "/wp-admin/user-edit.php" => admin_profile(site,req)?
         "/wp-admin/edit-tags.php" | "/wp-admin/term.php" => admin_terms(site,req)?
         "/wp-admin/edit-comments.php" => admin_comments(site,req)?
         "/wp-admin/edit.php" => admin_entries(site,req)?
