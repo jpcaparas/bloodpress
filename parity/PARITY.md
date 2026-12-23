@@ -1,6 +1,6 @@
 # Bloodpress parity
 
-**459 passed, 2 failed** across 461 paired requests.
+**530 passed, 0 failed** across 530 paired requests.
 
 Both servers receive the same method, path, query, supplied headers and body. Redirects stay visible. Each row compares status, Content-Type and Location. Transport ends there. Title compares the HTML title, with a content marker when indicated. Exact compares the UTF-8 body. Feed headers include Last-Modified, ETag and Link. Conditional requests reuse the reference validators. REST checks Allow, pagination, robots, nosniff, Link, Vary and CORS headers. JSON compares the entire decoded body, including error messages, ignoring object order. HEAD checks for empty bodies. Differences show reference first and the first divergent JSON path where applicable.
 
@@ -152,9 +152,9 @@ These rows are a sample. They do not certify complete route or schema coverage, 
 | pass | `GET /?rest_route=/oembed/1.0/embed&format=xml` | exact |  |
 | pass | `GET /?rest_route=/oembed/1.0/embed&format=xml&url=not-an-entry` | exact |  |
 | pass | `GET /?rest_route=/oembed/1.0` | REST JSON |  |
-| FAIL | `GET /wp-json/` | REST JSON | body.routes./wp/v2/posts/(?P<parent>[\d]+)/revisions.endpoints[0].args.parent.description missing |
+| pass | `GET /wp-json/` | REST JSON |  |
 | pass | `GET /?rest_route=/wp/v2/posts` | REST JSON |  |
-| FAIL | `GET /wp-json/wp/v2` | REST JSON | body.routes./wp/v2/posts/(?P<parent>[\d]+)/revisions.endpoints[0].args.parent.description missing |
+| pass | `GET /wp-json/wp/v2` | REST JSON |  |
 | pass | `GET /wp-json/missing/v1/route` | REST JSON |  |
 | pass | `GET /wp-json/oembed/1.0/embed` | REST JSON |  |
 | pass | `GET /wp-json/wp-abilities/v1` | REST JSON |  |
@@ -360,6 +360,11 @@ These rows are a sample. They do not certify complete route or schema coverage, 
 | pass | `GET /wp-json/wp/v2/pattern-directory/patterns` | REST JSON |  |
 | pass | `GET /wp-json/wp/v2/block-renderer/core/latest-posts?context=edit` | REST JSON |  |
 | pass | `GET /wp-json/wp/v2/posts/0/revisions` | REST JSON |  |
+| pass | `GET /wp-json/wp/v2/global-styles/1` | REST JSON |  |
+| pass | `GET /wp-json/wp/v2/global-styles/1/revisions` | REST JSON |  |
+| pass | `GET /wp-json/wp/v2/global-styles/1/revisions/999999` | REST JSON |  |
+| pass | `GET /wp-json/wp/v2/global-styles/themes/folio` | REST JSON |  |
+| pass | `GET /wp-json/wp/v2/global-styles/themes/folio/variations` | REST JSON |  |
 | pass | `OPTIONS /wp-json/batch/v1` | REST JSON |  |
 | pass | `POST /wp-json/batch/v1 {}` | REST JSON |  |
 | pass | `POST /wp-json/batch/v1 {"requests":[]}` | REST JSON |  |
@@ -377,6 +382,7 @@ These rows are a sample. They do not certify complete route or schema coverage, 
 | pass | `POST /wp-json/batch/v1 {"requests":[{"path":"/wp/v2/users"},{"path":"/wp/v2/categories"},{"path":"/wp/v2/posts/9999999","method":"DELETE"},{"path":"/wp/v2/settings"},{"path":"/wp/v2/posts","method":"PUT"}]}` | REST JSON |  |
 | pass | `POST /wp-json/batch/v1 {"requests":[{"path":"wp/v2/posts"},{"path":"/wp/v2/posts/1?status=bad"},{"method":"PATCH","path":"/wp/v2/posts/1/","body":{"date":"bad"}}]}` | REST JSON |  |
 | pass | `POST /wp-json/batch/v1 {"requests":[{"path":"/wp/v2/posts","method":"DELETE"}]}` | REST JSON |  |
+| pass | `POST /wp-json/batch/v1 {"requests":[{"path":"/wp/v2/global-styles/1"}]}` | REST JSON |  |
 | pass | `POST /wp-json/batch/v1 {"requests":[{"path":"/wp/v2/posts","body":{"categories":["x"]},"headers":{"X-Header":"hi"}}]}` | REST JSON |  |
 | pass | `POST /wp-json/batch/v1 {"validation":"require-all-validate","requests":[{"path":"/wp/v2/posts","body":{"status":"illegal"}},{"path":"/wp/v2/posts"},{"path":"/wp/v2/posts/99999999","method":"DELETE"}]}` | REST JSON |  |
 | pass | `POST /wp-json/batch/v1 {"requests":[{"path":"/wp/v2/posts/1?force=nothing","method":"DELETE"},{"path":"/wp/v2/posts/1","method":"PATCH","body":{"status":"bad"}},{"path":"/wp/v2/posts/1","method":"DELETE"},{"path":"/wp/v2/categories/1","method":"DELETE"}]}` | REST JSON |  |
@@ -404,6 +410,69 @@ These rows are a sample. They do not certify complete route or schema coverage, 
 | pass | `OPTIONS /wp-json/wp/v2/menus` | REST JSON |  |
 | pass | `OPTIONS /wp-json/wp/v2/search` | REST JSON |  |
 | pass | `OPTIONS /wp-json/wp/v2/settings` | REST JSON |  |
+| pass | `OPTIONS /wp-json/wp/v2/types` | REST JSON |  |
+| pass | `OPTIONS /wp-json/wp/v2/taxonomies` | REST JSON |  |
+| pass | `OPTIONS /wp-json/wp/v2/statuses` | REST JSON |  |
+| pass | `OPTIONS /wp-json/wp/v2/posts/1/revisions` | REST JSON |  |
+| pass | `OPTIONS /wp-json/wp/v2/posts/1/autosaves` | REST JSON |  |
+| pass | `OPTIONS /wp-json/wp/v2/posts/1/revisions/100` | REST JSON |  |
+| pass | `OPTIONS /wp-json/wp/v2/posts/1/autosaves/100` | REST JSON |  |
+| pass | `OPTIONS /wp-json/wp/v2/pages/2/revisions` | REST JSON |  |
+| pass | `OPTIONS /wp-json/wp/v2/pages/2/autosaves` | REST JSON |  |
+| pass | `OPTIONS /wp-json/wp/v2/navigation/1/revisions` | REST JSON |  |
+| pass | `OPTIONS /wp-json/wp/v2/blocks/1/revisions` | REST JSON |  |
+| pass | `OPTIONS /wp-json/wp/v2/menu-items/1/autosaves` | REST JSON |  |
+| pass | `OPTIONS /wp-json/wp/v2/templates` | REST JSON |  |
+| pass | `OPTIONS /wp-json/wp/v2/templates/lookup` | REST JSON |  |
+| pass | `OPTIONS /wp-json/wp/v2/templates/demo//single` | REST JSON |  |
+| pass | `OPTIONS /wp-json/wp/v2/templates/demo//single/revisions` | REST JSON |  |
+| pass | `OPTIONS /wp-json/wp/v2/templates/demo//single/autosaves` | REST JSON |  |
+| pass | `OPTIONS /wp-json/wp/v2/template-parts` | REST JSON |  |
+| pass | `OPTIONS /wp-json/wp/v2/global-styles/1` | REST JSON |  |
+| pass | `OPTIONS /wp-json/wp/v2/global-styles/1/revisions` | REST JSON |  |
+| pass | `OPTIONS /wp-json/wp/v2/global-styles/1/revisions/3` | REST JSON |  |
+| pass | `OPTIONS /wp-json/wp/v2/global-styles/themes/folio` | REST JSON |  |
+| pass | `OPTIONS /wp-json/wp/v2/users/1/application-passwords` | REST JSON |  |
+| pass | `OPTIONS /wp-json/wp/v2/users/1/application-passwords/introspect` | REST JSON |  |
+| pass | `OPTIONS /wp-json/wp/v2/users/1/application-passwords/abc` | REST JSON |  |
+| pass | `OPTIONS /wp-json/wp/v2/media/999/post-process` | REST JSON |  |
+| pass | `OPTIONS /wp-json/wp/v2/media/999/edit` | REST JSON |  |
+| pass | `OPTIONS /wp-json/wp/v2/widgets` | REST JSON |  |
+| pass | `OPTIONS /wp-json/wp/v2/widgets/text-1` | REST JSON |  |
+| pass | `OPTIONS /wp-json/wp/v2/sidebars` | REST JSON |  |
+| pass | `OPTIONS /wp-json/wp/v2/sidebars/first` | REST JSON |  |
+| pass | `OPTIONS /wp-json/wp/v2/widget-types` | REST JSON |  |
+| pass | `OPTIONS /wp-json/wp/v2/widget-types/archives` | REST JSON |  |
+| pass | `OPTIONS /wp-json/wp/v2/widget-types/archives/encode` | REST JSON |  |
+| pass | `OPTIONS /wp-json/wp/v2/widget-types/archives/render` | REST JSON |  |
+| pass | `OPTIONS /wp-json/wp/v2/font-collections` | REST JSON |  |
+| pass | `OPTIONS /wp-json/wp/v2/font-collections/google-fonts` | REST JSON |  |
+| pass | `OPTIONS /wp-json/wp/v2/font-families` | REST JSON |  |
+| pass | `OPTIONS /wp-json/wp/v2/font-families/1` | REST JSON |  |
+| pass | `OPTIONS /wp-json/wp/v2/font-families/1/font-faces` | REST JSON |  |
+| pass | `OPTIONS /wp-json/wp/v2/font-families/1/font-faces/2` | REST JSON |  |
+| pass | `OPTIONS /wp-json/wp/v2/plugins` | REST JSON |  |
+| pass | `OPTIONS /wp-json/wp/v2/plugins/sample` | REST JSON |  |
+| pass | `OPTIONS /wp-json/wp/v2/icons` | REST JSON |  |
+| pass | `OPTIONS /wp-json/wp/v2/icons/core` | REST JSON |  |
+| pass | `OPTIONS /wp-json/wp/v2/icons/core/add` | REST JSON |  |
+| pass | `OPTIONS /wp-json/wp/v2/icon-collections` | REST JSON |  |
+| pass | `OPTIONS /wp-json/wp/v2/icon-collections/core` | REST JSON |  |
+| pass | `OPTIONS /wp-json/wp/v2/menu-locations` | REST JSON |  |
+| pass | `OPTIONS /wp-json/wp/v2/menu-locations/top` | REST JSON |  |
+| pass | `OPTIONS /wp-json/wp/v2/block-renderer/core/paragraph` | REST JSON |  |
+| pass | `OPTIONS /wp-json/wp/v2/block-directory/search` | REST JSON |  |
+| pass | `OPTIONS /wp-json/wp/v2/pattern-directory/patterns` | REST JSON |  |
+| pass | `OPTIONS /wp-json/wp/v2/block-patterns/patterns` | REST JSON |  |
+| pass | `OPTIONS /wp-json/wp/v2/block-patterns/categories` | REST JSON |  |
+| pass | `OPTIONS /wp-json/wp/v2/block-types` | REST JSON |  |
+| pass | `OPTIONS /wp-json/wp/v2/block-types/core` | REST JSON |  |
+| pass | `OPTIONS /wp-json/wp/v2/block-types/core/paragraph` | REST JSON |  |
+| pass | `OPTIONS /wp-json/wp/v2/themes` | REST JSON |  |
+| pass | `OPTIONS /wp-json/wp/v2/themes/folio` | REST JSON |  |
+| pass | `OPTIONS /wp-json/wp/v2/view-config` | REST JSON |  |
+| pass | `OPTIONS /wp-json/wp/v2/entity-actions` | REST JSON |  |
+| pass | `OPTIONS /wp-json/wp/v2/entity-fields` | REST JSON |  |
 | pass | `POST /wp-json/wp/v2/posts {}` | REST JSON |  |
 | pass | `POST /wp-json/wp/v2/pages {}` | REST JSON |  |
 | pass | `POST /wp-json/wp/v2/posts/1 {}` | REST JSON |  |

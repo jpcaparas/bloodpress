@@ -100,6 +100,8 @@ Compose secrets directory private.
   `uploads` below `BP_CONTENT`. Use an isolated directory for write tests.
 - `src/rest/` holds route definitions, input validation and resource handlers.
   Check permissions on every action. The registry alone only advertises a route.
+  Keep the arguments and properties in `src/rest/schema/` consistent with
+  discovery, `OPTIONS` and the handler. Compare all three separately.
   See the [route guide](.agents/skills/add-rest-route/SKILL.md) for a plugin
   endpoint and the native dispatch checklist. `batch.blood` validates all
   items before dispatch. Opt in with `allow_batch` only on routes that can

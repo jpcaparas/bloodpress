@@ -112,9 +112,14 @@ is still unverified.
 - REST posts, pages, navigation, comments, users, terms and search support public reads, field selection, filtering,
   paging, headers and common input errors. Basic embedding works. Posts and
   pages have authenticated create, edit, trash, restore and permanent deletion,
-  revisions, autosaves and edit-context fields. Schema discovery, validation
-  and authenticated responses still have gaps. The route registry
-  advertises methods separately from which handlers are complete.
+  revisions, autosaves and edit-context fields. The two discovery indexes
+  match the reference for 135 route definitions. The runner compares 86
+  individual `OPTIONS` responses, including nested properties and headers.
+  A matching schema does not certify the handler. Validation, writes and
+  authenticated responses still have gaps.
+- Administrators can read and change an existing global style record and
+  read its revisions. Theme defaults, variations and the site editor are
+  separate work.
 - `POST /wp-json/batch/v1` accepts up to 25 POST, PATCH, PUT or DELETE
   requests. Routes must opt in. Each item keeps the outer identity and
   checks its own permissions. `require-all-validate` stops before dispatch
@@ -180,12 +185,14 @@ is still unverified.
   compares a running candidate with a separate reference on port 8081.
   `BP_REFERENCE` and `BP_CANDIDATE` override the origins. The
   [report](parity/PARITY.md) identifies differences and check scopes.
-  Exit status 1 means at least one comparison failed. For the checked-in
-  report the WordPress site runs at the origin root on a database copy.
-  Unknown file paths must reach the front controller, including `.txt`,
-  `.xml` and `/wp-json/oembed/1.0/`. A separate run on the subdirectory
-  install found nine more differences. Its development server returned
-  static 404s on dotted paths, and `?robots=1` redirected.
+  Exit status 1 means at least one comparison failed. The checked-in run
+  passed 530 of 530 requests against a WordPress copy at the origin root.
+  Both servers read the same database. Forward unknown paths to the front
+  controller, including `.txt`, `.xml` and `/wp-json/oembed/1.0/`. A second
+  run against the original subdirectory install passed 521 of 530. Its
+  development server returned static 404s on eight dotted paths, and
+  `?robots=1` redirected. Both SQLite and MariaDB served the two main
+  feeds, robots policy and sitemap index with HTTP 200.
 
 ## PHP and extensions
 

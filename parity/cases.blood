@@ -149,7 +149,9 @@ pub fn cases_for(base: str) -> Vec<Case> needs { http.Client } {
         "types/post?context=embed", "types/missing", "statuses/draft", "statuses/missing", "statuses?context=embed",
         "taxonomies?type=page", "taxonomies/post_tag", "taxonomies/missing", "wp_pattern_category", "widget-types",
         "block-patterns/categories", "font-collections", "block-directory/search", "pattern-directory/patterns",
-        "block-renderer/core/latest-posts?context=edit", "posts/0/revisions"
+        "block-renderer/core/latest-posts?context=edit", "posts/0/revisions","global-styles/1",
+        "global-styles/1/revisions","global-styles/1/revisions/999999","global-styles/themes/folio",
+        "global-styles/themes/folio/variations"
     ] {
         cases.push(Case { path: "/wp-json/wp/v2/$route" })
     }
@@ -189,7 +191,15 @@ pub fn cases_for(base: str) -> Vec<Case> needs { http.Client } {
         "templates/demo//single/autosaves","template-parts","global-styles/1","global-styles/1/revisions",
         "global-styles/1/revisions/3","global-styles/themes/folio",
         "users/1/application-passwords","users/1/application-passwords/introspect","users/1/application-passwords/abc",
-        "media/999/post-process","media/999/edit"] {
+        "media/999/post-process","media/999/edit","widgets","widgets/text-1","sidebars","sidebars/first",
+        "widget-types","widget-types/archives","widget-types/archives/encode","widget-types/archives/render",
+        "font-collections","font-collections/google-fonts","font-families","font-families/1",
+        "font-families/1/font-faces","font-families/1/font-faces/2","plugins","plugins/sample",
+        "icons","icons/core","icons/core/add","icon-collections","icon-collections/core",
+        "menu-locations","menu-locations/top","block-renderer/core/paragraph","block-directory/search",
+        "pattern-directory/patterns","block-patterns/patterns","block-patterns/categories",
+        "block-types","block-types/core","block-types/core/paragraph","themes","themes/folio",
+        "view-config","entity-actions","entity-fields"] {
         cases.push(Case { path: "/wp-json/wp/v2/$route", method: .Options })
     }
     for route in ["posts", "pages", "posts/1", "pages/2", "pages/3", "posts/99999999", "comments"] {
