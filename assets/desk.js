@@ -63,6 +63,7 @@ document.addEventListener("submit", async event => {
     if (form.dataset.return) {
       const next = new URL(form.dataset.return, location.href);
       if (next.origin !== location.origin) throw Error("Invalid return URL.");
+      if (form.dataset.returnId && Number.isInteger(value.id)) next.searchParams.set(form.dataset.returnId, value.id);
       location.assign(next.href);
     } else {
       location.reload();

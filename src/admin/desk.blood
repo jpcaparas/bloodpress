@@ -11,6 +11,7 @@ pub fn desk_start(site: Site, req: Request, section: str, title: str) -> str nee
     for (name,label,href,cap) in [
         ("home","Overview","","read"),
         ("posts","Posts","edit.php","edit_posts"),
+        ("media","Media","upload.php","upload_files"),
         ("pages","Pages","edit.php?post_type=page","edit_pages"),
         ("terms","Categories &amp; tags","edit-tags.php?taxonomy=category","manage_categories"),
         ("comments","Comments","edit-comments.php","moderate_comments"),
@@ -143,6 +144,7 @@ pub fn admin_page(site: Site, req: Request, keys: SigningKeys) -> http.Response 
         "/wp-admin" | "/wp-admin/" | "/wp-admin/index.php" => dashboard(site,req)?
         "/wp-admin/options-general.php" | "/wp-admin/options-reading.php" | "/wp-admin/options-writing.php" |
         "/wp-admin/options-discussion.php" | "/wp-admin/options-privacy.php" => admin_settings(site,req,keys)?
+        "/wp-admin/upload.php" | "/wp-admin/media-new.php" => admin_media(site,req)?
         "/wp-admin/users.php" => admin_users(site,req)?
         "/wp-admin/user-new.php" | "/wp-admin/profile.php" | "/wp-admin/user-edit.php" => admin_profile(site,req)?
         "/wp-admin/edit-tags.php" | "/wp-admin/term.php" => admin_terms(site,req)?

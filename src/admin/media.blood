@@ -1,0 +1,110 @@
+namespace bloodpress
+
+priv fn media_preview(p: Post, file: Attachment, tile: bool) -> str {
+    let url = esc(clean_link(file.url))
+    if p.mime.starts_with("image/") {
+        let size = if tile { "medium" } else { "large" }
+        return "<img src=\"${esc(clean_link(file.source(size)))}\" loading=\"lazy\" alt=\"${esc(file.alt)}\">"
+    }
+    if !tile {
+        if p.mime.starts_with("video/") { return "<video src=\"$url\" controls preload=\"metadata\"></video>" }
+        if p.mime.starts_with("audio/") { return "<audio src=\"$url\" controls preload=\"metadata\"></audio>" }
+    }
+    "<span class=\"file-symbol\">${icon("pages")} ${esc(std.text.upper(media_extension(file.path)))}</span>"
+}
+
+priv fn media_size(file: Attachment) -> str {
+    let width = number(file.details.str_at("width"))
+    let height = number(file.details.str_at("height"))
+    let bytes = number(file.details.str_at("filesize"))
+    let out: Vec<str> = []
+    if width>0 && height>0 { out.push("$width × $height") }
+    if bytes>0 { out.push("${1+(bytes-1)/1024} KB") }
+    std.text.join(out," · ")
+}
+
+priv fn media_item(site: Site, req: Request, id: u64) -> http.Response needs { Db } fails { DbError } {
+    let missing = html(404,"File unavailable.")
+    let p = get_post(id)? ?? return missing
+    let file = get_attachment(id,site)? ?? return missing
+    if p.status!="inherit" && !req.can_post("read",p) { return html(403,"You can’t open this file.") }
+    let out = desk_start(site,req,"media","File details")?
+    let base = "${esc(site.base)}/wp-admin/upload.php"
+    out.push("<a class=\"link\" href=\"$base\">${icon("left")} Media library</a>")
+    out.push("<div class=\"file-layout\"><section><div class=\"file-preview\">${media_preview(p,file,false)}</div>")
+    let url = esc(clean_link(file.url))
+    out.push("<div class=\"file-meta\"><a class=\"link\" href=\"$url\" target=\"_blank\" rel=\"noopener\">Open file ${icon("open")}</a><p>${esc(p.mime)} · ${media_size(file)}</p></div>")
+    out.push("<label class=\"file-address\">File address<input readonly value=\"$url\"></label>")
+    let editing = req.can_post("edit",p)
+    if editing && p.mime.starts_with("image/") {
+        out.push("<form class=\"file-rotate\" method=\"post\" data-rest=\"media/$id/edit\" data-return=\"$base\" data-return-id=\"item\"><input name=\"src\" type=\"hidden\" value=\"$url\">")
+        out.push("<button class=\"button\" name=\"rotation\" value=\"90\">Rotate a copy clockwise</button></form>")
+    }
+    out.push("</section><section><h1>File details</h1>")
+    if req.has("saved") { out.push("<p class=\"notice\" role=\"status\">Details saved.</p>") }
+    if editing {
+        out.push("<form method=\"post\" class=\"stack\" data-rest=\"media/$id\" data-return=\"$base?item=$id&amp;saved=1\">")
+        out.push("<label>Title<input name=\"title\" value=\"${esc(p.title)}\"></label>")
+        if p.mime.starts_with("image/") { out.push("<label>Alternative text<input name=\"alt_text\" value=\"${esc(file.alt)}\"></label>") }
+        out.push("<label>Caption<textarea name=\"caption\" rows=\"2\">${esc(p.excerpt)}</textarea></label>")
+        out.push("<label>Description<textarea name=\"description\" rows=\"4\">${esc(p.content)}</textarea></label>")
+        out.push("<div><button class=\"button primary\">Save details</button></div></form>")
+    } else { out.push("<h2>${esc(p.title)}</h2><p>${esc(p.excerpt)}</p>") }
+    if req.can_post("delete",p) {
+        out.push("<form method=\"post\" class=\"remove-file\" data-rest=\"media/$id\" data-method=\"DELETE\" data-return=\"$base\">")
+        out.push("<button class=\"link\" name=\"force\" value=\"true\" data-confirm=\"Permanently remove this attachment and its generated files? This can break links in published posts.\">Delete permanently</button></form>")
+    }
+    out.push("</section></div>")
+    desk_finish(out)
+}
+
+pub fn admin_media(site: Site, req: Request) -> http.Response needs { Db } fails { DbError } {
+    if !req.can("upload_files") { return html(403,"You can’t manage media.") }
+    if req.has("item") { return media_item(site,req,number(req.get("item")))? }
+    let base = "${esc(site.base)}/wp-admin"
+    let uploading = req.path=="/wp-admin/media-new.php"
+    let title = if uploading { "Add a file" } else { "Media library" }
+    let out = desk_start(site,req,"media",title)?
+    if uploading {
+        out.push("<p><a class=\"link\" href=\"$base/upload.php\">${icon("left")} Media library</a></p><h1>$title</h1>")
+        out.push("<form class=\"stack upload-box\" data-rest=\"media\" data-return=\"$base/upload.php\" data-return-id=\"item\" method=\"post\" enctype=\"multipart/form-data\">")
+        out.push("<label>Choose a file<input type=\"file\" name=\"file\" required accept=\".jpg,.jpeg,.png,.webp,.gif,.pdf,.mp3,.mp4,.ogg,.txt\"></label>")
+        out.push("<p>Up to 8 MiB. Images, PDF, plain text, MP3, MP4 and Ogg.</p>")
+        out.push("<label>Title<input name=\"title\" placeholder=\"Use the filename\" data-omit-empty></label>")
+        out.push("<label>Alternative text for images<input name=\"alt_text\"></label>")
+        out.push("<label>Caption<textarea rows=\"2\" name=\"caption\"></textarea></label>")
+        out.push("<div><button class=\"button primary\" type=\"submit\">Upload file ${icon("right")}</button></div></form>")
+        return desk_finish(out)
+    }
+    let filter = req.get("attachment-filter")
+    let search = req.get("s")
+    let page = std.num.clamp(number(req.get("paged")),1,1000000)
+    let sel = Selection {where_sql:"p.post_type='attachment' AND p.post_status='inherit'",limit:24,offset:(page-1)*24}
+    sel.search(search)
+    out.push("<div class=\"row\"><h1>$title</h1><a class=\"button primary\" href=\"$base/media-new.php\">${icon("plus")} Add file</a></div>")
+    out.push("<div class=\"tools\"><nav class=\"filters\" aria-label=\"Media type\">")
+    for (key,label) in [("","All"),("image","Images"),("audio","Audio"),("video","Video"),("application","Documents"),("unattached","Unattached")] {
+        if filter==key && !key.is_empty() {
+            if key=="unattached" { sel.add("p.post_parent=0") }
+            else if key=="application" { sel.add("p.post_mime_type LIKE 'application/%' OR p.post_mime_type LIKE 'text/%'") }
+            else { sel.filter("p.post_mime_type LIKE ?","$key/%") }
+        }
+        let active = if filter==key { " aria-current=\"page\"" } else { "" }
+        out.push("<a href=\"$base/upload.php?attachment-filter=$key&amp;s=${encode(search)}\"$active>$label</a>")
+    }
+    out.push("</nav>${desk_search("media",search,"attachment-filter",filter)}</div>")
+    let rows = sel.posts()?
+    let info = post_info(rows)?
+    if rows.is_empty() { out.push("<p class=\"empty\">No files in this view.</p>") }
+    out.push("<div class=\"media-grid\">")
+    for i in 0..rows.len() {
+        let p = rows[i]
+        let file = attachment(p,info[i],site)
+        let name = if p.title.is_empty() { std.path.file_name(file.path) ?? "File ${p.id}" } else { p.title.clone() }
+        out.push("<a class=\"media-card\" href=\"$base/upload.php?item=${p.id}\"><div>${media_preview(p,file,true)}</div>")
+        out.push("<strong>${esc(name)}</strong><small>${esc(p.mime)} · ${media_size(file)}</small></a>")
+    }
+    let total = sel.count()?
+    out.push("</div>${desk_pagination("$base/upload.php?attachment-filter=${encode(filter)}&amp;s=${encode(search)}&amp;paged=",page,(total+23)/24)}")
+    desk_finish(out)
+}
