@@ -1,0 +1,23 @@
+#!/bin/sh
+# Run a site command in the same directory and account as the service.
+# Read simple BP_ assignments literally. Never execute the environment file.
+set -eu
+umask 077
+if [ "$(id -u)" != 0 ]; then
+    echo "Run sudo bpctl followed by a Bloodpress command." >&2
+    exit 1
+fi
+settings=/etc/bloodpress/site.env
+if [ "${1:-}" = --env-file ]; then
+    settings=$2
+    shift 2
+fi
+while IFS= read -r setting || [ -n "$setting" ]; do
+    case "$setting" in
+        ''|'#'*) continue ;;
+        BP_*=*) export "$setting" ;;
+        *) echo "Check /etc/bloodpress/site.env for an invalid line." >&2; exit 1 ;;
+    esac
+done < "$settings"
+cd /var/lib/bloodpress
+exec /usr/sbin/runuser -u bloodpress -- /opt/bloodpress/current/bin/bloodpress "$@"

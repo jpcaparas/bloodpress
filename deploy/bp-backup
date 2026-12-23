@@ -1,0 +1,23 @@
+#!/bin/sh
+# Local MariaDB and a single content directory. Pause writes first.
+set -eu
+umask 077
+cd /var/backups/bloodpress
+settings=/etc/bloodpress/site.env
+db=$(sed -n 's/^BP_DB_NAME=//p' "$settings")
+content=$(sed -n 's/^BP_CONTENT=//p' "$settings")
+host=$(sed -n 's/^BP_DB_HOST=//p' "$settings")
+case "$db" in ''|*[!a-zA-Z0-9_]*) echo 'Check BP_DB_NAME.' >&2; exit 1 ;; esac
+case "$content" in /var/lib/bloodpress/*) ;; *) echo 'Check BP_CONTENT.' >&2; exit 1 ;; esac
+if [ "$host" != 127.0.0.1 ] || ! grep -qx 'BP_DB_PORT=3306' "$settings" || [ ! -d "$content" ]; then
+    echo 'This helper needs the local MariaDB installation and a content directory.' >&2
+    exit 1
+fi
+dir=$(mktemp -d "$PWD/$(date -u +%Y%m%d-%H%M%S).XXXXXX")
+cd "$dir"
+mariadb-dump --single-transaction --quick --hex-blob --triggers "$db" > site.sql
+tar -C "$content" -czf content.tar.gz .
+install -m 0600 "$settings" site.env
+readlink -f /opt/bloodpress/current > release
+sha256sum site.sql content.tar.gz site.env release > SHA256SUMS
+printf '%s\n' "$dir"

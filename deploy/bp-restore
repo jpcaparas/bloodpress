@@ -1,0 +1,46 @@
+#!/bin/sh
+# Rehearse a trusted backup in a fresh database. Leave the running site alone.
+set -eu
+umask 077
+if [ "$#" != 2 ]; then
+    echo "Use sudo bp-restore BACKUP_FOLDER bprestoreNAME." >&2
+    exit 1
+fi
+db=$2
+case "$db" in
+    *[!a-z0-9]*|bprestore) echo 'Use bprestore and a short name of lowercase letters or digits.' >&2; exit 1 ;;
+    bprestore*) ;;
+    *) echo 'Choose a new database name starting with bprestore.' >&2; exit 1 ;;
+esac
+cd "$1"
+sha256sum --check --strict SHA256SUMS >&2
+settings=/etc/bloodpress/site.env
+if ! grep -qx 'BP_DB_USER=bloodpress' "$settings" || ! grep -qx 'BP_DB_HOST=127.0.0.1' "$settings" || ! grep -qx 'BP_DB_PORT=3306' "$settings"; then
+    echo 'Use the local MariaDB account and port from the deployment guide.' >&2
+    exit 1
+fi
+prefix=$(sed -n 's/^BP_TABLE_PREFIX=//p' site.env)
+case "$prefix" in ''|*[!a-zA-Z0-9_]*) echo 'Check the saved table prefix.' >&2; exit 1 ;; esac
+content=/var/lib/bloodpress/$db
+preview=/etc/bloodpress/$db.env
+if [ -e "$content" ] || [ -e "$preview" ]; then
+    echo 'This restore name is in use. Pick a fresh name.' >&2
+    exit 1
+fi
+mariadb -e "CREATE DATABASE $db CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci"
+mariadb "$db" < site.sql
+mariadb -e "GRANT ALL PRIVILEGES ON $db.* TO 'bloodpress'@'127.0.0.1'"
+runuser -u bloodpress -- mkdir -m 0700 "$content"
+runuser -u bloodpress -- tar --no-same-owner -C "$content" -xzf - < content.tar.gz
+sed -e "s|^BP_DB_NAME=.*|BP_DB_NAME=$db|" \
+    -e "s|^BP_TABLE_PREFIX=.*|BP_TABLE_PREFIX=$prefix|" \
+    -e "s|^BP_CONTENT=.*|BP_CONTENT=$content|" \
+    -e 's|^BP_URL=.*|BP_URL=http://127.0.0.1:8091|' \
+    -e 's/^BP_PORT=.*/BP_PORT=8091/' \
+    -e 's/^BP_HOST=.*/BP_HOST=127.0.0.1/' \
+    -e 's/^BP_TRUSTED_PROXY=.*/BP_TRUSTED_PROXY=/' \
+    -e 's/^BP_WRITE=.*/BP_WRITE=0/' \
+    -e '/^BP_SKIP_PLUGINS=/d; /^BP_SKIP_THEMES=/d' "$settings" > "$preview"
+printf '%s\n' BP_SKIP_PLUGINS=1 BP_SKIP_THEMES=1 >> "$preview"
+/usr/local/sbin/bpctl --env-file "$preview" doctor >&2
+printf '%s\n' "$preview"

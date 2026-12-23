@@ -1,0 +1,9 @@
+blog.example.org {
+	encode zstd gzip
+	reverse_proxy 127.0.0.1:8080 {
+		transport http {
+			dial_timeout 3s
+			response_header_timeout 35s
+		}
+	}
+}
