@@ -7,7 +7,11 @@ pub fn Machine.resolve_class(mut vm: Machine, id: u64) -> str needs { Db, std.sy
         if !vm.classes.contains(std.text.lower(name)) { vm.declare_class(node)? }
         return name
     }
-    if !(node.op is .Name) { return vm.eval(id)?.php_string() }
+    if !(node.op is .Name) {
+        let value=vm.eval(id)?
+        if value.kind is .Handle { return vm.class_name(value) }
+        return value.php_string()
+    }
     match std.text.lower(node.data) {
         "static" | "self" => vm.frames[vm.frame()].owner.clone()
         "parent" => {

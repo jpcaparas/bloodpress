@@ -162,6 +162,11 @@ priv fn Reader.atom(mut r: Reader) -> u64 fails { PhpError } {
             return r.emit(.New,line,"",args)
         }
         let class = r.atom()?
+        // A dynamic class reference includes array keys and property
+        // lookups before the constructor argument list.
+        while r.at("[") || r.at("->") || r.at("::") || r.at("?->") {
+            class=r.access(class,line)?
+        }
         let args: Vec<u64> = [class]
         if r.take("(") { r.arguments(mut args)? }
         return r.emit(.New,line,"",args)
@@ -216,6 +221,19 @@ priv fn Reader.atom(mut r: Reader) -> u64 fails { PhpError } {
     }
 }
 
+priv fn Reader.access(mut r: Reader, base: u64, line: u64) -> u64 fails { PhpError } {
+    if r.take("[") {
+        let key=if r.at("]") { 0u64 } else { r.expression()? }
+        r.expect("]")?
+        return r.emit(.Subscript,line,"",[base,key])
+    }
+    let op=r.next()?
+    let kind: Op=if op.value=="->" { .Member } else if op.value=="::" { .StaticMember } else { .SafeMember }
+    let indirect=kind is .StaticMember && r.take(r#"$"#)
+    let key=r.member_name()?
+    r.emit(kind,line,if indirect { "indirect" } else { "" },[base,key])
+}
+
 pub fn Reader.expr(mut r: Reader, power: u64) -> u64 fails { PhpError } {
     r.enter()?
     defer r.leave()
@@ -226,16 +244,8 @@ pub fn Reader.expr(mut r: Reader, power: u64) -> u64 fails { PhpError } {
             let args: Vec<u64> = [left]
             r.arguments(mut args)?
             left = r.emit(.Call,line,"",args)
-        } else if r.take("[") {
-            let key = if r.at("]") { 0u64 } else { r.expression()? }
-            r.expect("]")?
-            left = r.emit(.Subscript,line,"",[left,key])
-        } else if r.at("->") || r.at("::") || r.at("?->") {
-            let op = r.next()?
-            let kind: Op = if op.value == "->" { .Member } else if op.value == "::" { .StaticMember } else { .SafeMember }
-            let indirect = kind is .StaticMember && r.take(r#"$"#)
-            let key = r.member_name()?
-            left = r.emit(kind,line,if indirect { "indirect" } else { "" },[left,key])
+        } else if r.at("[") || r.at("->") || r.at("::") || r.at("?->") {
+            left=r.access(left,line)?
         } else if r.at("++") || r.at("--") {
             let op = r.next()?
             left = r.emit(.Postfix,line,op.value,[left])
@@ -261,4 +271,20 @@ pub fn Reader.expr(mut r: Reader, power: u64) -> u64 fails { PhpError } {
         }
     }
     left
+}
+
+test "dynamic class lookups include property and subscript chains before construction" {
+    provide { std.sys.Host, NoSite } {
+        let vm=Machine.new()
+        let output=vm.run_source(r#"<?php
+            class Label { public $value; function __construct($x) { $this->value=$x; } }
+            $kinds=['label'=>['title',Label::class]];
+            $a=new $kinds['label'][1]('Earth');
+            $registry=(object)['kind'=>Label::class];
+            $b=new $registry->kind('Water');
+            $c=new $b('Cloud');
+            return [$a->value,$b->value,$c->value];
+        "#,"expressions.php")?
+        assert output.json()==r#"["Earth","Water","Cloud"]"#
+    }
 }
