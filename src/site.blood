@@ -1,5 +1,15 @@
 namespace bloodpress
 
+/// Site addresses also feed redirects, session cookies and recovery links.
+/// Check original text before URL normalization can discard characters.
+pub fn site_address(value: str) -> bool {
+    if !value.starts_with("http://") && !value.starts_with("https://") { return false }
+    if value.contains("\\") || value.contains(":///") || value.ends_with(":") { return false }
+    for c in value.chars() { if c<=32 || c==127 { return false } }
+    let url=std.url.parse(value) ?? return false
+    !url.host.is_empty() && url.userinfo.is_empty() && url.port!=.Some(0u16) && url.query.is_none() && url.fragment.is_none()
+}
+
 pub fn no_slash(s: str) -> str { std.text.strip_suffix(s, "/") ?? s.clone() }
 
 pub fn encode(value: str) -> str {

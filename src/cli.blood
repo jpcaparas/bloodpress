@@ -1,7 +1,7 @@
 namespace bloodpress
 
 pub fn cli_help() needs { std.sys.Stdio } {
-    std.sys.Stdio.eprintln("Bloodpress\n  serve [PORT] | install [PORT] | demo [PORT] | demo-password\n  php-run FILE [ARGS ...] | php-lint FILE ...\n  [--demo] site | option get NAME | option update NAME VALUE\n  [--demo] plugin list | plugin activate SLUG | plugin deactivate SLUG\n  [--demo] theme list | theme activate SLUG\n  [--demo] cron event list | cron event run --due-now\n  [--demo] eval-file FILE [ARGS ...]")
+    std.sys.Stdio.eprintln("Bloodpress\n  serve [PORT] | install [PORT] | demo [PORT] | demo-password\n  php-run FILE [ARGS ...] | php-lint FILE ...\n  [--demo] doctor | site | option get NAME | option update NAME VALUE\n  [--demo] plugin list | plugin activate SLUG | plugin deactivate SLUG\n  [--demo] theme list | theme activate SLUG\n  [--demo] cron event list | cron event run --due-now\n  [--demo] eval-file FILE [ARGS ...]")
 }
 
 pub fn site_cli(cfg: Config, args: Vec<str>, start: u64) -> u8 needs { std.sys.Env, PhpHost, std.sys.Stdio } fails { DbError, PhpError, std.sys.IoError } {

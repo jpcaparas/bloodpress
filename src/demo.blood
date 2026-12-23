@@ -11,7 +11,10 @@ pub fn demo_config(port: u64) -> Config needs { std.sys.Env, std.sys.Fs, std.sys
         relay: relay_settings()?
         mail_dir: env("BP_MAIL_DIR","data/demo-mail")
         local_app_passwords: env("BP_APPLICATION_PASSWORDS","1") == "1"
-        demo_password: secret("BP_DEMO_PASSWORD")?
+        demo_password: secret("BP_DEMO_PASSWORD") ?? {
+            std.sys.Stdio.eprintln("Check BP_DEMO_PASSWORD and BP_DEMO_PASSWORD_FILE. Use only one and make the file readable.")
+            fail DbError.Configuration
+        }
         url: no_slash(env("BP_URL","http://127.0.0.1:$port"))
     }
 }

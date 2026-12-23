@@ -36,19 +36,39 @@ pub fn identifier(s: str) -> bool {
     true
 }
 
-pub fn config() -> Config needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { DbError } {
+pub fn config() -> Config needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Dns } fails { DbError } {
     let prefix = env("BP_TABLE_PREFIX", "wp_")
     let port = number(env("BP_DB_PORT", "3306"))
-    if !identifier(prefix) || port == 0 || port > 65535 { fail .Configuration }
+    if !identifier(prefix) {
+        std.sys.Stdio.eprintln("Choose a BP_TABLE_PREFIX with 1 to 48 letters, digits or underscores.")
+        fail .Configuration
+    }
+    if port == 0 || port > 65535 {
+        std.sys.Stdio.eprintln("BP_DB_PORT must be a number from 1 to 65535.")
+        fail .Configuration
+    }
+    let sqlite=env("BP_SQLITE","")
+    let host=if sqlite.is_empty() { database_address(env("BP_DB_HOST","127.0.0.1"))? } else { "" }
+    let password=if sqlite.is_empty() {
+        secret("BP_DB_PASSWORD") ?? {
+            std.sys.Stdio.eprintln("Check BP_DB_PASSWORD and BP_DB_PASSWORD_FILE. Use only one and make the file readable.")
+            fail .Configuration
+        }
+    } else { "" }
+    let write=env("BP_WRITE","0")
+    if write!="1" && write!="0" && !write.is_empty() {
+        std.sys.Stdio.eprintln("Use BP_WRITE=0 for a preview or BP_WRITE=1 for a writable site.")
+        fail .Configuration
+    }
     Config {
-        host: env("BP_DB_HOST", "127.0.0.1")
+        host
         port: port.to_u16()
         database: env("BP_DB_NAME", "wp")
         user: env("BP_DB_USER", "wp")
-        password: secret("BP_DB_PASSWORD")?
+        password
         prefix
-        sqlite: env("BP_SQLITE", "")
-        writable: env("BP_WRITE", "") == "1"
+        sqlite
+        writable: write=="1"
         relay: relay_settings()?
         mail_dir: env("BP_MAIL_DIR","data/mail")
         local_app_passwords: env("BP_APPLICATION_PASSWORDS","") == "1"

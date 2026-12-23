@@ -151,11 +151,22 @@ pub fn main() -> u8 {
             if command == "php-run" { return run_php(args) }
             if command == "php-lint" { return lint_php(args) }
             if command == "help" || command == "--help" { cli_help(); return 0 }
-            let cfg = config()?
+            let start = if command == "--demo" { 1u64 } else { 0u64 }
+            let action=args.get_cloned(start) ?? "serve"
+            let demo=command=="demo" || command=="demo-password" || start==1
+            let port=if command=="serve" || command=="demo" || command=="install" {
+                number(args.get_cloned(1) ?? env("BP_PORT","8080"))
+            } else { number(env("BP_PORT","8080")) }
+            let cfg=if demo { demo_config(port)? } else { config()? }
+            if !cfg.url.is_empty() && !site_address(cfg.url) {
+                std.sys.Stdio.eprintln("Use a full HTTP or HTTPS address for BP_URL, without a username, query or fragment.")
+                return 1
+            }
+            cfg.assets=asset_directory()
+            if action=="doctor" { return provide { std.tasks.Tasks = std.tasks.PoolTasks } { doctor(cfg)? } }
             if command == "demo-password" {
-                reset_demo_password(demo_config(number(env("BP_PORT","8080")))?)?
+                reset_demo_password(cfg)?
             } else if command == "serve" || command == "demo" || command == "install" {
-                let port = number(args.get_cloned(1) ?? env("BP_PORT", "8080"))
                 let listener=listener_settings(port)?
                 let keys=startup_keys(listener,cfg.writable || command=="demo")?
                 if command == "install" {
@@ -171,11 +182,9 @@ pub fn main() -> u8 {
                     std.sys.Stdio.eprintln("Site setup at ${cfg.url}/wp-admin/install.php")
                 }
                 if command == "demo" {
-                    cfg = demo_config(port)?
                     prepare_demo(cfg)?
                     cfg.demo_password = ""
                 }
-                cfg.assets=asset_directory()
                 let reg = core_routes()?
                 // Open the watcher before the worker threads inherit signal masks.
                 let signals=std.sys.Signals.open([std.sys.Signal.Int,std.sys.Signal.Term])?
@@ -194,8 +203,6 @@ pub fn main() -> u8 {
                     if !served { return 1 }
                 }
             } else {
-                let start = if command == "--demo" { 1u64 } else { 0u64 }
-                if start == 1 { cfg = demo_config(number(env("BP_PORT","8080")))? }
                 if !cfg.sqlite.is_empty() {
                     if !(std.sys.Fs.exists(cfg.sqlite) ?? false) { fail DbError.Missing }
                     return provide { SQLite(cfg) } { site_cli(cfg,args,start)? }
@@ -204,7 +211,8 @@ pub fn main() -> u8 {
             }
             0
         } catch {
-            std.sys.IoError { .. } => 1
+            std.sys.IoError { .. } => { std.sys.Stdio.eprintln("Could not complete an input or output operation. Check file permissions."); 1 }
+            DbError.Configuration => { std.sys.Stdio.eprintln("Check the site configuration and try again."); 1 }
             PhpError { file, line, detail } => {
                 std.sys.Stdio.eprintln("$file:$line: $detail")
                 1

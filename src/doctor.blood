@@ -1,0 +1,179 @@
+namespace bloodpress
+
+pub fn database_address(name: str) -> str needs { std.sys.Dns, std.sys.Stdio } fails { DbError } {
+    if name=="localhost" { return "127.0.0.1" }
+    if (try std.sys.IpAddr.parse(name)) is .Ok(ip) { return ip.text() }
+    if !name.is_empty() {
+        let results=std.sys.Dns.resolve(name) ?? []
+        for ip in results {
+            if (try std.sys.Ipv4Addr.parse(ip)) is .Ok(addr) { return addr.text() }
+        }
+        for ip in results {
+            if (try std.sys.IpAddr.parse(ip)) is .Ok(addr) { return addr.text() }
+        }
+    }
+    std.sys.Stdio.eprintln("Cannot find the database host. Check BP_DB_HOST, DNS and your private network.")
+    fail .Configuration
+}
+
+priv fn checked_dir(dir: str, writable: bool) -> bool needs { std.sys.Fs, std.sys.Random } {
+    let st=std.sys.Fs.stat(dir) ?? return false
+    if !(st.kind is .Dir) { return false }
+    let _=std.sys.Fs.list(dir) ?? return false
+    if !writable { return true }
+    let key=random_alnum(20) ?? return false
+    let path=std.path.join(dir,".bp-check-$key")
+    let file=std.sys.Fs.open(path,.CreateNew) ?? return false
+    let ok=(try std.sys.Fs.close(move file)).is_ok()
+    std.sys.Fs.remove(path) ?? return false
+    ok
+}
+
+priv fn check_content(cfg: Config) -> bool needs { std.sys.Fs, std.sys.Random, std.sys.Stdio } {
+    if cfg.content.is_empty() { return false }
+    if !(std.sys.Fs.exists(cfg.content) ?? return false) {
+        if !cfg.writable {
+            std.sys.Stdio.eprintln("Note  BP_CONTENT is missing. Copy the site’s uploads to see media.")
+            return true
+        }
+        let parent=std.path.parent(cfg.content) ?? "."
+        if checked_dir(if parent.is_empty() { "." } else { parent },true) {
+            std.sys.Stdio.eprintln("OK    Bloodpress can create the content folder on first upload.")
+            return true
+        }
+        return false
+    }
+    if !checked_dir(cfg.content,false) { return false }
+    let uploads=std.path.join(cfg.content,"uploads")
+    let found=std.sys.Fs.exists(uploads) ?? return false
+    if cfg.writable && !checked_dir(if found { uploads } else { cfg.content },true) { return false }
+    std.sys.Stdio.eprintln("OK    The content folder is accessible.")
+    true
+}
+
+priv fn database_check(cfg: Config) -> bool needs { Db, std.sys.Stdio } fails { DbError } {
+    let state=install_state()?
+    if !(state is .Existing) {
+        if state is .Empty {
+            std.sys.Stdio.eprintln("Fix   No site tables found. Check BP_DB_NAME and BP_TABLE_PREFIX. For a new site run bloodpress site create.")
+        } else {
+            std.sys.Stdio.eprintln("Fix   Some tables or the site address are missing. Check the prefix or restore a complete backup.")
+        }
+        return false
+    }
+    let t=Db.prefix()
+    let _=query("SELECT ID,post_status FROM ${t}posts LIMIT 1",[])?
+    let _=query("SELECT ID,user_login FROM ${t}users LIMIT 1",[])?
+    if cfg.writable {
+        // Ask for update permission without matching or changing any record.
+        let _=Db.query("UPDATE ${t}options SET option_value=option_value WHERE 1=0",[])?
+        std.sys.Stdio.eprintln("OK    Database and site tables found. The options table accepts updates.")
+    } else {
+        std.sys.Stdio.eprintln("OK    Database and site tables found. Read-only mode disables sign-in and changes.")
+    }
+    let stored=scalar("SELECT option_value FROM ${t}options WHERE option_name='siteurl' LIMIT 1",[])?
+    let home=scalar("SELECT option_value FROM ${t}options WHERE option_name='home' LIMIT 1",[])?
+    let base=if cfg.url.is_empty() { stored.clone() } else { cfg.url.clone() }
+    if !site_address(base) || cfg.url.is_empty() && !home.is_empty() && !site_address(home) {
+        std.sys.Stdio.eprintln("Fix   Check the home and siteurl options. Set BP_URL to a full address such as https://blog.example.org.")
+        return false
+    }
+    if !cfg.url.is_empty() && (no_slash(stored)!=no_slash(base) || no_slash(home)!=no_slash(base)) {
+        std.sys.Stdio.eprintln("Note  BP_URL overrides saved addresses for this run. Stored links are unchanged.")
+    }
+    std.sys.Stdio.eprintln("OK    Site address ${no_slash(base)}/")
+    let url=std.url.parse(base) ?? return false
+    if url.scheme!="https" && url.host!="127.0.0.1" && url.host!="localhost" && url.host!="[::1]" {
+        std.sys.Stdio.eprintln("Fix   Use an HTTPS address for a remote site. Terminate TLS in a reverse proxy.")
+        return false
+    }
+    true
+}
+
+pub fn db_problem(e: DbError) needs { std.sys.Stdio } {
+    match e {
+        .Transport => std.sys.Stdio.eprintln("Fix   Unable to reach MariaDB. Check its service, BP_DB_HOST, BP_DB_PORT and network access.")
+        .Sqlite(_) => std.sys.Stdio.eprintln("Fix   Cannot use the SQLite file. Check the file and parent permissions and stop other writers.")
+        .Server(1045) | .Server(1044) => std.sys.Stdio.eprintln("Fix   Database access denied. Check BP_DB_USER, BP_DB_PASSWORD and the account’s database grants.")
+        .Server(1049) => std.sys.Stdio.eprintln("Fix   Database not found. Check BP_DB_NAME or create the database first.")
+        .Server(1142) | .ReadOnly => std.sys.Stdio.eprintln("Fix   Check database grants. Use BP_WRITE=0 for a read-only preview.")
+        _ => std.sys.Stdio.eprintln("Fix   Cannot read the site. Check the database, table prefix and permissions.")
+    }
+}
+
+priv fn private_files() -> bool needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    let ok=true
+    for key in ["BP_DB_PASSWORD","BP_SESSION_SECRET","BP_DEMO_PASSWORD","BP_AUTH_KEY","BP_AUTH_SALT","BP_SECURE_AUTH_KEY","BP_SECURE_AUTH_SALT","BP_LOGGED_IN_KEY","BP_LOGGED_IN_SALT","BP_NONCE_KEY","BP_NONCE_SALT"] {
+        let name="${key}_FILE"
+        let path=env(name,"")
+        if path.is_empty() { continue }
+        let st=std.sys.Fs.stat(path) ?? {
+            std.sys.Stdio.eprintln("Fix   Check the path and permissions for $name.")
+            ok=false
+            continue
+        }
+        if (st.mode & 63u16)!=0 {
+            std.sys.Stdio.eprintln("Note  $name has group or public permissions. Use mode 0600 or a restricted container secret mount.")
+        }
+    }
+    ok
+}
+
+/// Use the same configuration and database drivers as serve, without binding a
+/// port, starting plugins or exposing any credential in the diagnostic output.
+pub fn doctor(cfg: Config) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Random, std.sys.Net, std.tasks.Tasks } fails { DbError } {
+    let listener=listener_settings(number(env("BP_PORT","8080")))?
+    let _=sign_in_settings()?
+    let workers=worker_count(cfg,env("BP_WORKERS","auto")) ?? {
+        std.sys.Stdio.eprintln("Fix   Set BP_WORKERS to auto or a positive worker count within the runtime limit.")
+        return 1
+    }
+    std.sys.Stdio.eprintln("OK    Listener ${listener.host()}:${listener.port}, workers $workers")
+    let good=private_files()
+    if listener.proxy!=0 { std.sys.Stdio.eprintln("Note  Only ${std.sys.Ipv4Addr.from_bits(listener.proxy).text()} may forward visitor addresses and HTTPS.") }
+    let _=startup_keys(listener,cfg.writable)?
+    if (secret("BP_SESSION_SECRET")?).is_empty() {
+        std.sys.Stdio.eprintln("Note  Sessions expire on restart. For a server, set BP_SESSION_SECRET or BP_SESSION_SECRET_FILE.")
+    } else { std.sys.Stdio.eprintln("OK    Persistent session keys loaded.") }
+    if (std.sys.Fs.read_text("${cfg.assets}/desk.css") ?? "").is_empty() || (std.sys.Fs.read_text("${cfg.assets}/desk.js") ?? "").is_empty() {
+        good=false
+        std.sys.Stdio.eprintln("Fix   Copy the assets folder next to the executable or its bin folder.")
+    } else { std.sys.Stdio.eprintln("OK    Browser files found.") }
+    if !check_content(cfg) {
+        good=false
+        std.sys.Stdio.eprintln("Fix   Check BP_CONTENT and its permissions. Allow this account to read content and save uploads on writable sites.")
+    }
+    if cfg.writable {
+        if !cfg.relay.address.is_empty() {
+            std.sys.Stdio.eprintln("OK    SMTP relay configured. Send a password reset to check delivery.")
+        } else if cfg.mail_dir.is_empty() {
+            std.sys.Stdio.eprintln("Note  Account mail is off. Set BP_MAIL_DIR or BP_SMTP_HOST for password recovery.")
+        } else if prepare_outbox(cfg.mail_dir) && checked_dir(cfg.mail_dir,true) {
+            std.sys.Stdio.eprintln("OK    Private outbox available. Mail stays on this machine.")
+        } else {
+            good=false
+            std.sys.Stdio.eprintln("Fix   Set BP_MAIL_DIR to a writable private folder owned by this account with mode 0700.")
+        }
+    }
+    if cfg.sqlite.is_empty() && cfg.password.is_empty() {
+        std.sys.Stdio.eprintln("Note  BP_DB_PASSWORD is empty. Set it or BP_DB_PASSWORD_FILE for a password-protected database.")
+    }
+    if !cfg.sqlite.is_empty() && !(std.sys.Fs.exists(cfg.sqlite) ?? false) {
+        std.sys.Stdio.eprintln("Fix   No SQLite file found. Check the database path and working folder or create a site first.")
+        return 1
+    }
+    let connected=try {
+        if cfg.sqlite.is_empty() { provide { MySQL(cfg) } { database_check(cfg)? } }
+        else { provide { SQLite(cfg) } { database_check(cfg)? } }
+    } catch { e => { db_problem(e); false } }
+    if !connected || !good { return 1 }
+    std.sys.Stdio.eprintln("Checks passed.")
+    0
+}
+
+test "Site addresses allow subdirectories and exclude credentials and control data" {
+    for value in ["https://journal.example","http://localhost:8080/site/","http://[::1]:8000"] { assert site_address(value) }
+    for value in ["","/blog","https:///","https://a@host","https://host/?b","http://h#c","https://h\nx","http://a:0/","https://a\\b"] {
+        assert !site_address(value)
+    }
+}

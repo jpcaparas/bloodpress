@@ -87,13 +87,6 @@ priv fn check_settings(args: Val) -> Issues {
     issues
 }
 
-pub fn site_address(input: str) -> bool {
-    if !(input.starts_with("https://") || input.starts_with("http://")) || input.contains("\\") { return false }
-    if input.contains("?") || input.contains("#") || input.contains("\n") || input.contains("\r") { return false }
-    let url = std.url.parse(input) ?? return false
-    url.userinfo.is_empty() && !url.host.is_empty()
-}
-
 priv fn save_settings(args: Val) needs { Db } fails { DbError } {
     begin_write()?
     errdefer rollback_write()
