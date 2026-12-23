@@ -91,8 +91,15 @@ is still unverified.
 - The Plugins and Themes desk screens search local directories and
   switch active extensions. REST lists both catalogs and changes plugin
   status. Downloading, updating and removing packages are pending.
+- Media supports raw and multipart uploads, search, file details, edits,
+  generated image sizes and permanent deletion. The editor can upload or
+  select an image for a block or featured image. Folio displays both.
+  The upload limit is 8 MiB. PNG, JPEG, GIF and WebP get decoded in Blood.
+  Metadata extraction, video processing and the full image editor are
+  incomplete. Rotations, crops and flips create a copy. Permanent deletion
+  unlinks locally managed files and keeps imported files on disk.
 - The block editor saves drafts and publishes posts and pages through REST.
-  It edits paragraphs, headings, quotes, simple lists, images by URL, code,
+  It edits paragraphs, headings, quotes, simple lists, images, code,
   dividers and HTML. Source view preserves unfamiliar blocks for manual
   editing. Simple formatting, ordering, version loading, status, excerpt and
   taxonomy selection are available. Scheduled publication still needs cron.

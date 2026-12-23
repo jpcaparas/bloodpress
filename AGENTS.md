@@ -58,6 +58,9 @@ from loading, set `BP_SKIP_PLUGINS=1` or `BP_SKIP_THEMES=1` while recovering.
   Keep interpreter state scoped to a single request or CLI invocation.
 - `src/content/` contains transactional post, revision and comment writes.
   Public forms, the desk and REST share the same persisted records.
+- `src/media/` parses uploads, checks types, creates image sizes and maps
+  files to attachment records. A writable site stores new files in
+  `uploads` below `BP_CONTENT`. Use an isolated directory for write tests.
 - `src/rest/` holds route definitions, input validation and resource handlers.
   Check permissions on every action. The registry alone only advertises a route.
   See the [route guide](.agents/skills/add-rest-route/SKILL.md) for a plugin
@@ -65,7 +68,8 @@ from loading, set `BP_SKIP_PLUGINS=1` or `BP_SKIP_THEMES=1` while recovering.
 - `src/admin/` serves the desk using `assets/desk.css` and `assets/desk.js`.
   Small forms use the authenticated REST helper in `desk.js`.
   The editor keeps its block codec in `assets/block-codec.js` and its controls
-  in `assets/editor.js`. The logo, marks and tab icon live under `assets/brand/`.
+  in `assets/editor.js`. The image dialog lives in `assets/media-picker.js`.
+  The logo, marks and tab icon live under `assets/brand/`.
 - `parity/` is an independent Blood package. Keep its HTTP client, cases and
   comparison logic out of the server package. `parity/PARITY.md` is run output.
 - `package.blood`, `workspace.blood` and `package.lock` describe dependencies.
