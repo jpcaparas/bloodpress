@@ -183,7 +183,7 @@ pub fn Machine.builtin(mut vm: Machine, name: str, args: Arguments) -> Val needs
         }
         "method_exists" | "property_exists" | "get_parent_class" => {
             let class = if a.kind is .Handle { vm.class_name(a) }
-                else if a.kind is .Null { vm.frames[vm.frame()].owner.clone() } else { a.data.clone() }
+                else if a.kind is .Null { vm.frames[vm.frame()].owner.clone() } else { vm.actual_class(a.data) }
             let _ = vm.load_class(class)?
             if name=="method_exists" { return boolean(vm.implements_method(class,b.data)) }
             if name=="property_exists" && a.kind is .Handle && vm.deref(a).has(b.data) { return boolean(true) }
@@ -193,7 +193,7 @@ pub fn Machine.builtin(mut vm: Machine, name: str, args: Arguments) -> Val needs
             }
             let entry = vm.classes.lookup(std.text.lower(class)) ?? return boolean(false)
             if name=="get_parent_class" { return if entry.parent.is_empty() { boolean(false) } else { text(entry.parent) } }
-            boolean(entry.props.has(b.data) || vm.statics.contains("$class::${b.data}"))
+            boolean(entry.props.has(b.data) || vm.statics.contains(vm.static_key(class,b.data)))
         }
         "is_callable" => boolean(vm.php_callable(a)?)
         "spl_autoload_register" => boolean(vm.register_loader(args.items))

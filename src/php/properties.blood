@@ -1,0 +1,102 @@
+namespace bloodpress
+
+/// A static declared on the parent remains shared unless a subclass
+/// declares a new property of the same name.
+pub fn Machine.static_key(vm: Machine, class: str, property: str) -> str {
+    let base=vm.actual_class(class)
+    let fallback="$base::$property"
+    for _ in 0..64 {
+        let entry=vm.classes.lookup(std.text.lower(base)) ?? break
+        let key="${entry.name}::$property"
+        if vm.statics.contains(key) { return key }
+        if entry.parent.is_empty() { break }
+        base=entry.parent.clone()
+    }
+    fallback
+}
+
+/// Avoid recursing when a magic method itself accesses this property.
+/// Other properties of this object, or the same property on another object,
+/// must still dispatch normally.
+priv fn Machine.overload(mut vm: Machine, cell: u64, key: str, method: str, value: Val) -> Option<Val> needs { PhpHost } fails { PhpError } {
+    let class=vm.cells[cell].data
+    if class.eq_ignore_ascii_case("stdClass") { return .None }
+    let callback=vm.functions.lookup(vm.method_name(class,method)) ?? return .None
+    let guard="$cell:$method:$key"
+    if vm.accessing.contains(guard) { return .None }
+    vm.accessing.push(guard)
+    let args=arr([text(key)])
+    if method=="__set" { args.push(value.clone()) }
+    let object=Val {kind:.Handle,data:"$cell"}
+    let result=try vm.call_function(callback,Arguments {items:args},object)
+    let _=vm.accessing.pop() ?? fail vm.error("Missing property context")
+    match result { .Ok(v) => .Some(v), .Err(e) => fail e }
+}
+
+pub fn Machine.property_value(mut vm: Machine, cell: u64, key: str, mode: str) -> Val needs { PhpHost } fails { PhpError } {
+    if vm.cells[cell].has(key) { return vm.cells[cell].get(key) }
+    if !mode.is_empty() {
+        if vm.overload(cell,key,"__isset",null())? is .Some(check) {
+            if !check.truth() { return null() }
+            if mode=="isset" { return boolean(true) }
+        } else if mode!="??" { return null() }
+    }
+    vm.overload(cell,key,"__get",null())? ?? null()
+}
+
+pub fn Machine.probe(mut vm: Machine, id: u64, mode: str) -> Val needs { PhpHost } fails { PhpError } {
+    let op=vm.program.code[id].op
+    if !(op is .Member | .SafeMember) { return vm.eval(id)? }
+    let member=vm.program.code[id].clone()
+    let object=vm.eval(member.kids[0])?
+    if object.kind is .Null && op is .SafeMember { return null() }
+    let key=vm.eval(member.kids[1])?.php_string()
+    if object.kind is .Handle { return vm.property_value(number(object.data),key,mode)? }
+    object.get(key)
+}
+
+pub fn Machine.read_assignment(mut vm: Machine, loc: Location, coalesce: bool) -> Val needs { PhpHost } fails { PhpError } {
+    if loc.keys.len()==1 && vm.cells[loc.cell].kind is .Object {
+        return vm.property_value(loc.cell,loc.keys[0],if coalesce { "??" } else { "" })?
+    }
+    vm.read_at(loc)
+}
+
+pub fn Machine.write_assignment(mut vm: Machine, loc: Location, value: Val, remove: bool) needs { PhpHost } fails { PhpError } {
+    if loc.keys.len()==1 && vm.cells[loc.cell].kind is .Object && !vm.cells[loc.cell].has(loc.keys[0]) {
+        let method=if remove { "__unset" } else { "__set" }
+        if vm.overload(loc.cell,loc.keys[0],method,value)?.is_some() { return }
+    }
+    vm.set_at(loc,value.clone(),remove)
+}
+
+test "inherited static fields and property overloading retain class and instance identities" {
+    provide { std.sys.Host, NoSite } {
+        let vm=Machine.new()
+        let result=vm.run_source(r#"
+            <?php
+            namespace Shop;
+            class Table {
+             public static $field;
+             public static $prefix='\\Shop\\';
+             public static function attr($class,$key) {return [property_exists($class,$key),isset($class::${$key}),$class::${$key}];}
+            }
+            class Post extends Table {}
+            class Product extends Table {public static $field='items';}
+            $c=Table::$prefix.'Post';$c::$field='books';
+            class Basket {
+             private $data=[];
+             public $log='';
+             function __set($key,$v){$this->log.="W";$this->data[$key]=$v;}
+             function __get($key){$this->log.="R";return $this->data[$key]??null;}
+             function __isset($key){$this->log.="I";return isset($this->data[$key]);}
+             function __unset($key){$this->log.="U";unset($this->data[$key]);}
+            }
+            $b=new Basket;
+            $b->qty=2;$b->qty+=3;$b->qty++;
+            $r=[$b->qty,isset($b->qty),empty($b->qty),$b->qty??25,property_exists($b,'qty')];unset($b->qty); $r[]=$b->qty??21;
+            return [Table::attr($c,"field"),Table::$field,Post::$field,Product::$field,$r,$b->log];
+        "#,"store.php")?
+        assert result.json()==r#"[[true,true,"books"],"books","books","items",[6,true,false,6,false,21],"WRWRWRIIRIRUI"]"#
+    }
+}

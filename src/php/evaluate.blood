@@ -57,11 +57,11 @@ pub fn Machine.eval(mut vm: Machine, id: u64) -> Val needs { PhpHost } fails { P
         .Isset => {
             let ok = true
             for arg in ins.kids {
-                if vm.eval(arg)?.kind is .Null { ok = false; break }
+                if vm.probe(arg,"isset")?.kind is .Null { ok = false; break }
             }
             boolean(ok)
         }
-        .Empty => boolean(ins.kids.is_empty() || !vm.eval(ins.kids[0])?.truth())
+        .Empty => boolean(ins.kids.is_empty() || !vm.probe(ins.kids[0],"empty")?.truth())
         .Func | .Arrow => vm.declare_function(id,"")?
         .ClassDef => { vm.declare_class(ins)?; null() }
         .Global | .StaticLocal | .Constant | .Namespace | .Import | .Unset => vm.bind_statement(ins)?
@@ -168,7 +168,7 @@ pub fn Machine.location(mut vm: Machine, id: u64) -> Location needs { PhpHost } 
             let class = vm.resolve_class(ins.kids[0])?
             let key = if ins.data=="indirect" { vm.eval(ins.kids[1])?.php_string() } else { vm.program.code[ins.kids[1]].data.clone() }
             let _=vm.load_class(class)?
-            Location { cell:vm.static_cell("${vm.actual_class(class)}::$key") }
+            Location { cell:vm.static_cell(vm.static_key(class,key)) }
         }
         .Unary if ins.data == "&" => vm.location(ins.kids[0])?
         .Unary if ins.data == r#"$"# => {
@@ -193,7 +193,7 @@ pub fn Machine.assign_id(mut vm: Machine, id: u64, value: Val) needs { PhpHost }
         return
     }
     let loc = vm.location(id)?
-    vm.set_at(loc,value.clone(),false)
+    vm.write_assignment(loc,value,false)?
 }
 
 priv fn Machine.assign(mut vm: Machine, ins: Instruction) -> Val needs { PhpHost } fails { PhpError } {
@@ -219,16 +219,16 @@ priv fn Machine.assign(mut vm: Machine, ins: Instruction) -> Val needs { PhpHost
         return value
     }
     let loc = vm.location(left)?
-    let old = vm.read_at(loc)
+    let old = vm.read_assignment(loc,ins.data=="??=")?
     if ins.data == "??=" && !(old.kind is .Null) { return old }
     let op = ins.data[0..ins.data.len()-1].clone()
     let value = php_binary(op,old,vm.eval(right)?) ?? fail vm.error("Invalid operands for ${ins.data}")
-    vm.set_at(loc,value.clone(),false)
+    vm.write_assignment(loc,value,false)?
     value
 }
 
 priv fn Machine.binary(mut vm: Machine, ins: Instruction) -> Val needs { PhpHost } fails { PhpError } {
-    let a = vm.eval(ins.kids[0])?
+    let a = if ins.data=="??" { vm.probe(ins.kids[0],"??")? } else { vm.eval(ins.kids[0])? }
     match ins.data {
         "??" if !(a.kind is .Null) => return a
         "&&" | "and" if !a.truth() => return boolean(false)
@@ -256,10 +256,10 @@ priv fn Machine.unary(mut vm: Machine, ins: Instruction) -> Val needs { PhpHost 
     }
     if ins.data == "++" || ins.data == "--" {
         let loc = vm.location(ins.kids[0])?
-        let value = vm.read_at(loc)
+        let value = vm.read_assignment(loc,false)?
         let op = if ins.data == "++" { "+" } else { "-" }
         let next = php_binary(op,value,integer(1)) ?? fail vm.error("Invalid increment")
-        vm.set_at(loc,next.clone(),false)
+        vm.write_assignment(loc,next,false)?
         return if ins.op is .Postfix { value } else { next }
     }
     let value = vm.eval(ins.kids[0])?

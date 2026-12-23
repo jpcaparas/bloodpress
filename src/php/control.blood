@@ -58,7 +58,7 @@ pub fn Machine.bind_statement(mut vm: Machine, ins: Instruction) -> Val needs { 
                     vm.frames[f].slots.insert(name,blank)
                 } else {
                     let loc = vm.location(item)?
-                    vm.set_at(loc,null(),true)
+                    vm.write_assignment(loc,null(),true)?
                 }
             }
         }

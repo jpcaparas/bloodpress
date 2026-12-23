@@ -196,7 +196,7 @@ pub fn Machine.member_value(mut vm: Machine, ins: Instruction) -> Val needs { Ph
         if prop.op is .Variable || ins.data=="indirect" {
             let _ = vm.load_class(class)?
             let key = if ins.data=="indirect" { vm.eval(ins.kids[1])?.php_string() } else { prop.data.clone() }
-            let id = vm.static_cell("${vm.actual_class(class)}::$key")
+            let id = vm.static_cell(vm.static_key(class,key))
             return vm.cells[id].clone()
         }
         let name = vm.eval(ins.kids[1])?.php_string()
@@ -223,14 +223,7 @@ pub fn Machine.member_value(mut vm: Machine, ins: Instruction) -> Val needs { Ph
     if obj.kind is .Null && ins.op is .SafeMember { return null() }
     let name = vm.eval(ins.kids[1])?.php_string()
     if obj.kind is .Handle {
-        let cell = number(obj.data)
-        if !vm.cells[cell].has(name) {
-            let get = vm.method_name(vm.cells[cell].data,"__get")
-            if vm.functions.lookup(get) is .Some(callback) {
-                return vm.call_function(callback,Arguments {items:arr([text(name)])},obj)?
-            }
-        }
-        return vm.cells[cell].get(name)
+        return vm.property_value(number(obj.data),name,"")?
     }
     obj.get(name)
 }
