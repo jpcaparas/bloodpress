@@ -10,6 +10,10 @@ pub fn native_class(name: str) -> bool {
 /// Keep in sync with the native PHP and site dispatchers.
 pub fn intrinsic(name: str) -> bool {
     match name {
+        "filter_input" | "filter_var" | "filter_has_var" => true
+        "phpversion" | "php_sapi_name" | "ini_get" | "ini_set" => true
+        "ini_alter" | "get_defined_vars" | "get_defined_constants" | "get_included_files" => true
+        "get_required_files" | "time" | "microtime" | "hrtime" => true
         "get_theme_mods" | "get_theme_mod" | "set_theme_mod" | "remove_theme_mod" | "remove_theme_mods" => true
         "get_user_option" | "update_user_option" | "delete_user_option" | "comments_popup_link" => true
         "metadata_exists" | "get_metadata" | "add_metadata" | "update_metadata" | "delete_metadata" => true

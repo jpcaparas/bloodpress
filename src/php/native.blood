@@ -78,11 +78,12 @@ pub fn Machine.builtin(mut vm: Machine, name: str, args: Arguments) -> Val needs
     let b = args.items.at(1)
     match name {
         "html_entity_decode" | "htmlspecialchars" | "htmlspecialchars_decode" => html_string(name,args.items)
-        "extension_loaded" => boolean(match std.text.lower(a.data) { "core" | "standard" | "date" | "json" => true, _ => false })
-        "get_loaded_extensions" => if a.truth() { array() } else { strings(["Core","standard","date","json"]) }
+        "extension_loaded" => boolean(php_extension(a.data))
+        "get_loaded_extensions" => if a.truth() { array() } else { strings(["Core","standard","date","json","filter"]) }
         "iterator_to_array" | "iterator_count" => vm.iterator_array(a,args.items.items.len()<2 || b.truth(),name=="iterator_count")?
         "is_iterable" => boolean(a.kind is .Array || vm.is_iterator(a))
         "is_countable" => boolean(a.kind is .Array || vm.is_a(a,"Countable"))
+        "filter_input" | "filter_var" | "filter_has_var" => vm.filter_api(name,args.items)
         "version_compare" => version_compare(args.items)
         "function_exists" => {
             let fn_name = std.text.lower(std.text.strip_prefix(a.data,"\\") ?? a.data.clone())
@@ -202,6 +203,7 @@ pub fn Machine.builtin(mut vm: Machine, name: str, args: Arguments) -> Val needs
             if name == "ob_get_clean" { text(captured) } else { boolean(true) }
         }
         _ => {
+            if vm.runtime_api(name,args.items) is .Some(out) { return out }
             if vm.hook_api(name,args.items)? is .Some(value) { return value }
             vm.cms_api(name,args.items)?
         }

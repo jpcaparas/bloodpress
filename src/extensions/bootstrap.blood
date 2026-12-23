@@ -49,6 +49,10 @@ pub fn Machine.for_site(site: Site, req: Request, cfg: Config) -> Machine {
     server.put("HTTP_HOST",text(std.text.strip_prefix(site.origin(),"http://") ?? (std.text.strip_prefix(site.origin(),"https://") ?? "")))
     server.put("HTTPS",text(if site.secure() { "on" } else { "" }))
     vm.store_global("_SERVER",server)
+    for name in ["_GET","_POST","_COOKIE","_SERVER"] {
+        let original=vm.get_var(name)
+        vm.register_item("input",name,original)
+    }
     vm
 }
 
@@ -138,6 +142,7 @@ pub fn web_machine(site: Site, req: Request, cfg: Config, keys: Option<SigningKe
     if !manage && (cfg.content.is_empty() || !(std.sys.Fs.exists(cfg.content) ?? false)) { return Machine {} }
     let vm = Machine.for_site(site,req,cfg)
     vm.signing = keys.clone()
+    vm.constants.put("PHP_SAPI",text("cli-server"))
     vm.load_extensions()?
     vm
 }

@@ -1,0 +1,116 @@
+namespace bloodpress
+
+priv fn filter_failed(flags: i64, options: Val) -> Val {
+    if options.has("default") { return options.get("default") }
+    if (flags&134217728)!=0 { null() } else { boolean(false) }
+}
+
+priv fn filtered_scalar(value: Val, filter: i64, flags: i64, options: Val) -> Val {
+    let s = value.php_string()
+    let input = s.trim()
+    match filter {
+        257 => {
+            let i=std.num.parse_i64(input) ?? return filter_failed(flags,options)
+            if "$i"!=input && "+$i"!=input && input!="-0" { return filter_failed(flags,options) }
+            if options.has("min_range") && i<options.get("min_range").int() { return filter_failed(flags,options) }
+            if options.has("max_range") && i>options.get("max_range").int() { return filter_failed(flags,options) }
+            return integer(i)
+        }
+        258 => {
+            return match std.text.lower(input) {
+                "true" | "1" | "on" | "yes" => boolean(true)
+                "" | "false" | "0" | "off" | "no" => boolean(false)
+                _ => filter_failed(flags,options)
+            }
+        }
+        259 => {
+            let n = std.num.parse_f64(input) ?? return filter_failed(flags,options)
+            if options.has("min_range") && n<options.get("min_range").float() { return filter_failed(flags,options) }
+            if options.has("max_range") && n>options.get("max_range").float() { return filter_failed(flags,options) }
+            return real(n)
+        }
+        273 => {
+            let url=std.url.parse(s) ?? return filter_failed(flags,options)
+            if url.host.is_empty() || url.scheme.is_empty() || s.contains(" ") || input!=s { return filter_failed(flags,options) }
+        }
+        274 => if !clean_email(s) { return filter_failed(flags,options) }
+        275 => {
+            let _=std.sys.IpAddr.parse(s) ?? return filter_failed(flags,options)
+            if (flags&1048576)!=0 && s.contains(":") || (flags&2097152)!=0 && !s.contains(":") { return filter_failed(flags,options) }
+        }
+        277 => {
+            if s.len()>253 { return filter_failed(flags,options) }
+            for part in s.split(".") {
+                if part.is_empty() || part.len()>63 || part.starts_with("-") || part.ends_with("-") { return filter_failed(flags,options) }
+            }
+        }
+        514 => return text(encode(s))
+        515 => return text(s.replace("&","&#38;").replace("<","&#60;").replace(">","&#62;").replace("'","&#39;").replace("\"","&#34;"))
+        522 => return html_string("htmlspecialchars",arr([text(s),uint(if (flags&128)!=0 { 0 } else { 3 }),text("UTF-8"),boolean(false)]))
+        517 | 518 | 519 | 520 => {
+            let out=""
+            for c in s.chars() {
+                let token=std.text.from_scalar(c)
+                let digit=c>='0' && c<='9'
+                let letter=(c>='a' && c<='z') || (c>='A' && c<='Z')
+                if digit || c=='+' || c=='-' ||
+                    (filter==517 && (letter || r#".!#$%&'*=/=?^_`{|}~@[]"#.contains(token))) ||
+                    (filter==518 && c>32 && c<127) ||
+                    (filter==520 && (((flags&4096)!=0 && c=='.') || ((flags&8192)!=0 && c==',') || ((flags&16384)!=0 && (c=='e' || c=='E')))) {
+                    out.push(token)
+                }
+            }
+            return text(out)
+        }
+        0 | 516 => ()
+        _ => return filter_failed(flags,options)
+    }
+    text(s)
+}
+
+pub fn Machine.filter_api(vm: Machine, name: str, args: Val) -> Val {
+    let input = name!="filter_var"
+    let offset=if input { 1u64 } else { 0u64 }
+    let type=args.at(offset+1).int()
+    let opts=args.at(offset+2)
+    let flags=if opts.kind is .Array { opts.get("flags").int() } else { opts.int() }
+    let options=opts.get("options")
+    let value=args.at(0)
+    if input {
+        let group=match value.int() { 1=>"_GET", 0=>"_POST", 2=>"_COOKIE", 4=>"_ENV", 5=>"_SERVER", _=>"" }
+        let source=vm.data.get("input").get(group)
+        let key=args.at(1).php_string()
+        if name=="filter_has_var" { return boolean(source.has(key)) }
+        if !source.has(key) {
+            if options.has("default") { return options.get("default") }
+            return if (flags&134217728)!=0 { boolean(false) } else { null() }
+        }
+        value=source.get(key)
+    }
+    if value.kind is .Array {
+        if (flags&83886080)==0 { return filter_failed(flags,options) }
+        let out=array()
+        for i in 0..value.items.len() {
+            out.put(value.keys[i],filtered_scalar(value.items[i],type,flags,options))
+        }
+        return out
+    }
+    if (flags&16777216)!=0 { return filter_failed(flags,options) }
+    let filtered=filtered_scalar(value,type,flags,options)
+    if (flags&67108864)!=0 { arr([filtered]) } else { filtered }
+}
+
+test "runtime and input filter defaults, ranges and arrays" {
+    provide { std.sys.Host, NoSite } {
+        let vm=Machine.new()
+        let output=vm.run_source(r#"<?php
+            $bad = FILTER_NULL_ON_FAILURE;
+            return [PHP_MAJOR_VERSION,php_sapi_name(),phpversion("not-a-module"),filter_input(INPUT_GET,"none"),
+               filter_var("yes",FILTER_VALIDATE_BOOLEAN),filter_var("maybe",FILTER_VALIDATE_BOOLEAN,$bad),
+               filter_var("9",FILTER_VALIDATE_INT,["options"=>["max_range"=>8,"default"=>-1]]),
+               filter_var("127.0.0.1",FILTER_VALIDATE_IP),filter_var(" -1.2% ",FILTER_SANITIZE_NUMBER_FLOAT,FILTER_FLAG_ALLOW_FRACTION),
+               filter_var(["5","a"], FILTER_VALIDATE_INT, FILTER_REQUIRE_ARRAY)];
+        "#,"filter.php")?
+        assert output.json()==r#"[8,"cli",false,null,true,null,-1,"127.0.0.1","-1.2",[5,false]]"#
+    }
+}

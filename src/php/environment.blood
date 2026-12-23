@@ -1,0 +1,71 @@
+namespace bloodpress
+
+pub fn Machine.runtime_constants(mut vm: Machine) {
+    vm.constants.put("PHP_SAPI",text("cli"))
+    vm.constants.put("PHP_OS",text("Linux"))
+    vm.constants.put("PHP_OS_FAMILY",text("Linux"))
+    for (key,value) in [
+        ("PHP_MAJOR_VERSION",8u64),("PHP_MINOR_VERSION",3u64),("PHP_RELEASE_VERSION",0u64),
+        ("PATHINFO_DIRNAME",1u64),("PATHINFO_BASENAME",2u64),("PATHINFO_EXTENSION",4u64),("PATHINFO_FILENAME",8u64),("PATHINFO_ALL",15u64),
+        ("INPUT_POST",0u64),("INPUT_GET",1u64),("INPUT_COOKIE",2u64),("INPUT_ENV",4u64),("INPUT_SERVER",5u64),
+        ("FILTER_VALIDATE_INT",257u64),("FILTER_VALIDATE_BOOL",258u64),("FILTER_VALIDATE_BOOLEAN",258u64),("FILTER_VALIDATE_FLOAT",259u64),
+        ("FILTER_VALIDATE_DOMAIN",277u64),("FILTER_VALIDATE_URL",273u64),("FILTER_VALIDATE_EMAIL",274u64),("FILTER_VALIDATE_IP",275u64),
+        ("FILTER_DEFAULT",516u64),("FILTER_UNSAFE_RAW",516u64),("FILTER_SANITIZE_ENCODED",514u64),("FILTER_SANITIZE_SPECIAL_CHARS",515u64),
+        ("FILTER_SANITIZE_FULL_SPECIAL_CHARS",522u64),("FILTER_SANITIZE_EMAIL",517u64),("FILTER_SANITIZE_URL",518u64),
+        ("FILTER_SANITIZE_NUMBER_INT",519u64),("FILTER_SANITIZE_NUMBER_FLOAT",520u64),
+        ("FILTER_REQUIRE_ARRAY",16777216u64),("FILTER_REQUIRE_SCALAR",33554432u64),("FILTER_FORCE_ARRAY",67108864u64),
+        ("FILTER_NULL_ON_FAILURE",134217728u64),("FILTER_FLAG_ALLOW_FRACTION",4096u64),("FILTER_FLAG_ALLOW_THOUSAND",8192u64),
+        ("FILTER_FLAG_ALLOW_SCIENTIFIC",16384u64),("FILTER_FLAG_EMAIL_UNICODE",1048576u64),("FILTER_FLAG_IPV4",1048576u64),("FILTER_FLAG_IPV6",2097152u64)
+    ] { vm.constants.put(key,uint(value)) }
+    vm.data.put("ini",obj([("display_errors",text("")),("default_charset",text("UTF-8")),("precision",text("14")),
+        ("allow_url_fopen",text("")),("max_execution_time",text("0")),("upload_max_filesize",text("8M")),("post_max_size",text("8M")),
+        ("memory_limit",text("-1")),("date.timezone",text("UTC"))]))
+}
+
+pub fn Machine.runtime_api(mut vm: Machine, name: str, args: Val) -> Option<Val> needs { std.sys.Clock } {
+    let key = args.at(0).php_string()
+    let result = match name {
+        "phpversion" => {
+            if key.is_empty() || php_extension(key) { vm.constants.get("PHP_VERSION") } else { boolean(false) }
+        }
+        "php_sapi_name" => vm.constants.get("PHP_SAPI")
+        "ini_get" | "ini_set" | "ini_alter" => {
+            let settings = vm.data.get("ini")
+            if !settings.has(key) { return .Some(boolean(false)) }
+            if name!="ini_get" {
+                if key!="display_errors" && key!="date.timezone" && key!="precision" { return .Some(boolean(false)) }
+                vm.register_item("ini",key,text(args.at(1).php_string()))
+            }
+            settings.get(key)
+        }
+        "get_included_files" | "get_required_files" => strings(vm.included.keys())
+        "get_defined_constants" => vm.constants.clone()
+        "get_defined_vars" => {
+            let vars = array()
+            for slot in vm.frames[vm.frame()].slots.keys() { vars.put(slot,vm.get_var(slot)) }
+            vars
+        }
+        "time" => uint(unix_now())
+        "microtime" => {
+            let ns=std.sys.Clock.wall().ns
+            if args.at(0).truth() { real(ns.to_f64()/1000000000.0) }
+            else {
+                let digits="${1000000000+ns%1000000000}"
+                text("0.${digits[1..9]} ${ns/1000000000}")
+            }
+        }
+        "hrtime" => {
+            let ns=std.sys.Clock.now().to_i64()
+            if args.at(0).truth() { integer(ns) } else { arr([integer(ns/1000000000),integer(ns%1000000000)]) }
+        }
+        _ => return .None
+    }
+    .Some(result)
+}
+
+pub fn php_extension(name: str) -> bool {
+    match std.text.lower(name) {
+        "core" | "standard" | "date" | "json" | "filter" => true
+        _ => false
+    }
+}

@@ -92,6 +92,7 @@ pub fn Machine.new() -> Machine {
     vm.frames.push(PhpFrame {})
     vm.cells.push(null())
     vm.program.code.push(Instruction {})
+    vm.runtime_constants()
     vm.constants.put("PHP_VERSION",text("8.3.0"))
     vm.constants.put("PHP_VERSION_ID",uint(80300))
     vm.constants.put("PHP_EOL",text("\n"))
