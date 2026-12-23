@@ -1,0 +1,89 @@
+namespace bloodpress
+
+priv fn regenerate_media(req: Request, site: Site, p: Post, file: Attachment, picture: image.Image) -> Rest needs { Db, std.sys.Fs } fails { DbError } {
+    let files = MediaFiles {relative:file.path.clone(),details:file.details.clone()}
+    errdefer discard_files(site,files.managed)
+    files.details.put("width",uint(picture.w.to_u64()))
+    files.details.put("height",uint(picture.h.to_u64()))
+    files.details.put("file",text(file.path))
+    files.variants(site,picture)?
+    begin_write()?
+    errdefer rollback_write()
+    if !Db.sqlite() { let _ = query("SELECT ID FROM ${Db.prefix()}posts WHERE ID=${p.id} FOR UPDATE",[])? }
+    let previous = unserialize(post_meta(p.id,"_wp_attachment_metadata")?) ?? array()
+    if previous.serialized()!=file.details.serialized() || post_meta(p.id,"_wp_attached_file")? != file.path {
+        rollback_write()
+        discard_files(site,files.managed)
+        return rest_error(409,"rest_media_changed","The attachment changed while processing the image.")
+    }
+    let managed = unserialize(post_meta(p.id,"_bp_media_files")?) ?? array()
+    for entry in files.managed.items { managed.push(entry.clone()) }
+    set_post_meta(p.id,"_wp_attachment_metadata",files.details.serialized())?
+    set_post_meta(p.id,"_bp_media_files",managed.serialized())?
+    commit_write()?
+    saved_document(p,site,req)?.allowed("POST")
+}
+
+priv fn requested_edits(args: Val) -> Val {
+    if args.has("modifiers") { return args.get("modifiers") }
+    let edits = array()
+    if args.has("rotation") {
+        edits.push(obj([("type",text("rotate")),("args",obj([("angle",args.get("rotation"))]))]))
+    }
+    if args.has("width") && args.has("height") {
+        let box = obj([("left",args.get("x")),("top",args.get("y")),("width",args.get("width")),("height",args.get("height"))])
+        edits.push(obj([("type",text("crop")),("args",box)]))
+    }
+    edits
+}
+
+pub fn media_action(req: Request, site: Site, id: u64, action: str) -> Rest needs { Db, std.sys.Fs } fails { DbError } {
+    if req.bad_body { return bad_json() }
+    let args = req.payload()
+    let issues = Issues {}
+    if action=="edit" {
+        if req.missing(["src"]) is .Some(bad) { return bad }
+        issues.str_input(args,"src")
+        issues.str_input(args,"alt_text")
+        issues.int_input(args,"post")
+        if args.has("modifiers") {
+            let edits = args.get("modifiers")
+            if !edits.is_list() { issues.type_error("modifiers","modifiers","array") }
+            else if edits.items.is_empty() { issues.add("modifiers","rest_too_few_items","modifiers must contain at least 1 item.",null()) }
+        }
+    } else if action=="post-process" {
+        if req.missing(["action"]) is .Some(bad) { return bad }
+        issues.enum_input(args,"action",["create-image-subsizes"])
+    } else { return no_route() }
+    if issues.any() { return issues.response().allowed("") }
+    if action=="edit" && !req.can("upload_files") {
+        return rest_error(req.auth_status(),"rest_cannot_edit_image","Sorry, you are not allowed to upload media on this site.")
+    }
+    let invalid = rest_error(404,"rest_post_invalid_id","Invalid post ID.")
+    let p = get_post(id)? ?? return invalid
+    if p.kind!="attachment" { return invalid }
+    if !Db.writable() || !req.can_post("edit",p) || !req.can("upload_files") { return write_forbidden(req,"edit") }
+    if !p.mime.starts_with("image/") { return rest_error(400,"rest_non_image","Only images can be edited.") }
+    let file = get_attachment(id,site)? ?? return invalid
+    if action=="edit" && args.str_at("src")!=file.url {
+        return rest_error(409,"rest_image_src_mismatch","The source URL does not match the attachment.")
+    }
+    let path = upload_path(site,file.path,false) ?? return invalid
+    let raw = std.sys.Fs.read_regular_bounded_nofollow(path,MAX_UPLOAD) ?? return invalid
+    let problem = rest_error(400,"rest_image_edit_failed","The requested image edit could not be applied.")
+    let picture = image.decode(raw.view_of(),media_caps()) ?? return problem
+    if action=="post-process" { return regenerate_media(req,site,p,file,picture)? }
+    let changed = apply_edits(picture,requested_edits(args)) ?? return problem
+    let ext = media_extension(file.path)
+    let encoded = encode_picture(changed,ext) ?? return problem
+    let name = media_stem(std.path.file_name(file.path) ?? "image.$ext")
+    let stamp = req.now/1000000
+    let upload = Upload { name:"$name-e$stamp.$ext",mime:p.mime.clone(),bytes:encoded,form:true }
+    let fields = obj([("title",text(p.title)),("caption",text(p.excerpt)),("description",text(p.content)),
+        ("alt_text",text(file.alt)),("post",uint(p.parent))])
+    for key in ["title","caption","description","alt_text","post"] {
+        if args.has(key) { fields.put(key,args.get(key)) }
+    }
+    let edit = Request {user_id:req.user_id,caps:req.caps.clone(),method:.Post,now:req.now,json:fields,upload}
+    mutate_media(edit,site,.None)?
+}

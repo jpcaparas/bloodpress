@@ -101,11 +101,12 @@ pub fn validate_write(mut args: Val, kind: str) -> Option<Rest> {
     if kind!="attachment" { issues.str_input(args,"password") }
     if kind == "page" { issues.int_input(args,"parent") }
     issues.int_input(args,"author")
+    issues.int_input(args,"featured_media")
+    for name in ["comment_status","ping_status"] { issues.enum_input(args,name,["open","closed"]) }
     if kind=="attachment" {
         issues.str_input(args,"alt_text")
         issues.int_input(args,"post")
-    } else { issues.int_input(args,"featured_media") }
-    for name in ["comment_status","ping_status"] { issues.enum_input(args,name,["open","closed"]) }
+    }
     if kind == "page" { issues.int_input(args,"menu_order") }
     if kind == "post" {
         issues.enum_input(args,"format",["standard","aside","chat","gallery","link","image","quote","status","video","audio"])

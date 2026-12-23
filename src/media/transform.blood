@@ -1,0 +1,79 @@
+namespace bloodpress
+
+/// Map output pixel centers back into the source. Right-angle rotations are
+/// exact. The canvas expands for other angles and uncovered pixels are clear.
+pub fn rotate_picture(src: image.Image, angle: f64, horizontal: bool, vertical: bool) -> image.Image fails { image.Error } {
+    if !(angle>=-36000.0 && angle<=36000.0) { fail .Malformed }
+    let r = angle*0.017453292519943295
+    let sin = std.f64.sin(r)
+    let cos = std.f64.cos(r)
+    let sw = src.w.to_f64()
+    let sh = src.h.to_f64()
+    let w = std.f64.ceil(sw*std.f64.abs(cos)+sh*std.f64.abs(sin)-0.00000001).to_u64()
+    let h = std.f64.ceil(sw*std.f64.abs(sin)+sh*std.f64.abs(cos)-0.00000001).to_u64()
+    if w==0 || h==0 || w>16384 || h>16384 || w*h>media_caps().max_pixels { fail .Unsupported }
+    let pixels = Vec.with_capacity_u8(w*h*4)
+    for y in 0..h {
+        let dy = y.to_f64()+0.5-h.to_f64()/2.0
+        for x in 0..w {
+            let dx = x.to_f64()+0.5-w.to_f64()/2.0
+            let u = cos*dx+sin*dy+sw/2.0
+            let v = cos*dy-sin*dx+sh/2.0
+            if u<0.0 || u>=sw || v<0.0 || v>=sh {
+                pixels.push_bytes([0u8,0u8,0u8,0u8])
+            } else {
+                let sx = if horizontal { src.w.to_u64()-1-u.to_u64() } else { u.to_u64() }
+                let sy = if vertical { src.h.to_u64()-1-v.to_u64() } else { v.to_u64() }
+                let pos = 4*(sy*src.w.to_u64()+sx)
+                pixels.push_bytes(src.pixels.view_of()[pos..pos+4])
+            }
+        }
+    }
+    image.Image {w:w.to_u32(),h:h.to_u32(),pixels}
+}
+
+priv fn percent(args: Val, key: str, length: u32) -> u64 fails { image.Error } {
+    let p = std.num.parse_f64(args.str_at(key)) ?? fail image.Error.Malformed
+    if !(p>=0.0 && p<=100.0) { fail .Malformed }
+    std.f64.round(length.to_f64()*p/100.0).to_u64()
+}
+
+pub fn apply_edits(move src: image.Image, edits: Val) -> image.Image fails { image.Error } {
+    if edits.items.is_empty() || edits.items.len()>16 { fail .Malformed }
+    for edit in edits.items {
+        let args = edit.get("args")
+        match edit.str_at("type") {
+            "flip" => {
+                let flip = args.get("flip")
+                if !flip.has("horizontal") || !flip.has("vertical") { fail .Malformed }
+                src = rotate_picture(src,0.0,flip.flag("horizontal"),flip.flag("vertical"))?
+            }
+            "rotate" => {
+                let angle = std.num.parse_f64(args.str_at("angle")) ?? fail image.Error.Malformed
+                src = rotate_picture(src,angle,false,false)?
+            }
+            "crop" => {
+                let x = percent(args,"left",src.w)?
+                let y = percent(args,"top",src.h)?
+                let width = std.num.min(percent(args,"width",src.w)?,src.w.to_u64()-x)
+                let height = std.num.min(percent(args,"height",src.h)?,src.h.to_u64()-y)
+                src = crop_picture(src,x,y,width,height)?
+            }
+            _ => fail .Unsupported
+        }
+    }
+    src
+}
+
+test "image edits respect order and crop percentages" {
+    let src = image.Image {w:2,h:2,pixels:[1,2,3,255,4,5,6,255,7,8,9,255,10,11,12,255]}
+    let rotated = rotate_picture(src,90.0,false,false)?
+    assert rotated.w==2 && rotated.h==2
+    assert rotated.pixels[0]==7 && rotated.pixels[4]==1 && rotated.pixels[8]==10
+    let flipped = rotate_picture(rotated,0.0,true,false)?
+    assert flipped.pixels[0]==1 && flipped.pixels[4]==7
+    let crop = obj([("left",uint(0)),("top",uint(50)),("width",uint(100)),("height",uint(50))])
+    let edits = arr([obj([("type",text("crop")),("args",crop)])])
+    let small = apply_edits(flipped,edits)?
+    assert small.w==2 && small.h==1 && small.pixels[0]==4 && small.pixels[4]==10
+}
