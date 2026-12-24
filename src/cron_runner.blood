@@ -53,6 +53,30 @@ priv fn claim_cron_event(event: CronEvent, now: u64) -> (bool,str,Post) needs { 
     (true,raw,post)
 }
 
+priv fn Machine.can_run_event(vm: Machine, hook: str) -> bool {
+    hook=="publish_future_post" || vm.has_hook(hook,null()).truth()
+}
+
+/// Inspect the queue after extensions have registered their callbacks. A
+/// migrated site may keep jobs for unavailable services indefinitely.
+pub fn PageVisit.limit_for_cron(mut visit: PageVisit, site: Site, cfg: Config, vm: Machine) {
+    if visit.expires==0 || !cfg.web_cron || !cfg.writable { return }
+    let first=site.next_cron()
+    if first==0 || first>=visit.expires { return }
+    let jobs=unserialize(site.option("cron")) ?? { visit.expires=0; return }
+    for i in 0..jobs.keys.len() {
+        let stamp=number(jobs.keys[i])
+        if stamp==0 || stamp>=visit.expires { continue }
+        let hooks=jobs.items[i]
+        for j in 0..hooks.keys.len() {
+            if !hooks.items[j].items.is_empty() && vm.can_run_event(hooks.keys[j]) {
+                visit.expires=stamp
+                break
+            }
+        }
+    }
+}
+
 pub fn Machine.run_due(mut vm: Machine, now: u64) -> u64 needs { PhpHost } fails { DbError, PhpError } {
     if !Db.writable() { fail DbError.ReadOnly }
     let queue=scheduled_events(cron_option(false)?,now)
@@ -60,7 +84,7 @@ pub fn Machine.run_due(mut vm: Machine, now: u64) -> u64 needs { PhpHost } fails
     for task in queue {
         if count>=256 || !(vm.flow is .Normal) { break }
         // Preserve tasks belonging to an unavailable plugin or service.
-        if task.hook!="publish_future_post" && !vm.has_hook(task.hook,null()).truth() { continue }
+        if !vm.can_run_event(task.hook) { continue }
         let (claimed,raw,before)=claim_cron_event(task,now)?
         if !claimed { continue }
         vm.site.options.insert("cron",raw)
@@ -120,6 +144,30 @@ pub fn cron_cli(site: Site, cfg: Config, action: str, flag: str) -> u8 needs { P
     }
     cli_help()
     1
+}
+
+test "guest cache skips unhandled cron jobs but expires for publication and active callbacks" {
+    let cfg=Config {writable:true}
+    let site=Site {}
+    let vm=Machine {}
+    let jobs=array()
+    cron_add(mut jobs,CronEvent {timestamp:10,hook:"unavailable_service"})
+    cron_add(mut jobs,CronEvent {timestamp:110,hook:"extension_notice"})
+    site.options.insert("cron",jobs.serialized())
+    let visit=PageVisit {expires:160}
+    visit.limit_for_cron(site,cfg,vm)
+    assert visit.expires==160
+    cron_add(mut jobs,CronEvent {timestamp:120,hook:"publish_future_post",args:arr([uint(7)])})
+    site.options.insert("cron",jobs.serialized())
+    visit.limit_for_cron(site,cfg,vm)
+    assert visit.expires==120
+    vm.add_hook("extension_notice",text("send_notice"),0,0)
+    visit.limit_for_cron(site,cfg,vm)
+    assert visit.expires==110
+    cron_add(mut jobs,CronEvent {timestamp:10,hook:"extension_notice"})
+    site.options.insert("cron",jobs.serialized())
+    visit.limit_for_cron(site,cfg,vm)
+    assert visit.expires==10
 }
 
 test "cron survives reopening, advances periodic events once and publishes only due posts" {

@@ -77,7 +77,9 @@ cookies bypass the cache. Leave it off if an extension varies guest output
 by visitor address, device or language without sending a private cache
 policy. PHP can define `DONOTCACHEPAGE` to opt out. The process keeps up to
 2,048 entries, 64 MiB in total and 1 MiB per response. Expiry respects
-the next scheduled job when web cron runs on a writable site.
+the next scheduled publication or registered callback when web cron runs on
+a writable site. Jobs with no handler stay in the queue without shortening
+the cache lifetime.
 
 Bloodpress database writes invalidate all pages. The web process and CLI
 must share a writable marker location. SQLite uses `.pages` appended to the

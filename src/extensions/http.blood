@@ -94,7 +94,8 @@ priv fn Machine.local_fetch(vm: Machine, url: std.url.Url, verb: http.Method, he
         else {
             let keys=vm.signing ?? (signing_keys() ?? return .None)
             let routes=core_routes() ?? return .None
-            site_request(raw,move site,cfg,routes,keys) ?? return .None
+            let visit=PageVisit {}
+            site_request(raw,move site,cfg,routes,keys,mut visit) ?? return .None
         }
     }
     if response.body.len()>limit { return .None }

@@ -9,14 +9,10 @@ priv fn dispatch(raw: http.Request, cfg: Config, reg: Registry, keys: SigningKey
         if setup_request(raw,cfg,keys,client)? is .Some(screen) { return private_page(screen) }
     }
     let site=Site.load(cfg)?
-    if visit.expires>0 && cfg.web_cron && cfg.writable {
-        let next=site.next_cron()
-        if next>0 { visit.expires=std.num.min(next,visit.expires) }
-    }
-    site_request(raw,site,cfg,reg,keys,client)?
+    site_request(raw,site,cfg,reg,keys,mut visit,client)?
 }
 
-pub fn site_request(raw: http.Request, move site: Site, cfg: Config, reg: Registry, keys: SigningKeys, client: Visitor = Visitor {}) -> http.Response needs { std.sys.Stdio, PhpHost, LoginAttempts, PhpPrograms } fails { DbError, PhpError } {
+pub fn site_request(raw: http.Request, move site: Site, cfg: Config, reg: Registry, keys: SigningKeys, mut visit: PageVisit, client: Visitor = Visitor {}) -> http.Response needs { std.sys.Stdio, PhpHost, LoginAttempts, PhpPrograms } fails { DbError, PhpError } {
     site.apply_transport(client)
     let req = request(raw, site) ?? return http.Response.status(400)
     req.ip=client.ip.clone()
@@ -55,6 +51,7 @@ pub fn site_request(raw: http.Request, move site: Site, cfg: Config, reg: Regist
             }
         }
         let vm = web_machine(site,req,cfg,.Some(keys.clone()))?
+        visit.limit_for_cron(site,cfg,vm)
         if vm.flow is .Exit {
             let early=vm.web_response()
             let res=vm.finish_page(move early)?
@@ -82,6 +79,7 @@ pub fn site_request(raw: http.Request, move site: Site, cfg: Config, reg: Regist
     let vm = web_machine(site,req,cfg,.Some(keys.clone())) catch {
         problem => return recovery_page(raw,site,req,cfg,keys,problem,true)?
     }
+    visit.limit_for_cron(site,cfg,vm)
     complete_browser(raw,site,req,keys,mut vm) catch {
         PhpError {file,line,detail} => recovery_page(raw,site,req,cfg,keys,PhpError {file,line,detail},false)?
         e => fail e
