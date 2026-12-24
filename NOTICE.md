@@ -5,7 +5,7 @@ The following components retain their own licences.
 
 ## Design and browser files
 
-The press, drop, favicon, desk icons and file icons are Bloodpress artwork
+The logo, mark, favicon, desk icons and file icons are Bloodpress artwork
 under the project licence. The logo uses outlines of Bricolage Grotesque,
 copyright 2022 The Bricolage Grotesque Project Authors, under the
 [SIL Open Font License 1.1](https://github.com/google/fonts/blob/main/ofl/bricolagegrotesque/OFL.txt).

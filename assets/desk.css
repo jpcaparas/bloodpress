@@ -1,5 +1,5 @@
 :root {
-  --ink:#2a0a10; --red:#c4142f; --bone:#fff6f0; --paper:#fffdf9; --rule:#e7dcd5;
+  --ink:#2a0a10; --red:#dc1a38; --bone:#fff6f0; --paper:#fffdf9; --rule:#e7dcd5;
   --muted:#765f60; --blush:#fbe9e6; --rail:244px;
   background:var(--paper); color:var(--ink); font:15px/1.5 system-ui,-apple-system,sans-serif;
   font-synthesis:none;
@@ -23,7 +23,7 @@ input:not([type=checkbox],[type=radio]),select,textarea {
   background:white; border:1px solid #c7b6ae; border-radius:7px; padding:.73em .85em; width:100%;
 }
 :focus-visible {outline:3px solid #ec8595; outline-offset:3px}
-input:focus, textarea:focus {outline:0; border-color:var(--red)!important; box-shadow:0 0 0 3px #c4142f20}
+input:focus, textarea:focus {outline:0; border-color:var(--red)!important; box-shadow:0 0 0 3px #dc1a3820}
 input[type=checkbox],input[type=radio] {accent-color:var(--red); width:17px; height:17px; margin:0}
 button[hidden],[hidden] {display:none!important}
 .skip-nav {position:fixed; z-index:100000; top:12px; left:12px; padding:10px 16px; background:var(--paper);
@@ -36,14 +36,14 @@ button[hidden],[hidden] {display:none!important}
 .button,.link,.back,.visit,.new {display:inline-flex; align-items:center; gap:8px; font-weight:600}
 .button {min-height:40px; justify-content:center; border-radius:7px; font-size:.94rem; padding:.65em 1.1em; border:1px solid var(--rule); background:white; line-height:1.4}
 .primary {background:var(--red); color:white; border-color:var(--red)}
-.primary:hover {background:#a70923; color:white; border-color:#a70923}
+.primary:hover {background:#b90f2a; color:white; border-color:#b90f2a}
 .notice.is-dismissible {position:relative; padding-right:42px; overflow-wrap:anywhere}
 .notice.is-dismissible[hidden] {display:none!important}
 .notice-dismiss {position:absolute; top:5px; right:5px; border:0; background:transparent; cursor:pointer; padding:2px 8px; color:var(--muted); font-size:1.35rem}
 .notice-dismiss:hover {color:var(--red)}
 .notice,.alert {border-left:3px solid #23804d; background:#edf5eb; padding:12px 14px; margin:18px 0 22px; font-size:.94rem}
 .alert {border-color:var(--red); background:var(--blush)}
-/* A broad ink impression facing the sign-in form. */
+/* The mark, printed large, facing the sign-in form. */
 .sign-in {display:grid; grid-template-columns:1fr 1fr; min-height:100vh; min-height:100svh; background:var(--bone)}
 .access {display:flex; flex-direction:column; justify-content:space-between; align-items:flex-start; gap:54px; padding:clamp(30px,5vw,75px)}
 .access-form {width:min(100%,385px); align-self:center; padding-bottom:12px}
@@ -56,16 +56,9 @@ button[hidden],[hidden] {display:none!important}
 .password-field input {padding-right:76px!important}
 .password-field button {position:absolute; right:12px; top:0; bottom:0; font-size:.88rem; font-weight:620; color:var(--red); padding:5px}
 .back {font-size:.91rem; font-weight:540}
-.print {overflow:hidden; position:relative; background:var(--ink); display:grid; place-items:center; isolation:isolate}
-.impression {position:relative; width:min(27vw,44vh); aspect-ratio:1; display:grid; place-items:center; border-radius:50%; background:var(--ink); border:1px solid #b72138}
-.impression img {width:56%}
-.impression::before,.impression::after {
-  content:""; position:absolute; width:240%; aspect-ratio:1; border-radius:50%; z-index:-1;
-  background:repeating-radial-gradient(closest-side, transparent 0 3.65%,#9f2134 3.76% 4.05%,transparent 4.17%);
-  mask-image:radial-gradient(closest-side, transparent 0 33%,black 33.2%);
-}
-.impression::before {top:-166%}
-.impression::after {bottom:-166%}
+.print {overflow:hidden; position:relative; background:var(--red)}
+.impression {position:absolute; inset:0}
+.impression img {position:absolute; left:9%; top:50%; height:min(108vh,66vw); width:auto; max-width:none; transform:translateY(-50%)}
 @media(max-width:760px) {
   .sign-in {display:block}
   .access {min-height:100svh; padding:32px 26px}

@@ -1,9 +1,4 @@
-# Bloodpress
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="assets/brand/bloodpress-logo-dark.svg">
-  <img alt="The Bloodpress logo, a printing press squeezing out a drop" src="assets/brand/bloodpress-logo-light.svg" width="340">
-</picture>
+<h1><img alt="Bloodpress" src="assets/brand/bloodpress-logo.svg" width="380"></h1>
 
 Write a post, add pictures and publish a blog. Bloodpress is an independent
 publishing system working towards WordPress 7.2 compatibility. It runs
@@ -189,7 +184,7 @@ before pointing a domain at it.
   [comparison results](parity/PARITY.md).
 - [Report a security problem privately](SECURITY.md).
 
-The [press and drop](assets/brand/README.md) use blood `#C4142F`, ink
+The [logo and colours](assets/brand/README.md) are blood `#DC1A38`, ink
 `#2A0A10` and bone `#FFF6F0`. Bloodpress is independent of the WordPress
 Foundation and Automattic.
 

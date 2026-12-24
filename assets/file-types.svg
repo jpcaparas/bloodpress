@@ -2,8 +2,8 @@
   <style>g {display:none} g:target {display:block} g:target ~ #file {display:none} #file {display:block}</style>
   <path fill="#fff8f6" stroke="#612439" stroke-width="2" d="M7 2h22l13 13v37a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2Z"/>
   <path fill="#f3c6cc" stroke="#612439" stroke-width="2" stroke-linejoin="round" d="M29 2v13h13"/>
-  <g id="image" fill="#c4142f"><circle cx="29" cy="25" r="3"/><path d="m11 42 8-14 6 9 5-6 6 11Z"/></g>
-  <g id="audio" fill="#c4142f"><path d="m17 24 16-4v17h-3V26l-10 3v11h-3Z"/><ellipse cx="16" cy="40" rx="5" ry="4"/><ellipse cx="29" cy="37" rx="5" ry="4"/></g>
-  <g id="video"><path fill="#c4142f" d="M17 21v23l18-12Z"/></g>
-  <g id="file"><path d="M13 24h21M13 32h21M13 40h14" stroke="#c4142f" stroke-width="3"/></g>
+  <g id="image" fill="#dc1a38"><circle cx="29" cy="25" r="3"/><path d="m11 42 8-14 6 9 5-6 6 11Z"/></g>
+  <g id="audio" fill="#dc1a38"><path d="m17 24 16-4v17h-3V26l-10 3v11h-3Z"/><ellipse cx="16" cy="40" rx="5" ry="4"/><ellipse cx="29" cy="37" rx="5" ry="4"/></g>
+  <g id="video"><path fill="#dc1a38" d="M17 21v23l18-12Z"/></g>
+  <g id="file"><path d="M13 24h21M13 32h21M13 40h14" stroke="#dc1a38" stroke-width="3"/></g>
 </svg>

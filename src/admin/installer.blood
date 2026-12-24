@@ -2,7 +2,7 @@ namespace bloodpress
 
 priv fn setup_screen(site: Site, form: SiteSetup, token: str, problem: str, status: u16) -> http.Response {
     let out = desk_head(site,"Create a site","")
-    out.push("<body class=\"sign-in setup\"><main class=\"access\"><div class=\"brand\"><img src=\"/bp-assets/brand/bloodpress-logo-light.svg\" alt=\"Bloodpress\"></div>")
+    out.push("<body class=\"sign-in setup\"><main class=\"access\"><div class=\"brand\"><img src=\"/bp-assets/brand/bloodpress-logo.svg\" alt=\"Bloodpress\"></div>")
     out.push("<section class=\"access-form\"><p class=\"kicker\">First edition</p><h1>Create a site</h1>")
     if !problem.is_empty() { out.push("<p role=\"alert\" class=\"alert\">${esc(problem)}</p>") }
     if !token.is_empty() {
@@ -16,7 +16,7 @@ priv fn setup_screen(site: Site, form: SiteSetup, token: str, problem: str, stat
         out.push("<button type=\"submit\" class=\"button primary\">Create site ${icon("right")}</button></form>")
     }
     out.push("</section><p class=\"site-address\">${esc(site.base)}/</p></main>")
-    out.push("<aside class=\"print\" aria-hidden=\"true\"><div class=\"impression\"><img src=\"/bp-assets/brand/bloodpress-mark-dark.svg\" alt=\"\"></div></aside></body></html>")
+    out.push("<aside class=\"print\" aria-hidden=\"true\"><div class=\"impression\"><img src=\"/bp-assets/brand/bloodpress-mark-reversed.svg\" alt=\"\"></div></aside></body></html>")
     html(status,out)
 }
 
@@ -57,10 +57,10 @@ pub fn setup_request(raw: http.Request, cfg: Config, keys: SigningKeys, client: 
 
 pub fn installed_screen(site: Site) -> http.Response {
     let out = desk_head(site,"Site setup","")
-    out.push("<body class=\"sign-in\"><main class=\"access\"><div class=\"brand\"><img src=\"/bp-assets/brand/bloodpress-logo-light.svg\" alt=\"Bloodpress\"></div>")
+    out.push("<body class=\"sign-in\"><main class=\"access\"><div class=\"brand\"><img src=\"/bp-assets/brand/bloodpress-logo.svg\" alt=\"Bloodpress\"></div>")
     out.push("<section class=\"access-form\"><p class=\"kicker\">Site setup</p><h1>${esc(site.name)} is ready</h1>")
     out.push("<a class=\"button primary\" href=\"${esc(site.base)}/wp-admin/\">Open the desk ${icon("right")}</a></section>")
     out.push("<a class=\"back\" href=\"${esc(site.home)}/\">${icon("left")} Visit the site</a></main>")
-    out.push("<aside class=\"print\" aria-hidden=\"true\"><div class=\"impression\"><img src=\"/bp-assets/brand/bloodpress-mark-dark.svg\" alt=\"\"></div></aside></body></html>")
+    out.push("<aside class=\"print\" aria-hidden=\"true\"><div class=\"impression\"><img src=\"/bp-assets/brand/bloodpress-mark-reversed.svg\" alt=\"\"></div></aside></body></html>")
     http.Response.text(200,out).with_content_type("text/html; charset=utf-8")
 }

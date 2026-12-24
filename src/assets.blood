@@ -22,8 +22,8 @@ pub fn static_asset(path: str, dir: str) -> Option<http.Response> needs { std.sy
         "toolbar.css" | "folio.css" | "desk.css" | "editor.css" => "text/css; charset=UTF-8"
         "component-api.js" | "element.js" | "collections.js" | "extension-controls.js" |
         "desk.js" | "extension-api.js" | "extension-dom.js" | "i18n.js" | "editor.js" | "classic-editor.js" | "field-editor.js" | "block-codec.js" | "media-picker.js" => "text/javascript; charset=UTF-8"
-        "brand/bloodpress-logo-light.svg" | "brand/bloodpress-logo-dark.svg" |
-        "brand/bloodpress-mark-light.svg" | "brand/bloodpress-mark-dark.svg" |
+        "brand/bloodpress-logo.svg" | "brand/bloodpress-logo-reversed.svg" |
+        "brand/bloodpress-mark.svg" | "brand/bloodpress-mark-reversed.svg" |
         "file-types.svg" | "brand/favicon.svg" => "image/svg+xml"
         _ => return .Some(http.Response.status(404))
     }

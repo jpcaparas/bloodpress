@@ -67,7 +67,7 @@ priv fn login_form(req: Request, site: Site, message: str, logging_out: bool) ->
 
 pub fn access_start(site: Site, title: str, message: str) -> str {
     let out = desk_head(site,title,"")
-    out.push("<body class=\"sign-in\"><main class=\"access\"><a class=\"brand\" href=\"${esc(site.home)}/\"><img src=\"/bp-assets/brand/bloodpress-logo-light.svg\" alt=\"Bloodpress\"></a>")
+    out.push("<body class=\"sign-in\"><main class=\"access\"><a class=\"brand\" href=\"${esc(site.home)}/\"><img src=\"/bp-assets/brand/bloodpress-logo.svg\" alt=\"Bloodpress\"></a>")
     out.push("<div class=\"access-form\"><p class=\"kicker\">${esc(site.name)}</p><h1>$title</h1>")
     if !message.is_empty() { out.push("<p class=\"alert\" role=\"alert\">${esc(message)}</p>") }
     out
@@ -75,7 +75,7 @@ pub fn access_start(site: Site, title: str, message: str) -> str {
 
 pub fn access_end(site: Site, move out: str) -> http.Response {
     out.push("</div><a class=\"back\" href=\"${esc(site.home)}/\">${icon("left")} Return to ${esc(site.name)}</a></main>")
-    out.push("<aside class=\"print\" aria-hidden=\"true\"><div class=\"impression\"><img src=\"/bp-assets/brand/bloodpress-mark-dark.svg\" alt=\"\"></div></aside></body></html>")
+    out.push("<aside class=\"print\" aria-hidden=\"true\"><div class=\"impression\"><img src=\"/bp-assets/brand/bloodpress-mark-reversed.svg\" alt=\"\"></div></aside></body></html>")
     let secure=if site.secure() { "; Secure" } else { "" }
     html(200,out).with_added_header("Set-Cookie","wordpress_test_cookie=BP%20Cookie%20check; Path=${site.mount}/; HttpOnly; SameSite=Lax$secure")
 }
