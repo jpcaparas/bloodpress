@@ -117,7 +117,7 @@ pub fn intrinsic(name: str) -> bool {
         "date_default_timezone_get" | "mysql2date" | "get_gmt_from_date" | "get_date_from_gmt" => true
         "sanitize_textarea_field" | "sanitize_option" | "sanitize_title_with_dashes" | "sanitize_html_class" => true
         "sanitize_file_name" | "is_email" | "sanitize_email" | "wp_specialchars_decode" => true
-        "wp_kses_no_null" | "wp_kses_normalize_entities" | "esc_sql" => true
+        "wp_kses_no_null" | "wp_kses_normalize_entities" | "_wp_add_global_attributes" | "esc_sql" => true
         "wp_kses" | "wp_kses_allowed_html" | "wp_kses_data" | "wp_allowed_protocols" => true
         "add_screen_option" => true
         "wp_get_schedules" | "wp_schedule_single_event" | "wp_schedule_event" | "wp_reschedule_event" => true

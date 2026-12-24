@@ -261,6 +261,35 @@
     NamedFill.Slot=NamedSlot;
     return {Fill:NamedFill,Slot:NamedSlot};
   }
+
+  // Plugin bundles register their edit, save and transform callbacks as
+  // soon as the script loads. Keep these definitions local to this page.
+  const blockTypes=new Map();
+  wp.blocks ||= {
+    registerBlockType(input,settings={}) {
+      const metadata=typeof input==="string" ? {name:input} : input;
+      const name=metadata?.name;
+      if (!/^[a-z0-9-]+\/[a-z0-9-]+$/.test(name) || blockTypes.has(name)) return;
+      const definition={...metadata,...settings,name};
+      const registered=wp.hooks?.applyFilters("blocks.registerBlockType",definition,name) ?? definition;
+      blockTypes.set(name,registered);
+      return registered;
+    },
+    getBlockType:name=>blockTypes.get(name),
+    getBlockTypes:()=>[...blockTypes.values()],
+    unregisterBlockType(name) {
+      const previous=blockTypes.get(name);
+      blockTypes.delete(name);
+      return previous;
+    },
+    createBlock(name,attributes={},innerBlocks=[]) {
+      return {name,attributes,innerBlocks,clientId:crypto.randomUUID(),isValid:true};
+    }
+  };
+  const useBlockProps=(props={})=>({...props,className:["wp-block",props.className].filter(Boolean).join(" ")});
+  useBlockProps.save=(props={})=>({...props});
+  wp.blockEditor ||= {InspectorControls:createSlotFill("InspectorControls").Fill,useBlockProps};
+
   const Button=forwardRef(({href,children,variant,isPrimary,isSecondary,isBusy,icon,label,showTooltip,
     accessibleWhenDisabled,disabled,type="button",className="",...props},ref)=>h(href ? "a" : "button",{
       ref,...props,href:disabled ? undefined : href,type:href ? undefined : type,

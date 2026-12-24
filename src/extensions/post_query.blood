@@ -237,9 +237,13 @@ test "secondary queries select custom types and metadata, page results and resto
                 while($q->have_posts()) { $q->the_post(); $titles[]=get_the_title(); }
                 wp_reset_postdata();
                 $chosen=get_posts(['post_type'=>'note','include'=>array_reverse($ids),'orderby'=>'post__in','fields'=>'ids']);
-                return [$q->found_posts,$q->max_num_pages,$titles,get_the_ID(),$chosen===[$ids[2],$ids[1]]];
+                update_post_meta($ids[1],'ref','ab%_!42');
+                update_post_meta($ids[2],'ref','abXY!42');
+                $prefix=get_posts(['post_type'=>'note','fields'=>'ids',
+                    'meta_query'=>[['key'=>'ref','compare'=>'REGEXP','value'=>'^ab%_!']]]);
+                return [$q->found_posts,$q->max_num_pages,$titles,get_the_ID(),$chosen===[$ids[2],$ids[1]],$prefix===[$ids[1]]];
             "#,"query.php")?
-            assert result.json()==r#"[2,2,["Two"],1,true]"#
+            assert result.json()==r#"[2,2,["Two"],1,true,true]"#
         }
     }
 }

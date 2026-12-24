@@ -313,12 +313,15 @@ factory supports numbered sidebar settings and PHP rendering callbacks.
 The desk supports registered collection links, meta boxes, dashboard
 widgets and suggested privacy policy content. PHP can include supported
 libraries under `wp-admin/includes` and `wp-includes` through native services.
-Contact Form 7 created its initial form, displayed field errors and accepted
-a browser submission. That check used the private local outbox. A separate
-SMTP test delivered messages to a local test relay. A PHP list table
-subclass rendered the saved form and its
-row actions. The dashboard used locally saved metadata, with links for
-uncached remote news. Contact form spam checking remains untested.
+In Contact Form 7, a browser check changed the default form's title and
+success message. Both survived a reload with all ten plugins active.
+The check also duplicated the form and deleted the copy. The original
+shortcode still displayed the renamed form. Visitors saw field errors for
+invalid input and the saved message after a successful submission. These
+checks used the private local outbox. A separate SMTP test delivered messages
+to a local test relay. Contact form spam checking remains untested.
+The form list showed the saved form and its row actions. The dashboard
+used locally saved metadata, with links for uncached remote news.
 Extension HTTP calls support request and response filters, redirects,
 response headers, cookies, bounded bodies and local file downloads. Each
 external origin needs explicit permission. Local requests run in a fresh

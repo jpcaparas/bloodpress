@@ -1,17 +1,34 @@
 namespace bloodpress
 
+priv fn kses_global_attributes(move attrs: Val) -> Val {
+    for key in ["title","class","id","role","aria-label","aria-hidden","aria-describedby","data-*","lang","dir",
+            "hidden","tabindex","aria-controls","aria-current","aria-details","aria-expanded","aria-labelledby","aria-live","style","xml:lang"] {
+        attrs.put(key,boolean(true))
+    }
+    attrs
+}
+
 priv fn kses_names(context: str) -> Val {
     let rules=array()
     if context=="strip" { return rules }
     let names="a abbr acronym b blockquote br cite code del em i kbd q s strong sub sup"
     if context=="post" {
         names.push(" address article aside audio bdi bdo caption col colgroup dd details div dl dt figcaption figure footer h1 h2 h3 h4 h5 h6 header hr img ins li main mark nav ol p pre section small span summary table tbody td tfoot th thead time tr u ul video")
+        names.push(" button dialog fieldset label legend textarea")
     }
     for name in names.split(" ") {
         let attrs=array()
-        for key in ["title","class","id","role","aria-label","aria-hidden","aria-describedby","data-*","lang","dir"] { attrs.put(key,boolean(true)) }
+        if context=="post" { attrs=kses_global_attributes(array()) }
+        else {
+            for key in ["title","class","id","role","aria-label","aria-hidden","aria-describedby","data-*","lang","dir"] { attrs.put(key,boolean(true)) }
+        }
         let extra=match name {
             "a" => "href hreflang rel target type"
+            "button" => "disabled name type value command commandfor popovertarget popovertargetaction aria-haspopup"
+            "dialog" => "closedby open popover autofocus"
+            "label" => "for"
+            "legend" => "align"
+            "textarea" => "cols rows disabled name readonly"
             "img" => "src alt width height loading decoding"
             "q" | "blockquote" => "cite"
             "th" | "td" => "rowspan colspan scope"
@@ -230,15 +247,28 @@ pub fn Machine.sanitize_api(mut vm: Machine, name: str, args: Val) -> Option<Val
         }
         "wp_specialchars_decode" => return .Some(html_string("htmlspecialchars_decode",arr([args.at(0),if args.items.len()>1 { args.at(1) } else { uint(0) }])))
         "map_deep" => return .Some(vm.map_fields(args.at(0),args.at(1),0)?)
+        "_wp_add_global_attributes" => return .Some(kses_global_attributes(args.at(0).php_array()))
         "wp_kses_no_null" => return .Some(text(args.at(0).php_string().replace("\u{0}","")))
         "wp_kses_normalize_entities" => return .Some(text(normalized_entities(args.at(0).php_string())))
         "esc_sql" => return .Some(sql_escape_fields(args.at(0)))
         _ => {}
     }
-    if name!="wp_kses" && name!="wp_kses_allowed_html" && name!="wp_kses_data" && name!="wp_allowed_protocols" { return .None }
-    let mode=if name=="wp_kses_allowed_html" { args.at(0) } else { args.at(1) }
+    let mode=match name {
+        "wp_kses_allowed_html" => args.at(0)
+        "wp_kses_post" => text("post")
+        "wp_kses" | "wp_kses_data" | "wp_allowed_protocols" => args.at(1)
+        _ => return .None
+    }
     let context=if mode.kind is .Array { "explicit" } else if mode.truth() { mode.data.clone() } else { "data" }
-    let allowed=if mode.kind is .Array { mode.clone() } else { kses_names(context) }
+    // Extensions can reuse the post policy for their own contexts. Build
+    // this large global only when a request actually needs it.
+    if context=="post" || vm.has_hook("wp_kses_allowed_html",null()).truth() {
+        let id=vm.slot(0,"allowedposttags")
+        if vm.cells[id].kind is .Null { vm.cells[id]=kses_names("post") }
+    }
+    let allowed=if mode.kind is .Array { mode.clone() }
+        else if context=="post" { vm.get_global("allowedposttags") }
+        else { kses_names(context) }
     let rules=vm.apply("wp_kses_allowed_html",arr([allowed,text(context)]),true)?
     if name=="wp_kses_allowed_html" { return .Some(rules) }
     let protocols=args.at(2)
@@ -261,6 +291,30 @@ test "PHP markup policy handles stripped URLs and form attributes" {
             return [$form,wp_kses('<b>/catalog</b>?open=1&list=4','strip'),wp_kses('Book &amp; sky',[])];
         "#,"forms.php")?
         assert result.json()==r#"["<label for=\"book\">Book</label><input name=\"book\" disabled>","/catalog?open=1&amp;list=4","Book &amp; sky"]"#
+    }
+}
+
+test "post markup keeps extension buttons, labels and tabs through repeated filtering" {
+    provide { std.sys.Host, NoSite } {
+        let vm=Machine.new()
+        let values=vm.run_source(r#"<?php
+            add_filter('wp_kses_allowed_html',function($tags,$context){
+                global $allowedposttags;
+                return $context==='fields' ? $allowedposttags : $tags;
+            },10,2);
+            $button='<button type="button" disabled>Choose</button>';
+            $custom=wp_kses($button,'fields');
+            $rules=wp_kses_allowed_html('post');
+            $extra=array_map('_wp_add_global_attributes',['input'=>['name'=>true]]);
+            $input=wp_kses('<input name="story" class="wide" onfocus="bad()">',$extra);
+            $rules['button']['aria-selected']=true;
+            $tab='<button type="button" role="tab" data-panel="news" aria-selected="true" aria-controls="news" tabindex="0">News</button>';
+            $submit='<button type="submit" name="save" value="A &amp; B" onclick="bad()" formaction="/other">Save</button>';
+            $fields='<fieldset><legend>Story</legend><label for="story">Text</label><textarea id="story" name="story" rows="3"></textarea></fieldset>';
+            return [wp_kses(wp_kses($tab,$rules),$rules)===$tab,wp_kses_post($submit),wp_kses_post($fields)===$fields,
+                wp_kses_data($submit),wp_kses_post('<form><input name="other"></form>'),$custom===$button,$input];
+        "#,"controls.php")?
+        assert values.json()==r#"[true,"<button type=\"submit\" name=\"save\" value=\"A &amp; B\">Save</button>",true,"Save","",true,"<input name=\"story\" class=\"wide\">"]"#
     }
 }
 

@@ -14,6 +14,13 @@
   const {createReduxStore,combineReducers,register,select,useSelect,useDispatch,dispatch,subscribe}=wp.data;
   const {Slot,Fill}=createSlotFill("Publish");
   const assert=(ok,msg)=>{if (!ok) throw new Error(msg);};
+  const definition=wp.blocks.registerBlockType("forms/entry",{
+    save:({attributes})=>h("div",wp.blockEditor.useBlockProps.save(),attributes.title)
+  });
+  const entry=wp.blocks.createBlock("forms/entry",{title:"Travel & news"});
+  assert(wp.blocks.getBlockType(entry.name)===definition,"Editor script registered its block");
+  assert(wp.element.renderToString(definition.save(entry))==="<div>Travel &amp; news</div>","Registered save callback");
+  assert(wp.blocks.unregisterBlockType(entry.name)===definition && !wp.blocks.getBlockType(entry.name),"Removed block");
   const journal=createReduxStore("example/journal",{
     initialState:{drafts:2},
     reducer:combineReducers({drafts:(count=0,action)=>action.type==="remove" ? count-action.by : count}),

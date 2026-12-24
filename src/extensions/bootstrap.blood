@@ -57,6 +57,13 @@ pub fn Machine.for_site(site: Site, req: Request, cfg: Config) -> Machine {
     for (name,seconds) in [("MINUTE",60u64),("HOUR",3600u64),("DAY",86400u64),("WEEK",604800u64),("MONTH",2592000u64),("YEAR",31536000u64)] {
         vm.constants.put("${name}_IN_SECONDS",uint(seconds))
     }
+    let bytes=1u64
+    for unit in ["KB","MB","GB","TB","PB","EB"] {
+        bytes*=1024
+        vm.constants.put("${unit}_IN_BYTES",uint(bytes))
+    }
+    vm.constants.put("ZB_IN_BYTES",real(bytes.to_f64()*1024.0))
+    vm.constants.put("YB_IN_BYTES",real(bytes.to_f64()*1048576.0))
     for key in ["OBJECT","OBJECT_K","ARRAY_A","ARRAY_N"] { vm.constants.put(key,text(key)) }
     let page = std.path.file_name(req.path) ?? ""
     if req.admin() && (req.path=="/wp-admin" || req.path=="/wp-admin/") { page="index.php" }
@@ -97,7 +104,7 @@ pub fn Machine.for_site(site: Site, req: Request, cfg: Config) -> Machine {
         vm.register_item("scripts",name,arr([text(""),strings(["bp-extension-api"]),null()]))
     }
     vm.register_item("scripts","bp-component-api",arr([text("/bp-assets/component-api.js"),strings(["wp-element","wp-hooks","wp-i18n"]),null()]))
-    for name in ["wp-components","wp-compose","wp-data","wp-dom","wp-html-entities","wp-is-shallow-equal"] {
+    for name in ["wp-components","wp-compose","wp-data","wp-dom","wp-html-entities","wp-is-shallow-equal","wp-blocks","wp-block-editor"] {
         vm.register_item("scripts",name,arr([text(""),strings(["bp-component-api"]),null()]))
     }
     vm.register_item("scripts","bp-blocks",arr([text("/bp-assets/block-codec.js"),array(),null()]))
@@ -264,6 +271,16 @@ pub fn web_machine(site: Site, req: Request, cfg: Config, keys: Option<SigningKe
     vm.constants.put("PHP_SAPI",text("cli-server"))
     vm.load_extensions()?
     vm
+}
+
+test "extension validators can compare upload limits in bytes" {
+    provide { std.sys.Host, NoSite } {
+        let vm=Machine.for_site(Site {},Request {},Config {})
+        let limits=vm.run_source(r#"<?php
+            return [KB_IN_BYTES,8*MB_IN_BYTES,GB_IN_BYTES,TB_IN_BYTES,PB_IN_BYTES,EB_IN_BYTES];
+        "#,"limits.php")?
+        assert limits.json()=="[1024,8388608,1073741824,1099511627776,1125899906842624,1152921504606846976]"
+    }
 }
 
 test "The cache postload callback sees request cookies before plugins_loaded" {

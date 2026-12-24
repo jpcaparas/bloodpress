@@ -9,7 +9,18 @@ priv fn valid_block_name(name: str) -> bool {
     true
 }
 
-priv fn Machine.block_handles(mut vm: Machine, key: str, dir: str, kind: str, setting: Val) -> Val needs { std.sys.Fs } {
+/// A file-based block script can ship its dependency list beside the bundle.
+/// Run the manifest in the plugin's interpreter so version constants resolve.
+priv fn Machine.block_script_info(mut vm: Machine, file: str, relative: str) -> Val needs { PhpHost } fails { PhpError } {
+    if !relative.starts_with("plugins/") && !relative.starts_with("themes/") && !relative.starts_with("mu-plugins/") { return array() }
+    let stem=std.text.strip_suffix(file,".js") ?? return array()
+    let manifest=vm.local_path("$stem.asset.php") ?? return array()
+    if !(std.sys.Fs.exists(manifest) ?? false) { return array() }
+    let info=vm.run_file(manifest,false)?
+    if info.kind is .Array { info } else { array() }
+}
+
+priv fn Machine.block_handles(mut vm: Machine, key: str, dir: str, kind: str, setting: Val) -> Val needs { PhpHost } fails { PhpError } {
     let result = array()
     for asset in setting.php_array().items {
         if !asset.truth() { continue }
@@ -21,7 +32,9 @@ priv fn Machine.block_handles(mut vm: Machine, key: str, dir: str, kind: str, se
             let handle = "${key.replace("/","-")}-${kind.replace("_","-")}"
             if !result.items.is_empty() { handle.push("-${result.items.len()+1}") }
             let group = if kind.ends_with("style") { "styles" } else { "scripts" }
-            let list = arr([text("${vm.site.base}/wp-content/$relative"),array(),boolean(false)])
+            let info=if group=="scripts" { vm.block_script_info(file,relative)? } else { array() }
+            let version=if info.has("version") { info.get("version") } else { boolean(false) }
+            let list = arr([text("${vm.site.base}/wp-content/$relative"),info.get("dependencies").php_array(),version])
             vm.register_item(group,handle,list)
             result.push(text(handle))
         } else { result.push(asset.clone()) }
@@ -49,7 +62,7 @@ priv fn Machine.register_block(mut vm: Machine, input: str, args: Val) -> Val ne
     for (field,alias) in [("style","style"),("script","script"),("editor_style","editorStyle"),("editor_script","editorScript"),("view_script","viewScript"),("view_style","viewStyle")] {
         let handles = "${field}_handles"
         let listed = if options.has(handles) { options.get(handles) } else if options.has(field) { options.get(field) } else { options.get(alias) }
-        options.put(handles,vm.block_handles(key,dir,field,listed))
+        options.put(handles,vm.block_handles(key,dir,field,listed)?)
     }
     let props = vm.apply("register_block_type_args",arr([options,text(key)]),true)?
     let block = vm.instance("WP_Block_Type",props)
@@ -169,6 +182,35 @@ test "block assets respect dependencies, inline order and editor context" {
         assert (html.find("scale.js") ?? 999) < (html.find("setLimits();") ?? 0)
         assert (html.find("setLimits();") ?? 999) < (html.find("plot.js") ?? 0)
         assert (html.find("plot.js") ?? 999) < (html.find("init();") ?? 0)
+    }
+}
+
+test "block editor scripts load declared dependencies before the bundle and use its version" {
+    provide { std.sys.Host, NoSite } {
+        let tmp=std.r#test.TempDir.with_prefix("bp-editor-assets")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir="${tmp.path()}/plugins/forms"
+        std.sys.Fs.make_dir_all(dir)?
+        std.sys.write_text("$dir/block.json",r#"{"name":"forms/entry","editorScript":["file:./select.js","file:./other.js"]}"#)?
+        std.sys.write_text("$dir/select.js","")?
+        std.sys.write_text("$dir/other.js","")?
+        std.sys.write_text("$dir/select.asset.php",r#"<?php
+            return ['dependencies'=>['wp-i18n','wp-blocks','wp-block-editor','react-jsx-runtime'],'version'=>FORMS_VERSION];
+        "#)?
+        let vm=Machine.for_site(Site {},Request {path:"/wp-admin/post-new.php"},Config {content:tmp.path().clone()})
+        let _=vm.run_source(r#"<?php
+            define("FORMS_VERSION","1.2");
+            register_block_type(WP_PLUGIN_DIR . "/forms");
+            do_action("enqueue_block_assets");
+        "#,"register.php")?
+        vm.print_assets("scripts",false)?
+        let body=vm.drain()
+        let index=body.find("select.js?ver=1.2") ?? 0
+        assert index>0 && body.contains("other.js")
+        for asset in ["i18n.js","component-api.js","element.js"] {
+            assert (body.find(asset) ?? body.len())<index
+            assert body.split(asset).len()==2
+        }
     }
 }
 

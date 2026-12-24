@@ -156,7 +156,6 @@ pub fn Machine.cms_api(mut vm: Machine, name: str, args: Val) -> Val needs { Php
         "esc_url" => text(esc(clean_link(attribute_text(key))))
         "esc_url_raw" | "sanitize_url" => text(clean_link(key))
         "sanitize_title" => text(slugify(key))
-        "wp_kses_post" => text(limited_post_html(key))
         "wp_strip_all_tags" => text(strip_tags(key).trim())
         "get_num_queries" => { vm.sync_queries(); uint(Db.statements()) }
         "wp_hash" => {
